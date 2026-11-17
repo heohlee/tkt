@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/heohlee/tkt/internal/application"
@@ -1270,5 +1271,69 @@ func TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines(t *testing.T) {
 				t.Errorf("%s page has a whitespace-violating line %d: %q", tc.name, lineNumber+1, line)
 			}
 		}
+	}
+}
+
+// TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409 (S3): N clones fired
+// at one target with no saved version. The compare-and-set lets some apply; the
+// rest must be 409 with the conflict feedback, never 500, and the versions that
+// land are contiguous from 1.
+func TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409(t *testing.T) {
+	h := newHarness(t)
+	source, err := h.categories.Create(t.Context(), "Reusable source")
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	h.saveWorkflow(t, source.ID, domain.WorkflowDefinition{personStep("Reuse me")}, domain.OnFinishLeaveOpen)
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	const workers = 10
+	handler := h.mw.Wrap(h.mux)
+	codes := make([]int, workers)
+	bodies := make([]string, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			form := url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}
+			req := httptest.NewRequest(http.MethodPost, builderPath(target.ID)+"/clone", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Cookie", sessionCookie+"="+h.adminSession.ID)
+			rec := httptest.NewRecorder()
+			<-start
+			handler.ServeHTTP(rec, req)
+			codes[i], bodies[i] = rec.Code, rec.Body.String()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	applied := 0
+	for i, code := range codes {
+		switch code {
+		case http.StatusSeeOther:
+			applied++
+		case http.StatusConflict:
+			if !strings.Contains(html.UnescapeString(bodies[i]), versionConflictMessage) {
+				t.Errorf("refused clone must carry the conflict feedback, got: %.600s", bodies[i])
+			}
+		default:
+			t.Fatalf("concurrent clone answered %d, want 303 or 409: %.600s", code, bodies[i])
+		}
+	}
+	if applied == 0 {
+		t.Fatal("no concurrent clone applied")
+	}
+	var distinct, minNo, maxNo int64
+	if err := h.rawDB(t).QueryRowContext(t.Context(),
+		"SELECT COUNT(DISTINCT version_no), MIN(version_no), MAX(version_no) FROM workflow_versions WHERE category_id=?", target.ID,
+	).Scan(&distinct, &minNo, &maxNo); err != nil {
+		t.Fatalf("version facts: %v", err)
+	}
+	if int(distinct) != applied || minNo != 1 || maxNo != distinct {
+		t.Errorf("version ledger distinct=%d min=%d max=%d, want %d contiguous from 1", distinct, minNo, maxNo, applied)
 	}
 }
