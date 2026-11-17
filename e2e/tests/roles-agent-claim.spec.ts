@@ -15,6 +15,16 @@ import {
   createTicketViaUi,
   resolveUserEditHref,
 } from "./helpers/navigation.js";
+import {
+  addWorkflowStep,
+  openWorkflowBuilder,
+  saveWorkflow,
+  setStepActor,
+  setStepDesk,
+  setStepInstructions,
+  setStepStrategy,
+  workflowCards,
+} from "./helpers/workflow.js";
 
 const uniq = Date.now().toString(36).slice(2, 8);
 const agent = {
@@ -58,27 +68,19 @@ async function prepareFixtures(page: Page): Promise<void> {
 
   const catId = await createCategoryInFolder(page, { name: categoryName });
 
-  await page.goto(base() + `/categories/${catId}/workflow`);
-  const addStep = page.locator(".workflow-add-popover summary");
-  const stepCards = page.locator(".workflow-step-card");
-  await addStep.click();
-  await page.getByRole("button", { name: "Send to a desk" }).click();
-  await expect(stepCards).toHaveCount(1);
-  await addStep.click();
-  await page.getByRole("button", { name: "Give the agent a task" }).click();
-  await expect(stepCards).toHaveCount(2);
-  await stepCards.first().locator(".workflow-step-card-link").click();
-  await page.locator('select[name="step_0_desk"]').selectOption(deskId);
-  await expect(page.locator('select[name="step_0_strategy"]')).toHaveValue("claim");
-  await stepCards.last().locator(".workflow-step-card-link").click();
-  await page.getByLabel(/instructions/i).fill("Continue");
-  const saveBtn = page.locator('.page-actions button[name="action"][value="save"]');
-  await saveBtn.click();
-  await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Saved");
-  await page.getByRole("button", { name: /publish/i }).click();
-  await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Published");
+  // Two steps, saved in ONE POST (S8): the claim this desk answers, then a
+  // person step that carries the run on once the claim is taken.
+  await openWorkflowBuilder(page, catId);
+  const routing = await addWorkflowStep(page, "assign_to_desk");
+  await setStepDesk(routing, deskName);
+  await setStepStrategy(routing, "claim");
+  const task = await addWorkflowStep(page, "form");
+  await setStepActor(task, "assignee");
+  await setStepInstructions(task, "Continue");
+  await saveWorkflow(page);
+  await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
   await page.reload();
-  await expect(stepCards).toHaveCount(2);
+  await expect(workflowCards(page)).toHaveCount(2);
 
   await createTicketViaUi(page, { title: ticketTitle, category: categoryName });
 }

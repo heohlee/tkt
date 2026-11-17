@@ -67,7 +67,7 @@ func TestS1EveryScreenNamesItselfInTheDocumentTitle(t *testing.T) {
 		{"settings", "settings_organization", fixtureSettingsOrganizationData(), "Settings · Help desk"},
 		{"categories", "categories_index", fixtureCategoriesIndexData(), "Catalog · Help desk"},
 		{"category SLA", "category_sla", fixtureCategorySLAData(), "Category SLA · Help desk"},
-		{"category workflow", "category_workflow", mobileBuilderPageData(), "Category workflow · Help desk"},
+		{"category workflow", "category_workflow", mobileBuilderPageData(), "Configure workflow · Help desk"},
 		{"ticket metrics", "ticket_metrics_detail", data, "Ticket metrics · Help desk"},
 		{"ticket detail", "tickets_show", fixtureDetailData(), "TKT-1 · Login page down · Help desk"},
 		{"login", "login", loginData{}, "Sign in · Help desk"},

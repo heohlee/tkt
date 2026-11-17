@@ -530,66 +530,74 @@ func TestSpanishTimelineNarrative(t *testing.T) {
 }
 
 // TestSpanishWorkflowBuilder renders the workflow builder page in Spanish: the
-// page chrome, the step-kind labels resolved from the catalogue, the editor and
-// dialog copy all follow the instance language. The disabled add options carry
-// the catalogue refusal too.
+// page chrome, the step-kind labels resolved from the catalogue, the ending card
+// and the save bar all follow the instance language. The version facts keep the
+// admin-authored name as data.
 func TestSpanishWorkflowBuilder(t *testing.T) {
-	data := mobileBuilderPageData()
-	data.Draft = append(data.Draft, domain.WorkflowDefinition{{Type: domain.StepResolve}}...)
-	data.Steps = workflowStepViews(data.Draft, 0, data.Desks)
-	data.HasFinal = true
+	data := builderPageData(i18n.Spanish)
 	body := renderLocalized(t, "es", "category_workflow", "", data)
 	for _, want := range []string{
-		"Flujo de la categoría",
+		"Configurar flujo",
+		"Versión 7",
+		"guardada por Ana Ruiz",
 		"Pasos del flujo",
-		"Selecciona un paso para configurarlo. Arrastra para reordenar.",
 		"Enviar a una mesa",
-		"Pedir información",
-		// Step-card facts come from the catalogue too, while the admin-authored
-		// instruction and the desk name stay data (S8/S11).
-		"Triage and answer the ticket.",
-		"Miembros de Support",
-		"En curso",
-		"Automático",
-		"Resuelto",
-		">+ Agregar paso</summary>",
-		"No se puede agregar · este flujo ya tiene un cierre",
-		"¿Quitar este paso?",
-		"El paso y sus campos se quitarán del flujo.",
-		"¿Guardar los cambios del flujo?",
+		"Pedir a una persona",
+		"Agregar paso",
+		"Cuando termina el flujo",
+		"Dejar abierto",
+		"Resolver el ticket",
+		"Cerrar el ticket",
+		"Guardar versión 8",
+		"Reutilizar un flujo",
 		"¿Salir sin guardar?",
+		// Step summaries come from the catalogue too, while the admin-authored
+		// instruction and the desk name stay data (S8/S11).
+		"Support · Por menor carga",
+		"Verify connectivity",
+		"3 campos, 2 obligatorios",
+		"Quién responde",
+		"Quién lo toma",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("Spanish workflow builder must render %q, got: %.1600s", want, body)
+			t.Errorf("Spanish workflow builder must render %q, got: %.3000s", want, body)
 		}
 	}
-	for _, unwanted := range []string{">Category workflow<", ">Workflow steps<", ">Members of Support<", ">In progress<", ">Automatic<"} {
+	for _, unwanted := range []string{
+		">Configure workflow<", ">Workflow steps<", ">Send to a desk<", ">Ask a person<",
+		">When the workflow ends<", ">Save version 8<", ">Reuse a workflow<",
+		">Leave open<", ">Resolve the ticket<", ">Close the ticket<",
+	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)
 		}
 	}
-	// Issue #380: the page title and the builder name the job, so the subtitle is
-	// gone.
+	// The builder heading and the page title name the job, so no repeated
+	// subtitle is rendered.
 	if strings.Contains(body, "Construye un recorrido ordenado para esta categoría.") {
-		t.Errorf("Spanish workflow builder must not render the repeated subtitle, got: %.1600s", body)
+		t.Errorf("Spanish workflow builder must not render a repeated subtitle, got: %.1600s", body)
 	}
 }
 
-// TestSpanishWorkflowBuilderIssues renders the builder's validation banners in
-// Spanish: a domain validation issue is addressed by a catalogue key (the
-// domain keeps the English Message and exposes the finding as structured data),
-// the draft-conflict refusal follows the instance language, and an issue that
-// carries no key still renders its own text verbatim.
+// TestSpanishWorkflowBuilderIssues renders the builder's findings in Spanish: a
+// domain validation issue is addressed by a catalogue key (the domain keeps the
+// English Message and exposes the finding as structured data), the version
+// conflict refusal follows the instance language, and an issue that carries no
+// key still renders its own text verbatim.
 func TestSpanishWorkflowBuilderIssues(t *testing.T) {
-	data := mobileBuilderPageData()
+	data := builderPageData(i18n.Spanish)
 	data.Issues = []domain.WorkflowValidationIssue{
-		{Step: 1, Field: "steps", Message: "workflow must have at least one step", Key: "error.workflow_min_steps"},
-		{Step: 1, Field: "version", Message: versionConflictMessage, Key: "error.workflow_version_conflict"},
-		{Step: 1, Field: "raw", Message: "raw internal detail"},
+		{Step: 2, Field: "fields", Message: "Step 2: add instructions or at least one field", Key: "error.workflow.form_empty", Args: []any{2}},
+		{Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey},
+		{Step: 0, Field: "raw", Message: "raw internal detail"},
 	}
+	data.Steps[1].Issues = []string{"Paso 2: agrega instrucciones o al menos un campo"}
+	data.Steps[1].IssueCount = 1
+	data.IssueCount = 1
+	data.PageIssues = data.Issues[1:]
 	body := renderLocalized(t, "es", "category_workflow", "workflow_builder", data)
 	for _, want := range []string{
-		"el flujo debe tener al menos un paso",
+		"Paso 2: agrega instrucciones o al menos un campo",
 		"Otra sesión guardó este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra la versión actual.",
 		"raw internal detail",
 	} {
@@ -598,7 +606,7 @@ func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 		}
 	}
 	for _, unwanted := range []string{
-		"workflow must have at least one step",
+		"Step 2: add instructions or at least one field",
 		versionConflictMessage,
 	} {
 		if strings.Contains(body, unwanted) {

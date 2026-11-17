@@ -18,8 +18,8 @@
 
 import { expect, type Page } from "@playwright/test";
 import { base } from "./auth.js";
-import { assertHtmxSwap } from "./htmx.js";
 import { createCategoryInFolder, createDeskViaUi, createFolderViaUi } from "./navigation.js";
+import { configureInstructionWorkflow } from "./workflow.js";
 
 export type SuggestionEngine = "off" | "local" | "model";
 
@@ -74,13 +74,13 @@ export interface SuggestableCategory {
 }
 
 /**
- * Create a folder, a desk, a category in that folder carrying suggestion keywords and a
- * published one-step workflow, all through the product's own screens, and return
- * the ids the journey needs to build URLs and to resolve the suggestion.
+ * Create a folder, a desk, a category in that folder carrying suggestion keywords
+ * and a saved one-step workflow, all through the product's own screens, and
+ * return the ids the journey needs to build URLs and to resolve the suggestion.
  *
- * Publishing is part of the fixture because the suggestion engines are only ever
- * offered the categories a requester may choose (runnable and published), so a
- * draft category could be created but could never be suggested.
+ * Saving the workflow is part of the fixture because the suggestion engines are
+ * only ever offered the categories a requester may choose (runnable and saved),
+ * so a category without a version could be created but never suggested.
  */
 export async function createSuggestableCategory(
   page: Page,
@@ -110,50 +110,10 @@ export async function createSuggestableCategory(
     keywords: fixture.keywords,
   });
 
-  // A published workflow is what makes the category an offer; the single manual
-  // task is the smallest draft the builder publishes.
-  await page.goto(base() + `/categories/${fixture.categoryID}/workflow`);
-  const addStep = page.locator(".workflow-add-step summary").first();
-  await expect(addStep).toBeVisible();
-  await addStep.click();
-  const manualTask = page
-    .locator(".workflow-add-options button")
-    .filter({ hasText: "Give the agent a task" })
-    .first();
-  await expect(manualTask).toBeVisible();
-  await assertHtmxSwap(
-    page,
-    async () => {
-      await manualTask.click();
-    },
-    {
-      endpoint: (url) => {
-        const parsedURL = new URL(url);
-        return (
-          parsedURL.pathname === `/categories/${fixture.categoryID}/workflow` &&
-          parsedURL.searchParams.get("add_step_type") === "manual_task"
-        );
-      },
-      method: "POST",
-      expectedStatus: 200,
-      hxTarget: "#workflow-builder",
-    },
-  );
-  await expect(page.getByLabel(/instructions/i)).toBeVisible();
-  await page.getByLabel(/instructions/i).fill("Handle the ticket");
-  await assertHtmxSwap(
-    page,
-    async () => {
-      await page.getByRole("button", { name: /^publish$/i }).click();
-    },
-    {
-      endpoint: `/categories/${fixture.categoryID}/workflow`,
-      method: "POST",
-      expectedStatus: 200,
-      hxTarget: "#workflow-builder",
-    },
-  );
-  await expect(page.locator("#workflow-builder")).toContainText("Published v1");
+  // A saved workflow is what makes the category an offer; one person step for
+  // the assignee is the smallest definition the builder can save (S3).
+  await configureInstructionWorkflow(page, fixture.categoryID, "Handle the ticket");
+  await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
 
   return fixture;
 }

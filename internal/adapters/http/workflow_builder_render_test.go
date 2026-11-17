@@ -1,248 +1,391 @@
 package httpadapter
 
 import (
+	"encoding/json"
+	"html"
 	"strings"
 	"testing"
 
 	"github.com/heohlee/tkt/internal/domain"
+	"github.com/heohlee/tkt/internal/i18n"
 )
 
-// The approved redesign (issue #395, option A) turns the workflow builder into
-// a lateral step sequence beside the selected step's editor, and it gives the
-// category SLA screen its own scoped presentation without touching the shared
-// grid that Settings also renders. Go cannot measure layout, so these tests
-// freeze the contract the browser needs: the rendered structure, the class
-// names the stylesheet scopes, and the copy every control reads.
+// The chosen design (S8, artboard 02 "Single column cards") is ONE vertical list
+// of expandable step cards edited in place, the ending as a closing card outside
+// the list, and a sticky save bar carrying the save state. Go cannot measure
+// layout, so these tests freeze the contract the browser needs: the rendered
+// structure, the class names the stylesheet scopes, the copy every control
+// reads, and the payload the page serializes.
 
-// lateralBuilderPageData is the lateral-layout fixture: a published workflow
-// with a draft, four steps where the selected middle step can move both ways,
-// and two clone sources. Steps come from the SAME projection the handler uses,
-// so the snapshot cannot drift from the real view model.
-func lateralBuilderPageData() workflowBuilderData {
+// builderPageData is the frozen builder payload for one locale. The steps come
+// from the SAME projection the handler uses and the browser vocabulary from the
+// same catalogue, so a snapshot cannot drift from the real view model.
+func builderPageData(locale string) workflowBuilderData {
 	ana := domain.User{ID: 1, Name: "Ana Torres", Email: "ana@example.com", Active: true, Role: domain.RoleAdmin, CreatedAt: goldenT0}
 	desks := []domain.Desk{{ID: 1, Name: "Support", CreatedAt: goldenT0}}
-	draft := domain.WorkflowDefinition{
+	definition := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 1, Strategy: domain.StrategyLeastLoaded}},
 		personStep("Verify connectivity"),
-		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "serial", Label: "Serial", Kind: domain.FieldShortText}}}},
-		{Type: domain.StepResolve},
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:        domain.FormActorRequester,
+			Instructions: "Describe what you need",
+			Fields: []domain.FormField{
+				{Key: "laptop", Label: "Laptop model", Kind: domain.FieldShortText, Required: true},
+				{Key: "notes", Label: "What they need it for", Kind: domain.FieldLongText, Required: true},
+				{Key: "dock", Label: "Needs a dock", Kind: domain.FieldCheckbox},
+			},
+		}},
+	}
+	translator := i18n.New(locale)
+	defJSON, err := json.Marshal(definition)
+	if err != nil {
+		panic(err)
+	}
+	copyJSON, err := json.Marshal(builderCopy(translator))
+	if err != nil {
+		panic(err)
 	}
 	return workflowBuilderData{
 		pageData: pageData{
 			NavActive:            "categories",
 			CurrentUser:          ana,
+			CanManageUsers:       true,
 			CanManageCategories:  true,
+			CanManageDesks:       true,
 			PageFoundationAssets: true,
 			WorkflowAssets:       true,
 		},
-		CategoryID:           1,
-		CategoryName:         "VPN access",
-		Draft:                draft,
-		Steps:                workflowStepViews(draft, 1, desks),
-		Desks:                desks,
-		SelectedStepIndex:    1,
-		SelectedStepPosition: 2,
-		HasSelection:         true,
-		HasFinal:             true,
-		DraftRevision:        7,
-		CloneSources:         []domain.Category{{ID: 2, Name: "Printer support", CreatedAt: goldenT0}, {ID: 3, Name: "Account access", CreatedAt: goldenT0}},
-		LiveVersion:          3,
-		PublishedByName:      "Ana Torres",
-		DraftUpdatedByName:   "Marco Ruiz",
+		CategoryID:      1,
+		CategoryName:    "Laptop request",
+		Steps:           workflowStepViews(translator, definition, 0, desks),
+		Desks:           desks,
+		OnFinish:        domain.OnFinishResolve,
+		DefinitionJSON:  string(defJSON),
+		ExpectedVersion: 7,
+		VersionNo:       7,
+		NextVersionNo:   8,
+		SavedBy:         "Ana Ruiz",
+		SavedAt:         formatDisplayTime(goldenT0),
+		CopyJSON:        templateHTML(copyJSON),
+		BlankAssign:     blankStepView(translator, domain.StepAssignToDesk, desks),
+		BlankForm:       blankStepView(translator, domain.StepForm, desks),
+		BlankField:      domain.FormField{Key: "", Kind: domain.FieldShortText},
+		CloneSources:    []domain.Category{{ID: 2, Name: "Printer support", CreatedAt: goldenT0}, {ID: 3, Name: "Account access", CreatedAt: goldenT0}},
 	}
 }
 
-// TestWorkflowBuilderLateralLayout pins the approved A composition: the step
-// sequence (with the Add step control) sits BEFORE the
-// selected step's editor, both are siblings in one two-pane block, and the
-// block is still inside the builder form so every existing field, snapshot and
-// action submits exactly as before.
-func TestWorkflowBuilderLateralLayout(t *testing.T) {
-	body := renderGolden(t, "category_workflow", "", lateralBuilderPageData(), false)
+// mobileBuilderPageData is the English builder fixture every snapshot and
+// catalogue test renders.
+func mobileBuilderPageData() workflowBuilderData { return builderPageData(i18n.English) }
 
-	formStart := strings.Index(body, `id="workflow-form"`)
-	if formStart < 0 {
-		t.Fatalf("builder form missing: %.400s", body)
+// builderPageWithIssues is a refused-save page: the problem step carries its
+// finding and is the one card open, and the document itself has a page issue.
+func builderPageWithIssues() workflowBuilderData {
+	data := builderPageData(i18n.English)
+	for i := range data.Steps {
+		data.Steps[i].Selected = i == 1
 	}
-	formEnd := strings.Index(body[formStart:], "</form>")
-	if formEnd < 0 {
-		t.Fatalf("builder form is not closed: %.400s", body)
-	}
-	formEnd += formStart
-
-	panels := strings.Index(body, `class="workflow-builder-panels"`)
-	pane := strings.Index(body, `class="workflow-rail-wrap"`)
-	editor := strings.Index(body, `<section class="workflow-editor-panel"`)
-	switch {
-	case panels < 0:
-		t.Fatalf("builder must render the two-pane block, got: %.600s", body)
-	case pane < 0 || editor < 0:
-		t.Fatalf("the two panes must render, pane=%d editor=%d", pane, editor)
-	case !(panels < pane && pane < editor):
-		t.Errorf("the step sequence must come before the editor, got panels=%d pane=%d editor=%d", panels, pane, editor)
-	case panels < formStart || panels > formEnd:
-		t.Errorf("both panes must stay inside the builder form, got panels=%d form=[%d,%d]", panels, formStart, formEnd)
-	}
-
-	// The sequence is a vertical list of steps: one list item per step, the
-	// Add step control stays reachable from it, and the terminal keeps its
-	// badge. Nothing here moved to a second control set.
-	if got := strings.Count(body[:formEnd], `class="workflow-step-card-link"`); got != 4 {
-		t.Errorf("the sequence must list every step once, got %d cards", got)
-	}
-	if !strings.Contains(body, `class="workflow-add-popover"`) {
-		t.Errorf("the sequence must keep the Add step control, got: %.600s", body)
-	}
-	if !strings.Contains(body, `workflow-final-badge">Final</span>`) {
-		t.Errorf("the terminal step must keep its Final badge, got: %.600s", body)
-	}
-
-	if strings.Contains(body, `class="workflow-pane-count"`) {
-		t.Error("the sequence must not repeat its step count")
-	}
+	data.Steps[1].Issues = []string{"Step 2: add instructions or at least one field"}
+	data.Steps[1].IssueCount = 1
+	data.IssueCount = 2
+	data.PageIssues = []domain.WorkflowValidationIssue{{
+		Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey,
+	}}
+	return data
 }
 
-// TestWorkflowBuilderVersionBar proves the published version, the draft author,
-// the transient success live region and the clone control share one version bar
-// above the two panes, and that the clone control is a form of its own: it must
-// stay OUTSIDE the builder form, or its select would join the dirty-state
-// baseline and every choice of a clone source would look like an unsaved edit.
-func TestWorkflowBuilderVersionBar(t *testing.T) {
-	body := renderGolden(t, "category_workflow", "", lateralBuilderPageData(), false)
-
-	bar := strings.Index(body, `class="workflow-version-bar"`)
-	if bar < 0 {
-		t.Fatalf("builder must render one version bar, got: %.600s", body)
-	}
-	if bar > strings.Index(body, `class="workflow-builder-panels"`) {
-		t.Errorf("the version bar must sit above the two panes")
-	}
-	for _, want := range []string{
-		`class="workflow-badge workflow-badge-published" data-workflow-version>`,
-		`class="workflow-badge workflow-badge-draft" data-workflow-draft-author>`,
-		`data-workflow-version>Published v3 · by Ana Torres`,
-		`data-workflow-draft-author>Draft last edited by Marco Ruiz`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("version bar must contain %q, got: %.900s", want, body)
-		}
-	}
-
-	clone := strings.Index(body, `/workflow/clone"`)
-	if clone < 0 {
-		t.Fatalf("the clone control must render, got: %.600s", body)
-	}
-	if clone < bar {
-		t.Errorf("the clone control belongs in the version bar, got clone=%d bar=%d", clone, bar)
-	}
-	formStart := strings.Index(body, `id="workflow-form"`)
-	if clone > formStart {
-		t.Errorf("the clone form must stay outside the builder form, got clone=%d form=%d", clone, formStart)
-	}
-	for _, want := range []string{`name="source_category_id"`, `>Printer support</option>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the clone control must keep %q, got: %.600s", want, body)
-		}
-	}
-
-	// The success live region keeps its own element and role, so the transient
-	// "Saved." announcement is not a version fact.
-	live := lateralBuilderPageData()
-	live.Live = "Saved."
-	liveBody := renderGolden(t, "category_workflow", "", live, false)
-	if !strings.Contains(liveBody, `class="workflow-live" role="status" aria-live="polite" data-workflow-live`) {
-		t.Errorf("the live region must keep its role and hook, got: %.600s", liveBody)
-	}
-	if !strings.Contains(liveBody, `data-workflow-live>Saved.`) {
-		t.Errorf("the live region must carry the transient message, got: %.600s", liveBody)
-	}
-}
-
-// TestWorkflowBuilderVerticalReorderCopy pins the direction words the vertical
-// sequence now uses. The action VALUES stay move_up/move_down/move_left, so the
-// public reorder contract is unchanged; only the visible words follow the axis.
-func TestWorkflowBuilderVerticalReorderCopy(t *testing.T) {
-	data := lateralBuilderPageData()
-	for _, tc := range []struct{ locale, up, down string }{
-		{"en", ">Move up</button>", ">Move down</button>"},
-		{"es", ">Mover arriba</button>", ">Mover abajo</button>"},
-	} {
-		body := renderLocalized(t, tc.locale, "category_workflow", "", data)
-		for _, want := range []string{tc.up, tc.down} {
-			if !strings.Contains(body, want) {
-				t.Errorf("%s: vertical reorder must read %q, got: %.900s", tc.locale, want, body)
-			}
-		}
-		for _, gone := range []string{">Move left</button>", ">Move right</button>", ">Mover a la izquierda</button>", ">Mover a la derecha</button>"} {
-			if strings.Contains(body, gone) {
-				t.Errorf("%s: the horizontal wording %q must be gone", tc.locale, gone)
-			}
-		}
-	}
-	// The action values and their query index contract are untouched.
-	body := renderLocalized(t, "en", "category_workflow", "", data)
-	for _, want := range []string{`name="action" value="move_up"`, `name="action" value="move_down"`, `?step_index=1&amp;selected_step_index=1`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the reorder action contract must stay %q, got: %.900s", want, body)
-		}
-	}
-}
-
-// TestWorkflowLateralLayoutCSS freezes the stylesheet half of the approved A
-// layout on the same class names the markup uses: a two-column pane grid that
-// collapses to one column on a phone, a vertical sequence that no longer
-// scrolls sideways, a horizontal insertion indicator, and the divider each pane
-// draws. The previous horizontal geometry (horizontal rail, side insertion bar)
-// must be gone, or the screen is neither layout.
-func TestWorkflowLateralLayoutCSS(t *testing.T) {
+// TestWorkflowBuilderCardListLayout pins the approved composition: one vertical
+// list of step cards, the ending as a CLOSING CARD OUTSIDE the list, and the
+// sticky save bar last, all inside the single builder form.
+func TestWorkflowBuilderCardListLayout(t *testing.T) {
 	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
-	style := extractStyleBlock(t, body)
-	for _, tc := range []struct {
-		name, sel, decl string
-	}{
-		{"sequence beside the editor", ".workflow-builder-panels{", "grid-template-columns:minmax(0,320px) minmax(0,1fr)"},
-		{"the sequence is vertical", ".workflow-step-rail{", "flex-direction:column"},
-		{"the sequence no longer scrolls sideways", ".workflow-step-rail{", "overflow:visible"},
-		{"each step fills the pane", ".workflow-step-card{", "width:100%"},
-		{"the insertion mark is horizontal", ".workflow-drag-indicator{", "height:3px"},
-		{"the insertion mark spans the pane", ".workflow-drag-indicator{", "right:8px"},
-		{"the steps pane draws its divider", ".workflow-rail-wrap{", "border-right:1px solid var(--line)"},
-		{"the position becomes a chip", ".workflow-step-position{", "min-width:24px"},
-	} {
-		if !cssRuleDeclares(style, tc.sel, tc.decl) {
-			t.Errorf("%s: %s must declare %s", tc.name, tc.sel, tc.decl)
-		}
-	}
-	// The horizontal geometry is not merely unused: it is gone.
-	for _, gone := range []string{"overflow-x:auto;flex-wrap:nowrap", "indicator.style.left"} {
-		if strings.Contains(style, gone) {
-			t.Errorf("the horizontal layout must not survive: found %q", gone)
-		}
-	}
-	if rule := cssRuleForSelectors(style, ".workflow-drag-indicator"); strings.Contains(rule, "width:3px") {
-		t.Errorf("the insertion mark must not keep the vertical bar geometry, got: %s", rule)
-	}
 
-	mobile := extractMediaBlock(t, style, "max-width:640px")
-	if mobile == "" {
-		t.Fatal("the shared stylesheet must keep its max-width:640 block")
+	formStart := strings.Index(body, `id="workflow-form"`)
+	formEnd := strings.Index(body[formStart:], "</form>") + formStart
+	listStart := strings.Index(body, `class="workflow-step-list"`)
+	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
+	finish := strings.Index(body, `class="workflow-finish"`)
+	saveBar := strings.Index(body, `class="workflow-save-bar"`)
+	switch {
+	case formStart < 0 || formEnd < formStart:
+		t.Fatalf("builder must render one form, got: %.600s", body)
+	case listStart < 0 || listEnd < listStart:
+		t.Fatalf("builder must render the step list, got: %.600s", body)
+	case finish < 0 || saveBar < 0:
+		t.Fatalf("builder must render the ending card and the save bar, got: %.600s", body)
+	case !(formStart < listStart && listEnd < finish && finish < saveBar && saveBar < formEnd):
+		t.Errorf("order must be form > step list > ending card > save bar > /form, got form=%d list=[%d,%d] finish=%d save=%d end=%d",
+			formStart, listStart, listEnd, finish, saveBar, formEnd)
 	}
-	for _, tc := range []struct {
-		name, sel, decl string
-	}{
-		{"the panes stack on a phone", ".workflow-builder-panels{", "grid-template-columns:1fr"},
-		{"the sequence sits above the editor", ".workflow-rail-wrap{", "border-bottom:1px solid var(--line)"},
+	if got := strings.Count(body[:listEnd], `data-workflow-card data-step-type=`); got != 3 {
+		t.Errorf("the list must hold every step once, got %d cards", got)
+	}
+	// The ending is a workflow setting, not a step: it lives outside the list.
+	if finish < listEnd {
+		t.Errorf("the ending card must stay outside the step list, got finish=%d listEnd=%d", finish, listEnd)
+	}
+	// Add step offers exactly the two kinds the model has.
+	for _, want := range []string{
+		`data-workflow-add="assign_to_desk">Send to a desk</button>`,
+		`data-workflow-add="form">Ask a person</button>`,
 	} {
-		if !cssRuleDeclares(mobile, tc.sel, tc.decl) {
-			t.Errorf("%s: %s must declare %s under 640px", tc.name, tc.sel, tc.decl)
+		if !strings.Contains(body, want) {
+			t.Errorf("the add-step control must offer %q, got: %.1200s", want, body)
+		}
+	}
+	// Reuse a workflow is its own form, outside the builder form, so choosing a
+	// source can never look like an unsaved step edit.
+	clone := strings.Index(body, `/workflow/clone"`)
+	if clone < 0 || clone > formStart {
+		t.Errorf("the clone form must render outside the builder form, got clone=%d form=%d", clone, formStart)
+	}
+	if got := strings.Count(body, `<form`); got < 2 {
+		t.Errorf("the clone control must be a form of its own, got %d forms", got)
+	}
+}
+
+// TestWorkflowBuilderVersionFacts proves the page header states the saved
+// version and its author, and the save control names the version it will
+// create, because saving IS publishing (S3).
+func TestWorkflowBuilderVersionFacts(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
+	for _, want := range []string{
+		`data-workflow-version>Version 7<`,
+		`data-workflow-saved-by>saved by Ana Ruiz, `,
+		`data-workflow-save>Save version 8</button>`,
+		`name="expected_version" value="7"`,
+		`data-workflow-dirty hidden`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the version facts must contain %q, got: %.1600s", want, body)
 		}
 	}
 }
 
-// TestCategorySLAPageScopedLayout pins the category SLA presentation (S4/S5):
-// the category screen frames the written-duration grid in its own card with a
-// scroll region that keeps it inside the page at 390px, and states what Reset
-// does.
+// TestWorkflowBuilderEndingCard proves the ending is one setting of the
+// workflow, offered as three choices, with the stored one selected.
+func TestWorkflowBuilderEndingCard(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
+	for _, want := range []string{
+		`>When the workflow ends<`,
+		`Applied once the last step is done. A workflow setting, not a step.`,
+		`name="on_finish" value="leave_open"> Leave open`,
+		`name="on_finish" value="resolve" checked> Resolve the ticket`,
+		`name="on_finish" value="close"> Close the ticket`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the ending card must render %q, got: %.1600s", want, body)
+		}
+	}
+	// No terminal STEP survives the model change.
+	for _, gone := range []string{"Mark the ticket resolved", "Close the ticket"} {
+		if strings.Contains(body, `data-step-type="resolve_ticket"`) || strings.Contains(body, `data-step-type="close_ticket"`) {
+			t.Errorf("authored terminal steps are gone; %q must not render as a step", gone)
+		}
+	}
+}
+
+// TestWorkflowBuilderCardsSummarizeAndControlEachStep pins the collapsed card:
+// its type, its one-line summary, its position, the drag grip and the three
+// per-card controls, with the boundary controls disabled at the list edges.
+func TestWorkflowBuilderCardsSummarizeAndControlEachStep(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
+	for _, want := range []string{
+		// Summaries: routing names desk and strategy; a person step names the
+		// actor and what it collects.
+		"Support · Least loaded",
+		"Assignee · Verify connectivity",
+		"Requester · 3 fields, 2 required",
+		// One drag grip per card.
+		`data-workflow-drag`,
+		// Positional labels, so a screen reader hears which card each control moves.
+		`data-workflow-move="up" aria-label="Move step 1 up" disabled`,
+		`data-workflow-move="down" aria-label="Move step 1 down"`,
+		`data-workflow-remove aria-label="Remove step 1"`,
+		`data-workflow-move="down" aria-label="Move step 3 down" disabled`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the step cards must contain %q, got: %.4000s", want, body)
+		}
+	}
+	listStart := strings.Index(body, `class="workflow-step-list"`)
+	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
+	if got := strings.Count(body[listStart:listEnd], `data-workflow-drag`); got != 3 {
+		t.Errorf("one grip per card, got %d", got)
+	}
+}
+
+// TestWorkflowBuilderIssuesRenderOnTheirStep proves a refused save lands the
+// operator on the step that needs the fix: the finding sits beside that card,
+// the card is the one open, and a document-level finding is a page banner.
+func TestWorkflowBuilderIssuesRenderOnTheirStep(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", builderPageWithIssues(), false)
+	for _, want := range []string{
+		`class="workflow-step-card is-open has-error"`,
+		`data-workflow-card-error`,
+		`Step 2: add instructions or at least one field`,
+		`aria-describedby="workflow-step-2-error"`,
+		`role="alert"`,
+		`data-workflow-page-issues`,
+		versionConflictMessage,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the refused page must contain %q, got: %.4000s", want, body)
+		}
+	}
+	// The other cards stay collapsed (the blank templates carry their own state).
+	listStart := strings.Index(body, `class="workflow-step-list"`)
+	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
+	if got := strings.Count(body[listStart:listEnd], `aria-expanded="true"`); got != 1 {
+		t.Errorf("exactly one card is open, got %d", got)
+	}
+}
+
+// TestWorkflowBuilderBrowserVocabulary proves the page ships the catalogue words
+// the browser needs to keep a card truthful while editing: the summaries, the
+// live announcements, the per-control labels and the save-bar states.
+func TestWorkflowBuilderBrowserVocabulary(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
+	idx := strings.Index(body, `data-workflow-copy="`)
+	if idx < 0 {
+		t.Fatalf("the builder must ship its browser vocabulary, got: %.600s", body)
+	}
+	start := idx + len(`data-workflow-copy="`)
+	end := strings.Index(body[start:], `"`) + start
+	var copy workflowBuilderCopy
+	if err := json.Unmarshal([]byte(html.UnescapeString(body[start:end])), &copy); err != nil {
+		t.Fatalf("browser vocabulary is not JSON: %v (%s)", err, body[start:end])
+	}
+	for name, got := range map[string]string{
+		"added":          copy.LiveAdded,
+		"moved":          copy.LiveMoved,
+		"removed":        copy.LiveRemoved,
+		"field added":    copy.LiveFieldAdded,
+		"field removed":  copy.LiveFieldRemoved,
+		"field count":    copy.FieldCountOne,
+		"required count": copy.RequiredCountOne,
+		"move up":        copy.MoveUpIndex,
+		"remove step":    copy.RemoveStepIndex,
+		"field label":    copy.FieldLabelIndex,
+		"saved":          copy.Saved,
+		"dirty":          copy.Dirty,
+		"blocked":        copy.BlockedOne,
+		"blocked other":  copy.BlockedOther,
+		"no fields":      copy.NoFields,
+		"choose desk":    copy.ChooseDesk,
+		"claim":          copy.StrategyNames[string(domain.StrategyClaim)],
+		"requester":      copy.ActorNames[string(domain.FormActorRequester)],
+	} {
+		if strings.TrimSpace(got) == "" {
+			t.Errorf("browser vocabulary must carry %q", name)
+		}
+	}
+	if !strings.Contains(copy.LiveMoved, "%s") || !strings.Contains(copy.BlockedOther, "%s") {
+		t.Errorf("a message the browser interpolates must keep its placeholder: %+v", copy)
+	}
+	// The save bar renders its server-side state from the same sentences.
+	for _, want := range []string{"Saved · version 7 is live"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the save bar must state %q, got: %.1600s", want, body)
+		}
+	}
+}
+
+// TestWorkflowBuilderVerticalReorderCopyLocalized pins the localized wording of
+// the per-card controls: a Spanish builder moves a named step in Spanish, and no
+// English label survives.
+func TestWorkflowBuilderVerticalReorderCopyLocalized(t *testing.T) {
+	body := renderLocalized(t, "es", "category_workflow", "", builderPageData(i18n.Spanish))
+	for _, want := range []string{
+		"Mover el paso 1 arriba",
+		"Mover el paso 2 abajo",
+		"Eliminar el paso 3",
+		"Configurar flujo",
+		"Cuando termina el flujo",
+		"Guardar versión 8",
+		"Reutilizar un flujo",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Spanish builder must render %q, got: %.2000s", want, body)
+		}
+	}
+	for _, gone := range []string{"Move step 1 up", "Remove step 3", "Save version 8", "Configure workflow", "When the workflow ends"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the Spanish builder must not render the English %q", gone)
+		}
+	}
+}
+
+// TestWorkflowBuilderFieldsExposeLabelsAndTypes proves a field row is operable
+// without sight: every control has a label, the required control says what it
+// means for a checkbox, and single-select options have their own field.
+func TestWorkflowBuilderFieldsExposeLabelsAndTypes(t *testing.T) {
+	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	for _, want := range []string{
+		`data-workflow-field-label-caption>Field 1 label</label>`,
+		`data-workflow-field-kind-caption>Field 1 type</label>`,
+		`data-workflow-field-remove aria-label="Remove field 1"`,
+		`data-workflow-field-required-label>Required</span>`,
+		`data-workflow-field-options-input`,
+		`data-workflow-add-field>+ Add field</button>`,
+		`id="workflow-blank-field"`,
+		`id="workflow-blank-assign"`,
+		`id="workflow-blank-form"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the field editor must contain %q, got: %.4000s", want, body)
+		}
+	}
+	// The checkbox kind's required control keeps its sharper meaning.
+	withCheckbox := builderPageData(i18n.English)
+	withCheckbox.Steps = workflowStepViews(i18n.New(i18n.English), domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{
+			{Key: "agree", Label: "Agree", Kind: domain.FieldCheckbox, Required: true},
+		}},
+	}}, 0, withCheckbox.Desks)
+	if got := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", withCheckbox, false))); !strings.Contains(got, "data-workflow-field-required-label>Must be ticked</span>") {
+		t.Errorf("a required checkbox must read Must be ticked, got: %.2000s", got)
+	}
+}
+
+// builderMarkup returns just the builder region, so an assertion failure prints
+// the markup it is about instead of the shell and the stylesheet.
+func builderMarkup(t *testing.T, body string) string {
+	t.Helper()
+	idx := strings.Index(body, `id="workflow-builder"`)
+	if idx < 0 {
+		t.Fatalf("builder region missing: %.4000s", body)
+	}
+	return body[idx:]
+}
+
+// TestWorkflowBuilderEmptyDefinitionOffersAFirstStep proves a category with no
+// saved version still renders an editable, honest builder.
+func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
+	data := builderPageData(i18n.English)
+	data.Steps = nil
+	data.VersionNo = 0
+	data.NextVersionNo = 1
+	data.SavedBy = ""
+	data.SavedAt = ""
+	data.ExpectedVersion = 0
+	data.DefinitionJSON = "[]"
+	body := renderGolden(t, "category_workflow", "", data, false)
+	for _, want := range []string{
+		`Not saved yet`,
+		`data-workflow-empty>No steps yet. Add a step to begin.</p>`,
+		`data-workflow-save>Save version 1</button>`,
+		`name="expected_version" value="0"`,
+		`Unsaved changes · saving creates version 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the empty builder must contain %q, got: %.2000s", want, body)
+		}
+	}
+}
+
+// TestCategorySLAPageScopedLayout pins the category SLA presentation (S4/S5).
 func TestCategorySLAPageScopedLayout(t *testing.T) {
 	body := renderGolden(t, "category_sla", "", fixtureCategorySLAData(), false)
 	for _, want := range []string{
@@ -337,27 +480,5 @@ func TestSettingsSLAUsesWrittenDurationsWithoutCategoryScope(t *testing.T) {
 	}
 	if got := strings.Count(settings, `class="sla-duration-input"`); got != 8 {
 		t.Errorf("the Settings screen renders eight written durations, got %d", got)
-	}
-}
-
-// TestWorkflowBuilderPageHasNoWhitespaceOnlyLines keeps the lateral layout
-// inside amendment 4's machine check: the page ships no whitespace-only line and
-// no line ending in a space or tab, so a template indentation change cannot
-// leave blank output behind on a screen the check would reject.
-func TestWorkflowBuilderPageHasNoWhitespaceOnlyLines(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		page string
-		data any
-	}{
-		{"builder", "category_workflow", lateralBuilderPageData()},
-		{"category SLA", "category_sla", fixtureCategorySLAData()},
-	} {
-		body := renderGolden(t, tc.page, "", tc.data, false)
-		for lineNumber, line := range strings.Split(body, "\n") {
-			if (line != "" && strings.TrimSpace(line) == "") || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
-				t.Errorf("%s page has a whitespace-violating line %d: %q", tc.name, lineNumber+1, line)
-			}
-		}
 	}
 }
