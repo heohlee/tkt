@@ -45,8 +45,9 @@ Local measurements, not performance guarantees.
 
 ## Capabilities
 
-- **Per-category workflows.** Each category runs the steps you design: requester and agent
-  forms, manual tasks, assignment to a desk, resolution and closure, with an audit trail.
+- **Per-category workflows.** Each category runs the steps you design: person steps for the
+  requester or the assignee, assignment to a desk, and whether the ticket ends resolved, closed
+  or open, with an audit trail.
 - **Roles and desks.** Four roles (user, agent, admin, root); desk membership decides who
   works each queue.
 - **SLA on a working calendar.** Per-category targets in working hours and days; hold, pause
@@ -90,7 +91,7 @@ The server runs in the foreground in that shell.
 
 ### First run
 
-Create the first account at `http://localhost:8080/setup`, which becomes root, then publish a
+Create the first account at `http://localhost:8080/setup`, which becomes root, then save a
 category workflow so the queue takes its first ticket. [Getting started](docs/getting-started.md)
 has the details.
 

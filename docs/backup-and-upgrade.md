@@ -163,6 +163,12 @@ Images come from the release tags described in
 4. **Verify.** A ticket and the settings pages render after signing in; for the health output,
    see [Deployment](deployment.md#check-that-it-is-running).
 
+> [!WARNING]
+> The release that introduces the single-save workflow builder deletes every workflow and its
+> in-flight runs (migration 0049). Each category starts with no workflow and accepts no ticket
+> until its workflow is configured and saved; [Administration](administration.md#workflows)
+> describes the builder.
+
 ### Rollback
 
 There are no down migrations, and an older image cannot run against a database that a newer
