@@ -36,21 +36,17 @@ func TestDeskWorkflowCountsCurrentPublication(t *testing.T) {
 			}
 		}
 	}
-	if err := s.WorkflowStore().UpsertDraft(ctx, c.ID, mustCanon(t, domain.WorkflowDefinition{claim(a.ID)})); err != nil {
-		t.Fatal(err)
-	}
+	// A category with no saved version counts nowhere: saving is publishing, so
+	// there is no unpublished definition to count either.
 	check(0, 0)
 	old := seedPublished(t, s, c.ID, domain.WorkflowDefinition{claim(a.ID), claim(a.ID), claim(b.ID)})
 	check(1, 1)
+	// The pinned ticket keeps the OLD version alive, but counts follow the
+	// CURRENT version only.
 	seedPinnedTicket(t, s, domain.Ticket{Number: 1, Title: "Old pin", CategoryID: c.ID, WorkflowVersionID: &old, State: domain.StateNew, Priority: domain.PriorityMedium, CreatedAt: testClock, UpdatedAt: testClock})
 	agent := seedUserRaw(t, s, "Agent", "counts@example.com", "agent")
 	addMemberRaw(t, s, b.ID, agent)
-	if _, issues, err := s.WorkflowStore().Publish(ctx, c.ID, mustCanon(t, domain.WorkflowDefinition{claim(b.ID)}), nil); err != nil || len(issues) != 0 {
-		t.Fatalf("republish: %v issues=%v", err, issues)
-	}
-	if err := s.WorkflowStore().UpsertDraft(ctx, c.ID, mustCanon(t, domain.WorkflowDefinition{claim(a.ID)})); err != nil {
-		t.Fatal(err)
-	}
+	publishFixture(t, s, c.ID, mustCanon(t, domain.WorkflowDefinition{claim(b.ID)}))
 	check(0, 1)
 	other := seedMetricCategory(t, s, "Second")
 	seedPublished(t, s, other.ID, domain.WorkflowDefinition{claim(b.ID)})

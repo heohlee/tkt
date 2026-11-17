@@ -19,7 +19,10 @@ import (
 // recorded schema version, and that a pre-0009 (already-migrated PR10-close)
 // dev database gains ONLY this table with NO data backfill.
 func TestMigration0009(t *testing.T) {
-	s := newTestDB(t)
+	// Migrated exactly through 0009: 0049 drops this table, so asserting ITS
+	// shape needs the schema 0009 produced (the upgrade path below still runs the
+	// migration over a genuine pre-0009 database).
+	s := newTestDBThrough(t, "0009_ticket_manual_solutions.sql")
 	ctx := context.Background()
 
 	// --- Column shape: every column NOT NULL, no defaults, composite PK. ---
@@ -80,7 +83,7 @@ func TestMigration0009(t *testing.T) {
 	cat := seedCategory(t, s, "Mig9Cat")
 	agent := seedUserRole(t, s, "Agent", "mig9-agent@x", true, domain.RoleAgent)
 	versionID := seedPublished(t, s, cat, domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Rack the server"}},
+		personStep("Rack the server"),
 	})
 	now := testClock
 	ticket := seedPinnedTicket(t, s, domain.Ticket{Number: 901, Title: "T", RequesterName: "Ag", RequesterEmail: "mig9-agent@x", CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &versionID})
@@ -202,7 +205,7 @@ func testMigration0009_DevDatabaseUpgradeOnly(t *testing.T) {
 	cat := seedCategory(t, pre, "Mig9DevCat")
 	requester := seedUserRole(t, pre, "Requester", "mig9-dev@x", true, domain.RoleUser)
 	versionID := seedPublished(t, pre, cat, domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Rack the server"}},
+		personStep("Rack the server"),
 	})
 	now := time.Date(2026, 8, 19, 9, 0, 0, 0, time.UTC)
 	ticket := seedPinnedTicket(t, pre, domain.Ticket{Number: 777, Title: "Legacy solved", RequesterName: "Requester", RequesterEmail: "mig9-dev@x", RequesterUserID: &requester, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &versionID})

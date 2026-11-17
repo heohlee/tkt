@@ -72,7 +72,7 @@ func TestAPIWriteCreateAndWorkflow(t *testing.T) {
 	}
 	complete := path + "/workflow/steps/1/complete"
 	before := f.domainCounts(t)
-	for _, bad := range []string{`{"answers":[{"position":0,"values":["a","b"]}]}`, `{"answers":[{"position":0,"values":["a"]},{"position":0,"values":["b"]}]}`, `{"answers":[{"position":2,"values":["a"]}]}`, `{"answers":[]}`, `{"answers":[{"position":-1,"values":["a"]}]}`, `{"solution":"not a manual task"}`} {
+	for _, bad := range []string{`{"answers":[{"position":0,"values":["a","b"]}]}`, `{"answers":[{"position":0,"values":["a"]},{"position":0,"values":["b"]}]}`, `{"answers":[{"position":2,"values":["a"]}]}`, `{"answers":[]}`, `{"answers":[{"position":-1,"values":["a"]}]}`} {
 		assertAPIProblem(t, f.request("POST", complete, "Bearer "+token, bad, "application/json"), problemValidation, complete)
 		if f.domainCounts(t) != before {
 			t.Fatal("invalid answers wrote data")

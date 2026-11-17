@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -234,9 +233,9 @@ func TestSpanishCategoriesScreen(t *testing.T) {
 			t.Errorf("Spanish catalog must render %q, got: %.800s", want, body)
 		}
 	}
-	// The fixture's badges compose through the catalogue: "Workflow v1" and
-	// "Draft" both speak Spanish on a Spanish instance.
-	for _, want := range []string{"Flujo v1", "Borrador"} {
+	// The fixture's badges compose through the catalogue: a saved version and the
+	// no-workflow state both speak Spanish on a Spanish instance.
+	for _, want := range []string{"Flujo v1", "Sin flujo"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish catalog badge must render %q, got: %.1200s", want, body)
 		}
@@ -544,7 +543,6 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		"Flujo de la categoría",
 		"Pasos del flujo",
 		"Selecciona un paso para configurarlo. Arrastra para reordenar.",
-		"Dar una tarea al agente",
 		"Enviar a una mesa",
 		"Pedir información",
 		// Step-card facts come from the catalogue too, while the admin-authored
@@ -565,7 +563,7 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 			t.Errorf("Spanish workflow builder must render %q, got: %.1600s", want, body)
 		}
 	}
-	for _, unwanted := range []string{">Category workflow<", ">Workflow steps<", ">Give the agent a task<", ">Members of Support<", ">In progress<", ">Automatic<"} {
+	for _, unwanted := range []string{">Category workflow<", ">Workflow steps<", ">Members of Support<", ">In progress<", ">Automatic<"} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)
 		}
@@ -586,13 +584,13 @@ func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 	data := mobileBuilderPageData()
 	data.Issues = []domain.WorkflowValidationIssue{
 		{Step: 1, Field: "steps", Message: "workflow must have at least one step", Key: "error.workflow_min_steps"},
-		{Step: 1, Field: "draft", Message: draftConflictMessage, Key: "error.workflow_draft_conflict"},
+		{Step: 1, Field: "version", Message: versionConflictMessage, Key: "error.workflow_version_conflict"},
 		{Step: 1, Field: "raw", Message: "raw internal detail"},
 	}
 	body := renderLocalized(t, "es", "category_workflow", "workflow_builder", data)
 	for _, want := range []string{
 		"el flujo debe tener al menos un paso",
-		"Otra sesión cambió este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra el borrador más reciente.",
+		"Otra sesión guardó este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra la versión actual.",
 		"raw internal detail",
 	} {
 		if !strings.Contains(body, want) {
@@ -601,7 +599,7 @@ func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 	}
 	for _, unwanted := range []string{
 		"workflow must have at least one step",
-		draftConflictMessage,
+		versionConflictMessage,
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)
@@ -658,30 +656,27 @@ func TestSpanishWorkflowChecklist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Hacer el trabajo"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Llamar a quien reportó"}},
-		{Type: domain.StepResolve},
-	})
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		personStep("Hacer el trabajo"),
+		personStep("Llamar a quien reportó"),
+	}, domain.OnFinishResolve)
 	tkt := h.seedTicket(t, "lista en español", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 	h.assignTicket(t, tkt.ID, h.admin.ID)
 
 	body := h.get(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10), false).Body.String()
+	// The checklist renders the AUTHORED steps (the resolution is a version
+	// setting, not a row), and the current row says who is awaited.
 	for _, want := range []string{
-		"Asignado a Admin · tú",
 		"Esperando el paso anterior",
-		"Se ejecuta por sí solo",
-		"El ticket se marca como resuelto",
+		"Pendiente de ti",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish checklist must render %q, got: %.1600s", want, body)
 		}
 	}
 	for _, unwanted := range []string{
-		"Assigned to Admin",
 		"Waiting on the step before it",
-		"Runs on its own",
-		"The ticket is marked resolved",
+		"Waiting on you",
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish checklist must not render the English %q", unwanted)
@@ -712,61 +707,6 @@ func TestSpanishBadIdentifierErrors(t *testing.T) {
 		if body := rec.Body.String(); !strings.Contains(body, tc.want) {
 			t.Errorf("GET %s must render %q, got %q", tc.path, tc.want, strings.TrimSpace(body))
 		}
-	}
-}
-
-// TestSpanishKeylessErrorsAndLiteralsFollowTheInstanceLanguage covers the S18
-// defect class end to end. Two messages reached a page outside the catalogue: the
-// clone refusal the application raises when the target already has a draft, and
-// the metrics "No verifiable durations" literal. Both read Spanish on a Spanish
-// instance, and English keeps its historical bytes (S13).
-func TestSpanishKeylessErrorsAndLiteralsFollowTheInstanceLanguage(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		language     string
-		draftRefusal string
-	}{
-		{
-			name:         "english",
-			language:     application.InterfaceLanguageEnglish,
-			draftRefusal: "the target category already has a draft; cloning would overwrite it",
-		},
-		{
-			name:         "spanish",
-			language:     application.InterfaceLanguageSpanish,
-			draftRefusal: "la categoría de destino ya tiene un borrador; clonar lo sobrescribiría",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			if err := h.store.SettingsStore().SetInterfaceLanguage(t.Context(), tc.language); err != nil {
-				t.Fatalf("set interface language: %v", err)
-			}
-			source, err := h.categories.Create(t.Context(), "Clone source")
-			if err != nil {
-				t.Fatalf("create source: %v", err)
-			}
-			h.publishWorkflow(t, source.ID, domain.WorkflowDefinition{{Type: domain.StepResolve}})
-			target, err := h.categories.Create(t.Context(), "Clone target")
-			if err != nil {
-				t.Fatalf("create target: %v", err)
-			}
-			path := "/categories/" + strconv.FormatInt(target.ID, 10) + "/workflow/clone"
-			form := url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}
-			if first := h.postBuilder(t, path, form, false); first.Code != http.StatusSeeOther {
-				t.Fatalf("first clone = %d, want 303: %s", first.Code, first.Body.String())
-			}
-			refused := h.postBuilder(t, path, form, false)
-			if refused.Code != http.StatusUnprocessableEntity {
-				t.Fatalf("clone refusal = %d, want 422: %s", refused.Code, refused.Body.String())
-			}
-			if body := refused.Body.String(); !strings.Contains(body, tc.draftRefusal) {
-				t.Errorf("clone refusal must render %q, got: %.800s", tc.draftRefusal, body)
-			}
-			if tc.language == application.InterfaceLanguageSpanish && strings.Contains(refused.Body.String(), "already has a draft") {
-				t.Errorf("Spanish clone refusal must not render the English sentence: %.800s", refused.Body.String())
-			}
-		})
 	}
 }
 
@@ -936,14 +876,14 @@ func TestSpanishWorkflowValidationIssueArgs(t *testing.T) {
 	}
 }
 
-// TestSpanishCannotRunReason proves the AssessRunnable reason reaches the
-// category badge as a catalogue reference: a Spanish instance reads the reason
-// in Spanish, and English is unchanged.
+// TestSpanishCannotRunReason proves the save-time desk finding reaches the
+// category badge as a catalogue reference: a Spanish instance reads the reason in
+// Spanish, and English is unchanged.
 func TestSpanishCannotRunReason(t *testing.T) {
 	def := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 5, Strategy: domain.StrategyClaim}},
 	}
-	blocker := def.AssessRunnable(func(int64) (string, int, bool) { return "Infra", 0, true }).Blockers
+	blocker := def.ValidateForSave(func(int64) (string, int, bool) { return "Infra", 0, true })
 	if len(blocker) != 1 {
 		t.Fatalf("want one blocker, got %+v", blocker)
 	}

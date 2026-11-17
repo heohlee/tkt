@@ -135,7 +135,6 @@ var errorKey = map[string]string{
 	domain.ErrMsgClosedTicketReadOnly:                        "error.closed_ticket_read_only",
 	domain.ErrMsgCategoryWorkflowUnavailable:                 "error.category_workflow_unavailable",
 	domain.ErrMsgCreateUnassignedOnly:                        "error.create_unassigned_only",
-	domain.ErrMsgSolutionTooLong:                             "error.solution_too_long",
 	domain.ErrMsgCannedReplyTitleLength:                      "error.canned_reply_title_length",
 	domain.ErrMsgCannedReplyBodyLength:                       "error.canned_reply_body_length",
 	domain.ErrMsgCategoryNotRunnable:                         "error.category_not_runnable",

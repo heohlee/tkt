@@ -59,7 +59,7 @@ func (u *workflowUnitOfWork) CreateTicketWithRun(ctx context.Context, in applica
 	// Re-read the category's current version and its immutable steps_json. The
 	// adapter never reads draft_json for creation (availability = a published
 	// version exists, design S5 / WorkflowVersionStore).
-	curVersion, _, err := currentVersionTx(ctx, tx, in.CategoryID)
+	curVersion, _, _, err := currentVersionTx(ctx, tx, in.CategoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -283,18 +283,19 @@ func pinnedID(t *domain.Ticket) int64 {
 	return *t.WorkflowVersionID
 }
 
-// stepsByVersionTx reads the IMMUTABLE steps_json for a given workflow version id
-// (never draft_json). A missing version is a data/consistency error.
-func stepsByVersionTx(ctx context.Context, tx *sql.Tx, versionID int64) (string, error) {
-	var steps string
-	err := tx.QueryRowContext(ctx, `SELECT steps_json FROM workflow_versions WHERE id=?`, versionID).Scan(&steps)
+// stepsByVersionTx reads the IMMUTABLE authored steps_json and the on-finish
+// setting for a given workflow version id. A missing version is a
+// data/consistency error.
+func stepsByVersionTx(ctx context.Context, tx *sql.Tx, versionID int64) (string, domain.OnFinish, error) {
+	var steps, onFinish string
+	err := tx.QueryRowContext(ctx, `SELECT steps_json, on_finish FROM workflow_versions WHERE id=?`, versionID).Scan(&steps, &onFinish)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("sqlite: pinned workflow version %d not found", versionID)
+		return "", "", fmt.Errorf("sqlite: pinned workflow version %d not found", versionID)
 	}
 	if err != nil {
-		return "", fmt.Errorf("sqlite: read pinned workflow: %w", err)
+		return "", "", fmt.Errorf("sqlite: read pinned workflow: %w", err)
 	}
-	return steps, nil
+	return steps, domain.OnFinish(onFinish), nil
 }
 
 // recheckSnapshot is the SHARED snapshot recheck used by BOTH CreateTicketWithRun
@@ -307,19 +308,21 @@ func stepsByVersionTx(ctx context.Context, tx *sql.Tx, versionID int64) (string,
 // takes only concrete plan/version arguments — no callback or generic transaction
 // API.
 func recheckSnapshot(ctx context.Context, tx *sql.Tx, versionID int64, plan domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
-	steps, err := stepsByVersionTx(ctx, tx, versionID)
+	steps, onFinish, err := stepsByVersionTx(ctx, tx, versionID)
 	if err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
-	storedDef, err := domain.ParseWorkflowDefinition([]byte(steps))
+	authored, err := domain.ParseWorkflowDefinition([]byte(steps))
 	if err != nil {
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: parse stored workflow: %w", err)
 	}
 	// An invalid persisted definition is a DATA/validation error, never a position
-	// conflict (it is not plan staleness).
-	if iss := storedDef.Validate(); len(iss) > 0 {
+	// conflict (it is not plan staleness). The AUTHORED steps are what was saved,
+	// so those are what must be valid; the finish step is appended after.
+	if iss := authored.Validate(); len(iss) > 0 {
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: invalid stored workflow: %v", iss)
 	}
+	storedDef := authored.WithFinish(onFinish)
 	storedCanon, err := storedDef.MarshalCanonical()
 	if err != nil {
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: canonicalize stored workflow: %w", err)
@@ -586,7 +589,6 @@ func validateTerminalMatrix(conflict func(string) error, stepType domain.StepTyp
 //
 //	claim:      [ClaimAssignment] [new->in_progress Transition if ticket is new]
 //	form:       [FormAnswer, WorkflowStep]
-//	manual:     [WorkflowStep]
 //	resolve:    [Transition]  (exactly one)
 //	close:      [Transition, (Transition)]  (one or two ordered transitions)
 //	least_load: [LeastLoaded, (new->in_progress Transition if new)] (resolved in-tx)
@@ -700,24 +702,6 @@ func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) err
 			return 0, err
 		}
 		return 2, nil
-
-	case domain.StepManualTask:
-		// Exact group [WorkflowStep]; the enclosing loop consumes only this one op
-		// and continues with any contiguous automatic groups.
-		if len(ops) == 0 {
-			return 0, conflict("manual group missing")
-		}
-		ws, ok := ops[0].(application.WorkflowStepOperation)
-		if !ok {
-			return 0, conflict("manual group mismatch")
-		}
-		if err := requireIdx(ops[0]); err != nil {
-			return 0, err
-		}
-		if err := validateWorkflowStepOp(conflict, step, run, in, ws); err != nil {
-			return 0, err
-		}
-		return 1, nil
 
 	case domain.StepResolve, domain.StepClose:
 		// Exact terminal transition group consumed as the remainder: resolve is
@@ -1366,11 +1350,6 @@ func validateWorkflowStepOp(conflict func(string) error, step domain.WorkflowSte
 	if a.CreatedAt.Before(run.StartedAt) {
 		return conflict("workflow step before run start")
 	}
-	switch step.Type {
-	case domain.StepForm, domain.StepManualTask:
-	default:
-		return conflict("workflow step audit at terminal/unknown step")
-	}
 	return nil
 }
 
@@ -1632,21 +1611,22 @@ func refreshWorkflowResult(ctx context.Context, db *sql.DB, ticketID int64) (app
 // currentVersionTx reads the category's current published version id and its
 // immutable steps_json. A category with no current version returns (0, "", nil)
 // — availability is the caller's check (create rechecks it inside the tx).
-func currentVersionTx(ctx context.Context, tx *sql.Tx, categoryID int64) (int64, string, error) {
+func currentVersionTx(ctx context.Context, tx *sql.Tx, categoryID int64) (int64, string, domain.OnFinish, error) {
 	var (
-		cur   int64
-		steps string
+		cur      int64
+		steps    string
+		onFinish string
 	)
-	err := tx.QueryRowContext(ctx, `SELECT wv.id, wv.steps_json FROM category_workflows cw
+	err := tx.QueryRowContext(ctx, `SELECT wv.id, wv.steps_json, wv.on_finish FROM category_workflows cw
 		JOIN workflow_versions wv ON wv.id = cw.current_version_id AND wv.category_id = cw.category_id
-		WHERE cw.category_id = ?`, categoryID).Scan(&cur, &steps)
+		WHERE cw.category_id = ?`, categoryID).Scan(&cur, &steps, &onFinish)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", nil
+		return 0, "", "", nil
 	}
 	if err != nil {
-		return 0, "", fmt.Errorf("sqlite: read current version: %w", err)
+		return 0, "", "", fmt.Errorf("sqlite: read current version: %w", err)
 	}
-	return cur, steps, nil
+	return cur, steps, domain.OnFinish(onFinish), nil
 }
 
 // createTicketWithRunTx inserts the workflow-pinned ticket inside the caller's
@@ -1853,15 +1833,6 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 			if err := appendAuditEventsTx(ctx, tx, v.Audit); err != nil {
 				return err
 			}
-			// Amendment 2 (WA.4): the optional manual-task solution persists in
-			// ticket_manual_solutions ONLY when non-empty, reusing the operation's
-			// audit actor-user-id/created-at facts so completion, cursor, audit,
-			// and solution commit or roll back together in this one unit.
-			if v.Solution != "" {
-				if err := insertManualSolutionTx(ctx, tx, t.ID, v.StepIndex, v.Solution, v.Audit.ActorUserID, v.Audit.CreatedAt); err != nil {
-					return err
-				}
-			}
 			t.UpdatedAt = v.Audit.CreatedAt
 			lastAt = v.Audit.CreatedAt
 		case application.FormAnswerOperation:
@@ -2035,22 +2006,6 @@ func insertAnswerTx(ctx context.Context, tx *sql.Tx, ticketID int64, stepIndex i
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_form_answers (ticket_id, step_index, answers_json, submitted_by_user_id, submitted_at)
 		VALUES (?, ?, ?, ?, ?)`, ticketID, stepIndex, string(answers), submittedBy, formatTime(at)); err != nil {
 		return fmt.Errorf("sqlite: insert form answer: %w", err)
-	}
-	return nil
-}
-
-// insertManualSolutionTx persists one completed manual task's optional solution
-// (Amendment 2 migration 0009), keyed by the sealed persisted step index and
-// attributed with the SAME actor-user-id/timestamp facts as its completion
-// audit. The actor id is mandatory: a manual completion audit without a human
-// actor fails closed rather than writing an unattributable solution.
-func insertManualSolutionTx(ctx context.Context, tx *sql.Tx, ticketID int64, stepIndex int, solution string, actorUserID *int64, at time.Time) error {
-	if actorUserID == nil {
-		return fmt.Errorf("sqlite: manual solution requires the completion audit's human actor id")
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_manual_solutions (ticket_id, step_index, solution, created_by_user_id, created_at)
-		VALUES (?, ?, ?, ?, ?)`, ticketID, stepIndex, solution, *actorUserID, formatTime(at)); err != nil {
-		return fmt.Errorf("sqlite: insert manual solution: %w", err)
 	}
 	return nil
 }

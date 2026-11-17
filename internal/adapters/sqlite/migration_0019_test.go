@@ -41,7 +41,9 @@ func pre0019Migrations(t *testing.T) fstest.MapFS {
 // category_workflows as a NOT NULL INTEGER with DEFAULT 0, and that it is not
 // part of the primary key.
 func TestMigration0019DraftRevisionColumnShape(t *testing.T) {
-	s := newTestDB(t)
+	// Migrated exactly through 0019: 0049 rebuilds category_workflows without the
+	// draft columns, so the shape this migration produced is what it asserts.
+	s := newTestDBThrough(t, "0019_draft_revision.sql")
 
 	var (
 		colType string
@@ -79,7 +81,7 @@ func TestMigration0019DraftRevisionColumnShape(t *testing.T) {
 // TestMigration0019DraftRevisionCheckBound proves the CHECK is real: a
 // negative revision is rejected while 0 and positive values are accepted.
 func TestMigration0019DraftRevisionCheckBound(t *testing.T) {
-	s := newTestDB(t)
+	s := newTestDBThrough(t, "0019_draft_revision.sql")
 	ctx := context.Background()
 	cat := seedCategory(t, s, "rev-check")
 
@@ -127,7 +129,9 @@ func TestMigration0019UpgradePathPreservesExistingDraft(t *testing.T) {
 		t.Fatalf("insert pre-0019 draft: %v", err)
 	}
 
-	if err := migrate(ctx, pre.db, migrationsFS); err != nil {
+	// The upgrade target is exactly 0019: later migrations are outside this
+	// test's contract (0049 rebuilds this table without the draft columns).
+	if err := migrate(ctx, pre.db, migrationsBefore(t, "0019_draft_revision.sql", true)); err != nil {
 		t.Fatalf("upgrade pre-0019 db: %v", err)
 	}
 

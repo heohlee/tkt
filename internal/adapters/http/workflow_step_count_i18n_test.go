@@ -54,7 +54,7 @@ func TestMessagesNeverRenderABrokenVerb(t *testing.T) {
 	}...)
 	builder.Steps = workflowStepViews(builder.Draft, 0, builder.Desks)
 	builder.Issues = []domain.WorkflowValidationIssue{
-		{Step: 2, Field: "fields", Message: "Step 2: form must have at least one field", Key: "error.workflow.form_fields", Args: []any{2}},
+		{Step: 2, Field: "fields", Message: "Step 2: add instructions or at least one field", Key: "error.workflow.form_empty", Args: []any{2}},
 	}
 
 	catalog := fixtureCategoriesIndexData()

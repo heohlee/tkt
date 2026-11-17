@@ -32,7 +32,7 @@ func TestTicketListAgentSectionsUseCurrentClaimDeskAndExcludeOverlap(t *testing.
 	versionOther := seedPublished(t, s, catOther, claim(otherDesk))
 	versionMoved := seedPublished(t, s, catMoved, domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: deskA, Strategy: domain.StrategyClaim}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "already moved"}},
+		personStep("already moved"),
 	})
 	seed := func(number int, title string, categoryID, versionID int64, assignee *int64) domain.Ticket {
 		ticket := seedPinnedTicket(t, s, domain.Ticket{

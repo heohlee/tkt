@@ -88,18 +88,21 @@ func main() {
 	}
 	log.Printf("category: %s (id=%d)", cat.Name, cat.ID)
 
-	// Create a published workflow: one manual_task step
-	draft := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Handle the ticket"}},
-	}
-	issues, err := workflowSvc.Publish(context.Background(), *root, cat.ID, draft)
+	// Save the workflow: one assignee form step carrying its instructions.
+	// Saving IS publishing (S3), so this creates version 1 that new tickets run
+	// on; a step with no fields completes with no answers.
+	workflow := domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{Actor: domain.FormActorAssignee, Instructions: "Handle the ticket"},
+	}}
+	_, issues, err := workflowSvc.SaveVersion(context.Background(), *root, cat.ID, workflow, domain.OnFinishLeaveOpen, 0)
 	if err != nil {
-		log.Fatalf("publish workflow: %v", err)
+		log.Fatalf("save workflow: %v", err)
 	}
 	if len(issues) > 0 {
-		log.Fatalf("publish issues: %v", issues)
+		log.Fatalf("save issues: %v", issues)
 	}
-	log.Printf("published workflow for category %d", cat.ID)
+	log.Printf("saved workflow for category %d", cat.ID)
 
 	// A second desk with its own category, so journeys can tell two desks apart.
 	desk, err := deskSvc.Create(context.Background(), *root, "General Support")
@@ -130,16 +133,16 @@ func main() {
 	if err != nil {
 		log.Fatalf("create unrunnable category: %v", err)
 	}
-	assignDraft := domain.WorkflowDefinition{{
+	assignWorkflow := domain.WorkflowDefinition{{
 		Type:         domain.StepAssignToDesk,
 		AssignToDesk: &domain.AssignToDeskStep{DeskID: unstaffedDesk.ID, Strategy: domain.StrategyLeastLoaded},
 	}}
-	assignIssues, err := workflowSvc.Publish(context.Background(), *root, unrunnableCategory.ID, assignDraft)
+	_, assignIssues, err := workflowSvc.SaveVersion(context.Background(), *root, unrunnableCategory.ID, assignWorkflow, domain.OnFinishResolve, 0)
 	if err != nil {
-		log.Fatalf("publish unrunnable workflow: %v", err)
+		log.Fatalf("save unrunnable workflow: %v", err)
 	}
 	if len(assignIssues) > 0 {
-		log.Fatalf("publish unrunnable issues: %v", assignIssues)
+		log.Fatalf("save unrunnable issues: %v", assignIssues)
 	}
 	if err := deskSvc.RemoveMember(context.Background(), *root, unstaffedDesk.ID, root.ID); err != nil {
 		log.Fatalf("unstaff desk: %v", err)

@@ -1276,7 +1276,7 @@ func TestTicketService_CreateWithWorkflow_PinsVersionAndPlansInitialAutomatic(t 
 	// waits at the human manual step.
 	def := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 3, Strategy: domain.StrategyLeastLoaded}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Provision the server"}},
+		personStep("Provision the server"),
 	}
 	versionID := h.versions.publish(cat.ID, def)
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
@@ -1350,9 +1350,8 @@ func TestTicketService_CreateWithWorkflow_HumanFirstStepStopsInitialAdvancement(
 	cat := h.categories.seed("Bugs")
 	def := domain.WorkflowDefinition{
 		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "reason", Label: "Reason", Kind: domain.FieldShortText, Required: true}}}},
-		{Type: domain.StepResolve},
 	}
-	versionID := h.versions.publish(cat.ID, def)
+	versionID := h.versions.publishFinishing(cat.ID, def, domain.OnFinishResolve)
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 
 	ticket, err := h.svc.Create(context.Background(), actor, validCreateInput(cat.ID))
@@ -1376,13 +1375,15 @@ func TestTicketService_CreateWithWorkflow_HumanFirstStepStopsInitialAdvancement(
 
 // TestTicketService_CreateWithWorkflow_AllAutomaticCompletesAtCreation proves an
 // entirely automatic workflow resolves/advances within the same atomic create
-// unit: [resolve_ticket] alone plans the exact workflow transition, completes
-// the run at creation (CompletedAt from the injected clock), and the ticket is
-// stored resolved.
+// unit: one automatic routing step plus the version's resolve setting plans the
+// exact workflow transitions, completes the run at creation (CompletedAt from
+// the injected clock), and the ticket is stored resolved.
 func TestTicketService_CreateWithWorkflow_AllAutomaticCompletesAtCreation(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	versionID := h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepResolve}})
+	versionID := h.versions.publishFinishing(cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 3, Strategy: domain.StrategyLeastLoaded}},
+	}, domain.OnFinishResolve)
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 
 	ticket, err := h.svc.Create(context.Background(), actor, validCreateInput(cat.ID))
@@ -1390,17 +1391,19 @@ func TestTicketService_CreateWithWorkflow_AllAutomaticCompletesAtCreation(t *tes
 		t.Fatalf("Create: unexpected error: %v", err)
 	}
 	in := h.wfTx.calls[0]
-	if len(in.Operations) != 1 {
-		t.Fatalf("Create: [resolve_ticket] must plan exactly 1 terminal transition, got %d", len(in.Operations))
+	// [routing, finish]: the automatic least_loaded step, its new->in_progress
+	// transition, and the finish step's in_progress->resolved transition.
+	if len(in.Operations) != 3 {
+		t.Fatalf("Create: an all-automatic workflow must plan routing plus the finish transitions, got %d", len(in.Operations))
 	}
-	tr, ok := in.Operations[0].(application.TransitionOperation)
+	tr, ok := in.Operations[2].(application.TransitionOperation)
 	if !ok || tr.Audit.ToValue == nil || *tr.Audit.ToValue != string(domain.StateResolved) {
-		t.Fatalf("Create: terminal op must be the exact resolved transition, got %#v", in.Operations[0])
+		t.Fatalf("Create: the finish op must be the exact resolved transition, got %#v", in.Operations[2])
 	}
 	if tr.Audit.Actor != "workflow" || tr.Audit.ActorUserID != nil {
 		t.Fatalf("Create: terminal transition audit must stamp actor workflow, got %+v", tr.Audit)
 	}
-	if in.NextCursor != 1 || in.NextRunStatus != "completed" || in.NextTicketState != domain.StateResolved {
+	if in.NextCursor != 2 || in.NextRunStatus != "completed" || in.NextTicketState != domain.StateResolved {
 		t.Fatalf("Create: run must complete at creation in resolved, got cursor %d status %q state %q", in.NextCursor, in.NextRunStatus, in.NextTicketState)
 	}
 	if in.CompletedAt == nil || !in.CompletedAt.Equal(h.clock.now) {
@@ -1421,7 +1424,7 @@ func TestTicketService_CreateWithWorkflow_AllAutomaticCompletesAtCreation(t *tes
 func TestTicketService_CreateWithWorkflow_PropagatesUnitOfWorkFailure(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Do the thing"}}})
+	h.versions.publish(cat.ID, domain.WorkflowDefinition{personStep("Do the thing")})
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 	h.wfTx.failCreate = true
 	h.wfTx.failWith = errWorkflowUoWFailed
@@ -1449,7 +1452,7 @@ func TestTicketService_CreateWithWorkflow_PropagatesUnitOfWorkFailure(t *testing
 func TestTicketService_CreateWithWorkflow_LaterPublicationDoesNotChangePinnedVersion(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	v1 := h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "First pass"}}})
+	v1 := h.versions.publish(cat.ID, domain.WorkflowDefinition{personStep("First pass")})
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 	ticket, err := h.svc.Create(context.Background(), actor, validCreateInput(cat.ID))
 	if err != nil {
@@ -1457,7 +1460,7 @@ func TestTicketService_CreateWithWorkflow_LaterPublicationDoesNotChangePinnedVer
 	}
 
 	// A later publication switches the category's current version...
-	v2 := h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Second pass"}}})
+	v2 := h.versions.publish(cat.ID, domain.WorkflowDefinition{personStep("Second pass")})
 	if v2 == v1 {
 		t.Fatal("arrange: a later publish must allocate a new version id")
 	}
@@ -1551,7 +1554,7 @@ func TestTicketService_CreateWithWorkflow_FreezesSLACommitment(t *testing.T) {
 	h.slaSettings = &fakeSLASettingsStore{slaEnabled: true}
 	h.sla = application.NewSLAService(h.slaStore, h.slaSettings, h.clock)
 	h.svc = application.NewTicketServiceWithWorkflowCreate(h.tickets, h.users, h.categories, h.tx, application.NewViewBuilder(h.tickets, h.users, h.categories, h.comments, h.audits, newFakeDeskStore()), h.clock, h.versions, h.runner, h.wfTx, h.sla)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	h.versions.publish(cat.ID, def)
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 
@@ -1604,7 +1607,7 @@ func TestTicketService_CreateWithWorkflow_SLADisabledFreezesNothing(t *testing.T
 		&fakeSLASettingsStore{slaEnabled: false},
 	)
 	cat := h.categories.seed("Bugs")
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	h.versions.publish(cat.ID, def)
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 
@@ -1631,7 +1634,7 @@ func TestTicketService_CreateWithWorkflow_SLAResolveErrorFailsCreate(t *testing.
 		&fakeSLASettingsStore{slaEnabled: true},
 	)
 	cat := h.categories.seed("Bugs")
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	h.versions.publish(cat.ID, def)
 	actor := domain.User{ID: 7, Name: "Ada", Email: "ada@example.com", Role: domain.RoleUser}
 

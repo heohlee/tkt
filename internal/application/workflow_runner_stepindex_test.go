@@ -21,7 +21,7 @@ func TestWorkflowRunner_StepIndexSealedOnSemanticAudits(t *testing.T) {
 	}
 	def := domain.WorkflowDefinition{
 		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText}}}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do it"}},
+		personStep("do it"),
 	}
 	now := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
 	clock := &fakeClock{now: now}
@@ -58,12 +58,12 @@ func TestWorkflowRunner_StepIndexSealedOnSemanticAudits(t *testing.T) {
 	}
 	var manualAudit *domain.AuditEvent
 	for _, op := range plan.Operations {
-		if ws, ok := op.(application.WorkflowStepOperation); ok && ws.Audit.Action == domain.ActionWorkflowManualTask {
+		if ws, ok := op.(application.WorkflowStepOperation); ok && ws.Audit.Action == domain.ActionWorkflowAssigneeForm {
 			manualAudit = &ws.Audit
 		}
 	}
 	if manualAudit == nil || manualAudit.StepIndex == nil || *manualAudit.StepIndex != 1 {
-		t.Fatalf("manual task audit StepIndex = %v, want sealed 1", manualAudit)
+		t.Fatalf("person step audit StepIndex = %v, want sealed 1", manualAudit)
 	}
 
 	// A claim assignment seals its own step index; its planned new->in_progress

@@ -26,12 +26,11 @@ func TestWorkflowResponsibilityMetrics(t *testing.T) {
 		{name: "latest assignment replaces previous desk", history: []int{1, 2}, want: 2},
 		{name: "pending claim overrides previous desk", step: domain.StepAssignToDesk, strategy: domain.StrategyClaim, history: []int{1}, want: 2},
 		{name: "first pending claim needs no audit", step: domain.StepAssignToDesk, strategy: domain.StrategyClaim, want: 2},
-		{name: "manual step retains desk", step: domain.StepManualTask, history: []int{1}, want: 1},
 		{name: "form step retains desk", step: domain.StepForm, history: []int{1}, want: 1},
 		{name: "completed run ignores stale claim cursor and retains last desk", step: domain.StepAssignToDesk, strategy: domain.StrategyClaim, completed: true, history: []int{2, 1}, want: 1},
 		{name: "legacy without history has no category or member fallback"},
-		{name: "future claim is not responsibility", step: domain.StepManualTask},
-		{name: "claim at active cursor is responsibility", step: domain.StepManualTask, cursor: 1, want: 2},
+		{name: "future claim is not responsibility", step: domain.StepForm},
+		{name: "claim at active cursor is responsibility", step: domain.StepForm, cursor: 1, want: 2},
 		{name: "unexecuted least loaded is not responsibility", step: domain.StepAssignToDesk, strategy: domain.StrategyLeastLoaded},
 		{name: "out of range cursor retains evidence", step: domain.StepAssignToDesk, strategy: domain.StrategyClaim, cursor: 9, history: []int{1}, want: 1},
 		{name: "malformed assignment config is not evidence", step: domain.StepAssignToDesk, missingConfig: true},
@@ -59,8 +58,6 @@ func TestWorkflowResponsibilityMetrics(t *testing.T) {
 					if !tc.missingConfig {
 						step.AssignToDesk = &domain.AssignToDeskStep{DeskID: next.ID, Strategy: tc.strategy}
 					}
-				case domain.StepManualTask:
-					step.ManualTask = &domain.ManualTaskStep{Instructions: "Do work"}
 				case domain.StepForm:
 					step.Form = &domain.FormStep{Actor: domain.FormActorAssignee, Fields: []domain.FormField{{Key: "answer", Label: "Answer", Kind: domain.FieldShortText}}}
 				}
@@ -84,8 +81,10 @@ func TestWorkflowResponsibilityMetrics(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				// Current publication is not the ticket's immutable pin.
-				if _, err := s.db.Exec(`UPDATE category_workflows SET current_version_id=NULL WHERE category_id=?`, category.ID); err != nil {
+				// The current version is not the ticket's immutable pin: the pointer is
+				// dropped, which (saving being publishing) means the category has no
+				// current version at all while the ticket keeps its pinned one.
+				if _, err := s.db.Exec(`DELETE FROM category_workflows WHERE category_id=?`, category.ID); err != nil {
 					t.Fatal(err)
 				}
 			}

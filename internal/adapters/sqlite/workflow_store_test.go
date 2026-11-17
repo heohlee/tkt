@@ -3,8 +3,6 @@ package sqlite
 import (
 	"context"
 	"errors"
-	"strings"
-	"sync"
 	"testing"
 
 	"github.com/heohlee/tkt/internal/application"
@@ -27,207 +25,186 @@ func seedDesk(t *testing.T, s *Store, n string) int64 {
 	}
 	return d.ID
 }
-func TestWorkflowStore_DraftLifecycle(t *testing.T) {
+
+// TestWorkflowStore_SaveVersionIsPublishing pins S3 at the store boundary: one
+// save creates the NEXT immutable version, keeps every earlier one, moves the
+// current pointer, and records the on-finish setting and the saver.
+func TestWorkflowStore_SaveVersionIsPublishing(t *testing.T) {
 	s := newTestDB(t)
-	c1 := seedCategory(t, s, "cat-a")
-	ws := s.WorkflowStore()
-	d, err := ws.GetDraft(context.Background(), c1)
-	if err != nil || d != nil {
-		t.Fatalf("want nil got %q %v", string(d), err)
+	ctx := context.Background()
+	c := seedCategory(t, s, "cat-save")
+	desk := seedDeskWithMemberNamed(t, s, seedUserRaw(t, s, "Pub Agent", "pub@tkt.test", "agent"), "DeskPub")
+	editor := seedUserRole(t, s, "Editor", "editor@tkt.test", true, domain.RoleAdmin)
+	ws := newWorkflowStore(s.db)
+	claim := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}})
+
+	// Nothing saved yet: the builder reads an empty definition at version 0.
+	if current, err := ws.GetCurrentVersion(ctx, c); err != nil || current != nil {
+		t.Fatalf("no saved version = %+v, %v; want (nil, nil)", current, err)
 	}
-	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM category_workflows WHERE category_id=?`, c1).Scan(&n)
-	if n != 0 {
-		t.Fatalf("GetDraft created row %d", n)
+	versionNo, issues, err := ws.SaveVersion(ctx, c, claim, domain.OnFinishResolve, 0, &editor)
+	if err != nil || len(issues) != 0 || versionNo != 1 {
+		t.Fatalf("first save = version %d issues %+v err %v", versionNo, issues, err)
 	}
-	c2 := seedCategory(t, s, "cat-b")
-	a := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}})
-	if err := ws.UpsertDraft(context.Background(), c2, a); err != nil {
+	current, err := ws.GetCurrentVersion(ctx, c)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, _ := ws.GetDraft(context.Background(), c2)
-	if string(got) != string(a) {
-		t.Fatalf("mismatch %q vs %q", string(got), string(a))
+	if current.VersionNo != 1 || current.OnFinish != domain.OnFinishResolve {
+		t.Fatalf("saved version = number %d on-finish %q", current.VersionNo, current.OnFinish)
 	}
-	b := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do2"}}})
-	ws.UpsertDraft(context.Background(), c2, b)
-	got2, _ := ws.GetDraft(context.Background(), c2)
-	if string(got2) != string(b) {
-		t.Fatal("update mismatch")
+	if current.PublishedByUserID == nil || *current.PublishedByUserID != editor || current.PublishedByName != "Editor" || current.PublishedAt.IsZero() {
+		t.Fatalf("saved version attribution = %+v", current)
 	}
-	s.db.QueryRow(`SELECT COUNT(*) FROM category_workflows WHERE category_id=?`, c2).Scan(&n)
-	if n != 1 {
-		t.Fatalf("want 1 got %d", n)
+	firstID := current.VersionID
+
+	// A second save keeps the first version and creates the next one.
+	second := mustCanon(t, domain.WorkflowDefinition{personStep("do")})
+	versionNo, issues, err = ws.SaveVersion(ctx, c, second, domain.OnFinishClose, 1, &editor)
+	if err != nil || len(issues) != 0 || versionNo != 2 {
+		t.Fatalf("second save = version %d issues %+v err %v", versionNo, issues, err)
 	}
-	c3 := seedCategory(t, s, "cat-conc")
-	d3 := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}})
-	var wg sync.WaitGroup
-	wg.Add(2)
-	errs := make([]error, 2)
-	for i := 0; i < 2; i++ {
-		go func(i int) { defer wg.Done(); errs[i] = ws.UpsertDraft(context.Background(), c3, d3) }(i)
+	current, err = ws.GetCurrentVersion(ctx, c)
+	if err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
-	for _, e := range errs {
-		if e != nil {
-			t.Fatal(e)
-		}
+	if current.VersionNo != 2 || current.OnFinish != domain.OnFinishClose || current.VersionID == firstID {
+		t.Fatalf("current after second save = %+v", current)
 	}
-	s.db.QueryRow(`SELECT COUNT(*) FROM category_workflows WHERE category_id=?`, c3).Scan(&n)
-	if n != 1 {
-		t.Fatalf("want 1 got %d", n)
+	var firstNo int
+	var firstOnFinish string
+	if err := s.db.QueryRow(`SELECT version_no, on_finish FROM workflow_versions WHERE id=?`, firstID).Scan(&firstNo, &firstOnFinish); err != nil {
+		t.Fatal(err)
+	}
+	if firstNo != 1 || firstOnFinish != string(domain.OnFinishResolve) {
+		t.Fatalf("the first version changed: number %d on-finish %q", firstNo, firstOnFinish)
 	}
 }
-func TestWorkflowStore_Publish(t *testing.T) {
+
+// TestWorkflowStore_SaveVersionStaleExpectationRefuses proves the guard: a save
+// whose expected version is not the stored one writes NOTHING — no version, no
+// pointer move — and reports the typed conflict.
+func TestWorkflowStore_SaveVersionStaleExpectationRefuses(t *testing.T) {
 	s := newTestDB(t)
-	c := seedCategory(t, s, "cat-pub")
-	// A desk with an eligible member: an assignment step routing to an empty desk
-	// is refused at publish, because a ticket routed there can never move.
-	desk := seedDeskWithMemberNamed(t, s, seedUserRaw(t, s, "Pub Agent", "pub@tkt.test", "agent"), "DeskPub")
-	ws := s.WorkflowStore()
-	_, iss, _ := ws.Publish(context.Background(), c, []byte(`[]`), nil)
-	if len(iss) == 0 {
-		t.Fatal("empty want issues")
+	ctx := context.Background()
+	c := seedCategory(t, s, "cat-stale")
+	editor := seedUserRole(t, s, "Editor", "editor@tkt.test", true, domain.RoleAdmin)
+	ws := newWorkflowStore(s.db)
+	first := mustCanon(t, domain.WorkflowDefinition{personStep("one")})
+	if _, issues, err := ws.SaveVersion(ctx, c, first, domain.OnFinishLeaveOpen, 0, &editor); err != nil || len(issues) != 0 {
+		t.Fatalf("first save: %+v %v", issues, err)
 	}
-	var vc int
-	s.db.QueryRow(`SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, c).Scan(&vc)
-	if vc != 0 {
-		t.Fatal("empty created version")
+	stale := mustCanon(t, domain.WorkflowDefinition{personStep("stale tab")})
+	versionNo, issues, err := ws.SaveVersion(ctx, c, stale, domain.OnFinishResolve, 0, &editor)
+	if !errors.Is(err, application.ErrVersionConflict) {
+		t.Fatalf("stale save err = %v, want ErrVersionConflict", err)
 	}
-	_, iss, _ = ws.Publish(context.Background(), c, []byte(`[{"type":"unknown"}]`), nil)
-	if len(iss) == 0 {
-		t.Fatal("invalid want issues")
+	if versionNo != 0 || issues != nil {
+		t.Fatalf("stale save reported version %d issues %+v", versionNo, issues)
 	}
-	bad := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 9999, Strategy: domain.StrategyClaim}}})
-	_, iss, _ = ws.Publish(context.Background(), c, bad, nil)
-	if len(iss) == 0 {
-		t.Fatal("bad desk want issues")
+	if n := countRows(t, s, `SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, c); n != 1 {
+		t.Fatalf("version count after refused save = %d, want 1", n)
 	}
-	good := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}})
-	vid, iss, err := ws.Publish(context.Background(), c, good, nil)
-	if err != nil || len(iss) != 0 || vid == 0 {
-		t.Fatalf("publish %v %v %d", err, iss, vid)
+	current, err := ws.GetCurrentVersion(ctx, c)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var vno int
-	var steps string
-	s.db.QueryRow(`SELECT version_no, steps_json FROM workflow_versions WHERE id=?`, vid).Scan(&vno, &steps)
-	if vno != 1 || steps != string(good) {
-		t.Fatalf("vno %d steps %q", vno, steps)
+	if current.VersionNo != 1 || current.OnFinish != domain.OnFinishLeaveOpen {
+		t.Fatalf("refused save changed the current version: %+v", current)
 	}
-	var cur *int64
-	s.db.QueryRow(`SELECT current_version_id FROM category_workflows WHERE category_id=?`, c).Scan(&cur)
-	if cur == nil || *cur != vid {
-		t.Fatal("current not switched")
-	}
-	got, _ := ws.GetDraft(context.Background(), c)
-	if string(got) != string(good) {
-		t.Fatal("draft not stored")
-	}
-	vid2, iss, err := ws.Publish(context.Background(), c, good, nil)
-	if err != nil || len(iss) != 0 || vid2 == vid {
-		t.Fatalf("republish %v %v %d", err, iss, vid2)
-	}
-	var vno2 int
-	s.db.QueryRow(`SELECT version_no FROM workflow_versions WHERE id=?`, vid2).Scan(&vno2)
-	if vno2 != 2 {
-		t.Fatalf("want 2 got %d", vno2)
-	}
-	var before int
-	s.db.QueryRow(`SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, c).Scan(&before)
-	_, _, _ = ws.Publish(context.Background(), c, bad, nil)
-	var after int
-	s.db.QueryRow(`SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, c).Scan(&after)
-	if after != before {
-		t.Fatal("leaked")
-	}
-	var curAfter int64
-	s.db.QueryRow(`SELECT current_version_id FROM category_workflows WHERE category_id=?`, c).Scan(&curAfter)
-	if curAfter != vid2 {
-		t.Fatal("pointer changed")
-	}
-	if _, err := s.db.ExecContext(context.Background(), `UPDATE workflow_versions SET steps_json='[]' WHERE id=?`, vid); err == nil {
-		t.Fatal("trigger must block")
+	if steps, _ := current.Workflow.MarshalCanonical(); string(steps) != string(first) {
+		t.Fatalf("refused save changed the stored steps: %s", steps)
 	}
 }
+
+// TestWorkflowStore_SaveVersionRefusesInvalidDefinition proves every finding
+// blocks the save (S7): shape problems and desk facts alike, with zero writes.
+func TestWorkflowStore_SaveVersionRefusesInvalidDefinition(t *testing.T) {
+	s := newTestDB(t)
+	ctx := context.Background()
+	c := seedCategory(t, s, "cat-invalid")
+	editor := seedUserRole(t, s, "Editor", "editor@tkt.test", true, domain.RoleAdmin)
+	desk := seedDesk(t, s, "Empty")
+	ws := newWorkflowStore(s.db)
+	for _, tc := range []struct {
+		name  string
+		steps []byte
+		key   string
+	}{
+		{"empty definition", []byte(`[]`), "error.workflow_min_steps"},
+		{"unknown step type", []byte(`[{"type":"manual_task"}]`), "error.workflow.unknown_step_type"},
+		{"missing desk", mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk,
+			AssignToDesk: &domain.AssignToDeskStep{DeskID: 999999, Strategy: domain.StrategyClaim}}}), "error.workflow.choose_desk"},
+		{"desk without members", mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk,
+			AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}}), "error.workflow.no_members"},
+		{"form with nothing to ask", mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepForm,
+			Form: &domain.FormStep{Actor: domain.FormActorRequester}}}), "error.workflow.form_empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			versionNo, issues, err := ws.SaveVersion(ctx, c, tc.steps, domain.OnFinishLeaveOpen, 0, &editor)
+			if err != nil {
+				t.Fatalf("save: %v", err)
+			}
+			if versionNo != 0 || len(issues) == 0 || issues[0].Key != tc.key {
+				t.Fatalf("save = version %d issues %+v, want a %q issue", versionNo, issues, tc.key)
+			}
+			assertNoWorkflowVersion(t, s, c)
+		})
+	}
+}
+
+// TestWorkflowStore_Summaries pins the facts each row reports now that saving is
+// publishing: a category with no version, one with a version, and one whose desk
+// was emptied AFTER a healthy save (the only way to reach the state the badge
+// must state).
 func TestWorkflowStore_Summaries(t *testing.T) {
 	s := newTestDB(t)
+	ctx := context.Background()
 	cNone := seedCategory(t, s, "none")
-	cDraft := seedCategory(t, s, "draft")
-	cPub := seedCategory(t, s, "pub")
+	cSaved := seedCategory(t, s, "saved")
 	desk := seedDeskWithMemberNamed(t, s, seedUserRaw(t, s, "Sum Agent", "sum@tkt.test", "agent"), "DeskS")
 	ws := s.WorkflowStore()
-	ws.UpsertDraft(context.Background(), cDraft, mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "a"}}}))
-	ws.Publish(context.Background(), cPub, mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}}), nil)
-	sums, _ := ws.ListSummaries(context.Background())
+	seedSaved(t, s, cSaved, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk,
+		AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	sums, err := ws.ListSummaries(ctx)
+	if err != nil {
+		t.Fatalf("summaries: %v", err)
+	}
 	m := map[int64]application.WorkflowSummary{}
 	for _, v := range sums {
 		m[v.CategoryID] = v
 	}
-	// Facts, not three words. "Never published" and "published with edits not yet
-	// live" used to be the SAME value here, which is exactly what the index
-	// rendered as one word.
-	if got := m[cNone]; got.Version != 0 || got.HasDraft || got.PendingSteps != 0 {
+	if got := m[cNone]; got.Version != 0 || !got.CannotRun.Empty() {
 		t.Fatalf("not configured: %+v", got)
 	}
-	if got := m[cDraft]; got.Version != 0 || !got.HasDraft {
-		t.Fatalf("draft never published: %+v", got)
+	if got := m[cSaved]; got.Version != 1 || !got.CannotRun.Empty() {
+		t.Fatalf("saved and runnable: %+v", got)
 	}
-	if got := m[cPub]; got.Version != 1 || !got.HasDraft || got.PendingSteps != 0 {
-		t.Fatalf("a published category whose draft matches its live version has no pending work: %+v", got)
-	}
-	divergent := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "diff"}}})
-	ws.UpsertDraft(context.Background(), cPub, divergent)
-	sums, _ = ws.ListSummaries(context.Background())
-	for _, v := range sums {
-		if v.CategoryID == cPub && v.PendingSteps != 1 {
-			t.Fatalf("one differing step must report exactly 1 pending change: %+v", v)
-		}
-	}
-	// Draft edits never touch immutable versions: rows and numbers stay fixed,
-	// and reconverging the draft restores a state with no pending work.
-	good := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}})
-	var vid int64
-	var vno int
-	if err := s.db.QueryRow(`SELECT id, version_no FROM workflow_versions WHERE category_id=? ORDER BY version_no DESC LIMIT 1`, cPub).Scan(&vid, &vno); err != nil || vno != 1 {
-		t.Fatalf("published version before reconverge: (%v, %d)", err, vno)
-	}
-	ws.UpsertDraft(context.Background(), cPub, good)
-	sums, _ = ws.ListSummaries(context.Background())
-	for _, v := range sums {
-		if v.CategoryID == cPub && v.PendingSteps != 0 {
-			t.Fatalf("reconverged draft must report no pending work: %+v", v)
-		}
-	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, cPub).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("draft upserts must not create versions, rows = %d (%v)", n, err)
-	}
-	var curID int64
-	var curNo int
-	if err := s.db.QueryRow(`SELECT wv.id, wv.version_no FROM workflow_versions wv JOIN category_workflows cw ON cw.current_version_id=wv.id WHERE cw.category_id=?`, cPub).Scan(&curID, &curNo); err != nil || curID != vid || curNo != 1 {
-		t.Fatalf("current version pointer must stay immutable, got (%v, %d, %d)", curID, curNo, err)
-	}
-	// The state the publish gate exists to prevent, and the one the index could
-	// not show. Publish can no longer create it — an assignment step on an empty
-	// desk is refused — but operation still can: the desk loses its last member
-	// after a healthy publish. A published category that cannot take tickets MUST
-	// NOT read as a healthy one, or the admin has no way to discover it.
+
+	// A saved version whose desk loses its last member must say why it cannot
+	// run: the save was valid, the world changed after it.
 	if _, err := s.db.Exec(`DELETE FROM desk_members WHERE desk_id=?`, desk); err != nil {
 		t.Fatalf("empty the desk: %v", err)
 	}
-	sums, _ = ws.ListSummaries(context.Background())
+	sums, err = ws.ListSummaries(ctx)
+	if err != nil {
+		t.Fatalf("summaries: %v", err)
+	}
 	for _, v := range sums {
-		if v.CategoryID == cPub && v.CannotRun.Empty() {
-			t.Fatalf("a published category whose desk has no member must say why it cannot run: %+v", v)
+		if v.CategoryID == cSaved && v.CannotRun.Empty() {
+			t.Fatalf("a saved category whose desk has no member must say why it cannot run: %+v", v)
 		}
 	}
 
-	avail, _ := ws.ListAvailableCategories(context.Background())
+	avail, err := ws.ListAvailableCategories(ctx)
+	if err != nil {
+		t.Fatalf("available: %v", err)
+	}
 	ids := map[int64]bool{}
 	for _, c := range avail {
 		ids[c.ID] = true
 	}
-	if ids[cNone] || ids[cDraft] || !ids[cPub] {
+	if ids[cNone] || !ids[cSaved] {
 		t.Fatalf("available %v", ids)
 	}
 }
@@ -270,10 +247,12 @@ func TestWorkflowStore_SummariesCountsOpenTickets(t *testing.T) {
 func TestWorkflowStore_CascadeNullPin(t *testing.T) {
 	s := newTestDB(t)
 	c := seedCategory(t, s, "cascade")
-	desk := seedDesk(t, s, "DeskC")
-	ws := s.WorkflowStore()
+	desk := seedDeskWithMemberNamed(t, s, seedUserRaw(t, s, "Cascade Agent", "cascade@tkt.test", "agent"), "DeskC")
 	def := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}})
-	ws.Publish(context.Background(), c, def, nil)
+	// The saver requires a runnable desk: a desk with no member cannot be saved,
+	// so this fixture staffs it and then removes the member, proving the cascade
+	// on a real save.
+	publishFixture(t, s, c, def)
 	var vid int64
 	s.db.QueryRow(`SELECT current_version_id FROM category_workflows WHERE category_id=?`, c).Scan(&vid)
 	s.db.ExecContext(context.Background(), `INSERT INTO tickets (number,title,description,requester_name,requester_email,category_id,priority,state,created_at,updated_at,workflow_version_id) VALUES (1,'t','', 'r','e',?,'medium','new','2026-08-06T10:00:00Z','2026-08-06T10:00:00Z',NULL)`, c)
@@ -298,353 +277,10 @@ func TestWorkflowStore_CascadeNullPin(t *testing.T) {
 		t.Fatalf("wv %d", n)
 	}
 	c2 := seedCategory(t, s, "cascade2")
-	ws.Publish(context.Background(), c2, def, nil)
+	publishFixture(t, s, c2, def)
 	s.db.ExecContext(context.Background(), `DELETE FROM categories WHERE id=?`, c2)
 	s.db.QueryRow(`SELECT COUNT(*) FROM category_workflows WHERE category_id=?`, c2).Scan(&n)
 	if n != 0 {
 		t.Fatalf("cw2 %d", n)
-	}
-}
-
-// TestWorkflowStore_SaveDraftIfRevisionRefusesStaleWriter is the issue #254
-// falsification test at the store boundary: two writers carry the SAME
-// expected revision (the stale tab and the tab that saved first). The first
-// write must win, the second must be refused with ErrDraftRevisionConflict,
-// and the winner's bytes must be the stored draft. Sequential on purpose: no
-// sleeps, no polling, no t.Parallel.
-func TestWorkflowStore_SaveDraftIfRevisionRefusesStaleWriter(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-rev")
-	actor := seedUser(t, s, "Editor", "editor@example.com", true)
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-
-	winner := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "winner"}}})
-	stale := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "stale tab"}}})
-
-	next, err := ws.SaveDraftIfRevision(ctx, cat, 0, actor, winner)
-	if err != nil {
-		t.Fatalf("first writer: %v", err)
-	}
-	if next != 1 {
-		t.Fatalf("first guarded write revision = %d, want 1", next)
-	}
-
-	// The stale tab carries the SAME expected revision 0.
-	if _, err := ws.SaveDraftIfRevision(ctx, cat, 0, actor, stale); !errors.Is(err, application.ErrDraftRevisionConflict) {
-		t.Fatalf("stale write err = %v, want ErrDraftRevisionConflict", err)
-	}
-
-	got, revision, err := ws.GetDraftWithRevision(ctx, cat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(winner) {
-		t.Fatalf("stored draft = %s, want the winner's %s", got, winner)
-	}
-	if revision != 1 {
-		t.Fatalf("stored revision = %d, want 1 (a refused write must not advance it)", revision)
-	}
-}
-
-// The positive path: the correct revision succeeds and advances the revision,
-// and the second write is accepted where the stale one was not.
-func TestWorkflowStore_SaveDraftIfRevisionAdvancesOnCorrectRevision(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-rev-advance")
-	actor := seedUser(t, s, "Editor", "editor@example.com", true)
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-
-	first := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "one"}}})
-	second := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "two"}}})
-
-	if next, err := ws.SaveDraftIfRevision(ctx, cat, 0, actor, first); err != nil || next != 1 {
-		t.Fatalf("first write next=%d err=%v, want 1 and nil", next, err)
-	}
-	if next, err := ws.SaveDraftIfRevision(ctx, cat, 1, actor, second); err != nil || next != 2 {
-		t.Fatalf("second write next=%d err=%v, want 2 and nil", next, err)
-	}
-	got, revision, err := ws.GetDraftWithRevision(ctx, cat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if revision != 2 || string(got) != string(second) {
-		t.Fatalf("after two guarded writes: revision=%d draft=%s, want 2 and %s", revision, got, second)
-	}
-}
-
-// A category that was never edited has no row and no revision: both reads
-// answer (nil, 0, nil) without creating a row.
-func TestWorkflowStore_GetDraftWithRevisionAbsentIsZero(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-rev-absent")
-	ws := newWorkflowStore(s.db)
-
-	got, revision, err := ws.GetDraftWithRevision(context.Background(), cat)
-	if err != nil || got != nil || revision != 0 {
-		t.Fatalf("absent draft = (%q, %d, %v), want (nil, 0, nil)", got, revision, err)
-	}
-	var n int
-	s.db.QueryRow(`SELECT COUNT(*) FROM category_workflows WHERE category_id=?`, cat).Scan(&n)
-	if n != 0 {
-		t.Fatalf("reading an absent revision created a row (%d)", n)
-	}
-}
-
-// TestWorkflowStore_PublishAtRevisionRefusesStaleWriter is the publish-side
-// falsification test at the store boundary: publishing superseded bytes with an
-// out-of-date revision must write NOTHING — no draft overwrite and no version —
-// and report ErrDraftRevisionConflict.
-func TestWorkflowStore_PublishAtRevisionRefusesStaleWriter(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-pub-rev")
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-
-	newer := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "newer"}}})
-	stale := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "stale"}}})
-
-	// A newer draft is already at revision 1.
-	actor := seedUser(t, s, "Editor", "editor@example.com", true)
-	if rev, err := ws.SaveDraftIfRevision(ctx, cat, 0, actor, newer); err != nil || rev != 1 {
-		t.Fatalf("advance revision: rev=%d err=%v, want 1 and nil", rev, err)
-	}
-
-	// The stale tab still publishes at revision 0.
-	if _, _, _, err := ws.PublishAtRevision(ctx, cat, stale, 0, nil); !errors.Is(err, application.ErrDraftRevisionConflict) {
-		t.Fatalf("stale publish err = %v, want ErrDraftRevisionConflict", err)
-	}
-	got, revision, err := ws.GetDraftWithRevision(ctx, cat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(newer) || revision != 1 {
-		t.Fatalf("after refused publish: revision=%d draft=%s, want 1 and the newer bytes", revision, got)
-	}
-	var versions int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, cat).Scan(&versions); err != nil {
-		t.Fatal(err)
-	}
-	if versions != 0 {
-		t.Fatalf("a refused publish created %d versions, want 0", versions)
-	}
-}
-
-// TestWorkflowStore_CloneConcurrentWritesHaveOneWinner drives two consumers of
-// the clone use case at the same empty target. Whatever the interleaving, the
-// target draft is written ONCE: either the two guarded writes race and the
-// compare-and-swap refuses the loser, or the second clone sees the first's
-// bytes at its emptiness check and is refused there. The winner's bytes are the
-// source's, and the target's revision advances exactly once. No sleeps, no
-// polling, no t.Parallel.
-func TestWorkflowStore_CloneConcurrentWritesHaveOneWinner(t *testing.T) {
-	s := newTestDB(t)
-	source := seedCategory(t, s, "clone-source")
-	target := seedCategory(t, s, "clone-target")
-	ws := s.WorkflowStore()
-	ctx := context.Background()
-	def := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "concurrent clone"}}})
-	if _, iss, err := ws.Publish(ctx, source, def, nil); err != nil || len(iss) != 0 {
-		t.Fatalf("publish source: iss=%v err=%v", iss, err)
-	}
-	svc := application.NewWorkflowService(ws)
-	adminID := seedUserRole(t, s, "Cloner", "cloner@example.com", true, domain.RoleAdmin)
-	admin := domain.User{ID: adminID, Role: domain.RoleAdmin, Active: true}
-
-	const clones = 2
-	errs := make([]error, clones)
-	var wg sync.WaitGroup
-	wg.Add(clones)
-	for i := 0; i < clones; i++ {
-		go func(i int) { defer wg.Done(); errs[i] = svc.Clone(ctx, admin, source, target) }(i)
-	}
-	wg.Wait()
-
-	succeeded, refused := 0, 0
-	for _, err := range errs {
-		switch {
-		case err == nil:
-			succeeded++
-		case strings.Contains(err.Error(), "already has a draft"):
-			refused++
-		default:
-			t.Fatalf("unexpected clone error: %v", err)
-		}
-	}
-	if succeeded != 1 || refused != 1 {
-		t.Fatalf("concurrent clones: %d succeeded, %d refused; want exactly one of each (%v)", succeeded, refused, errs)
-	}
-	got, revision, err := ws.(application.WorkflowDraftRevisionStore).GetDraftWithRevision(ctx, target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != string(def) {
-		t.Fatalf("stored draft = %s, want the winner's bytes %s", got, def)
-	}
-	if revision != 1 {
-		t.Fatalf("target revision = %d, want exactly 1 accepted write", revision)
-	}
-	var versions int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_versions WHERE category_id=?`, target).Scan(&versions); err != nil || versions != 0 {
-		t.Fatalf("clone must not publish; target versions = %d (%v)", versions, err)
-	}
-}
-
-// The positive path: a publish at the correct revision creates the version,
-// advances the revision, and leaves a later save at the pre-publish revision
-// refused.
-func TestWorkflowStore_PublishAtRevisionAdvancesAndBlocksOldRevision(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-pub-advance")
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-	draft := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "one"}}})
-	actor := seedUser(t, s, "Editor", "editor@example.com", true)
-
-	vid, revision, iss, err := ws.PublishAtRevision(ctx, cat, draft, 0, nil)
-	if err != nil || len(iss) != 0 || vid == 0 || revision != 1 {
-		t.Fatalf("publish: vid=%d revision=%d iss=%v err=%v, want a version, 1, none, nil", vid, revision, iss, err)
-	}
-	if got, stored, err := ws.GetDraftWithRevision(ctx, cat); err != nil || string(got) != string(draft) || stored != 1 {
-		t.Fatalf("after publish: revision=%d draft=%s err=%v, want 1 and the published bytes", stored, got, err)
-	}
-	if _, err := ws.SaveDraftIfRevision(ctx, cat, 0, actor, draft); !errors.Is(err, application.ErrDraftRevisionConflict) {
-		t.Fatalf("save at the pre-publish revision err = %v, want ErrDraftRevisionConflict", err)
-	}
-	if next, err := ws.SaveDraftIfRevision(ctx, cat, revision, actor, draft); err != nil || next != 2 {
-		t.Fatalf("save at the published revision: next=%d err=%v, want 2 and nil", next, err)
-	}
-}
-
-// TestWorkflowStore_SaveDraftIfRevisionRecordsAttribution is the issue #253
-// falsification at the store boundary: an accepted draft write records the
-// acting operator and the instant in the SAME statement, and a REFUSED stale
-// write records nothing at all. If attribution were a separate write, a refused
-// edit could still overwrite the previous author.
-func TestWorkflowStore_SaveDraftIfRevisionRecordsAttribution(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-attribution")
-	editor := seedUser(t, s, "Editor", "editor@example.com", true)
-	other := seedUser(t, s, "Other", "other@example.com", true)
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-
-	first := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "first"}}})
-	if _, err := ws.SaveDraftIfRevision(ctx, cat, 0, editor, first); err != nil {
-		t.Fatalf("first attributed write: %v", err)
-	}
-
-	got, err := ws.GetAttribution(ctx, cat)
-	if err != nil {
-		t.Fatalf("get attribution: %v", err)
-	}
-	if got.DraftUpdatedByUserID != editor || got.DraftUpdatedByName != "Editor" {
-		t.Errorf("draft editor = (%d, %q), want (%d, %q)", got.DraftUpdatedByUserID, got.DraftUpdatedByName, editor, "Editor")
-	}
-	if got.DraftUpdatedAt.IsZero() {
-		t.Error("draft updated at is zero, want the instant of the accepted write")
-	}
-
-	// A stale tab carrying the SAME revision 0 is refused: the editor and the
-	// instant must still describe the accepted write, not the refused one.
-	stale := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "stale"}}})
-	if _, err := ws.SaveDraftIfRevision(ctx, cat, 0, other, stale); !errors.Is(err, application.ErrDraftRevisionConflict) {
-		t.Fatalf("stale write err = %v, want ErrDraftRevisionConflict", err)
-	}
-	after, err := ws.GetAttribution(ctx, cat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.DraftUpdatedByUserID != editor || !after.DraftUpdatedAt.Equal(got.DraftUpdatedAt) {
-		t.Errorf("a refused write changed attribution: got (%d, %s), want (%d, %s)", after.DraftUpdatedByUserID, after.DraftUpdatedAt, editor, got.DraftUpdatedAt)
-	}
-}
-
-// TestWorkflowStore_PublishRecordsAttributionAndVersionFacts proves a publish
-// is attributed like any other draft mutation and that the LIVE version's
-// stored facts (version_no, published_by_user_id, published_at) read back with
-// the publisher's name resolved.
-func TestWorkflowStore_PublishRecordsAttributionAndVersionFacts(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-publish-attribution")
-	publisher := seedUser(t, s, "Publisher", "publisher@example.com", true)
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-	draft := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "published"}}})
-
-	if _, _, _, err := ws.PublishAtRevision(ctx, cat, draft, 0, &publisher); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-
-	got, err := ws.GetAttribution(ctx, cat)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Version != 1 {
-		t.Errorf("live version = %d, want 1", got.Version)
-	}
-	if got.PublishedByUserID != publisher || got.PublishedByName != "Publisher" {
-		t.Errorf("publisher = (%d, %q), want (%d, %q)", got.PublishedByUserID, got.PublishedByName, publisher, "Publisher")
-	}
-	if got.PublishedAt.IsZero() {
-		t.Error("published at is zero, want the publish instant")
-	}
-	if got.DraftUpdatedByUserID != publisher || got.DraftUpdatedAt.IsZero() {
-		t.Errorf("publish must attribute the draft it rewrote, got (%d, %s)", got.DraftUpdatedByUserID, got.DraftUpdatedAt)
-	}
-}
-
-// A category that was never configured has nothing recorded: the read answers
-// the zero value with a nil error and creates no row.
-func TestWorkflowStore_GetAttributionAbsentIsZero(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "cat-no-attribution")
-	ws := newWorkflowStore(s.db)
-
-	got, err := ws.GetAttribution(context.Background(), cat)
-	if err != nil {
-		t.Fatalf("get attribution: %v", err)
-	}
-	if got != (application.WorkflowAttribution{}) {
-		t.Fatalf("absent attribution = %+v, want the zero value", got)
-	}
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM category_workflows WHERE category_id=?`, cat).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Fatalf("reading attribution created a workflow row (%d)", n)
-	}
-}
-
-// ListAttribution reads every configured category in one pass, keyed by id.
-func TestWorkflowStore_ListAttribution(t *testing.T) {
-	s := newTestDB(t)
-	a := seedCategory(t, s, "attr-a")
-	b := seedCategory(t, s, "attr-b")
-	_ = seedCategory(t, s, "attr-untouched")
-	editor := seedUser(t, s, "Editor", "editor@example.com", true)
-	ws := newWorkflowStore(s.db)
-	ctx := context.Background()
-	draft := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "x"}}})
-	if _, err := ws.SaveDraftIfRevision(ctx, a, 0, editor, draft); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ws.SaveDraftIfRevision(ctx, b, 0, editor, draft); err != nil {
-		t.Fatal(err)
-	}
-
-	all, err := ws.ListAttribution(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(all) != 2 {
-		t.Fatalf("attribution entries = %d, want 2 (configured categories only)", len(all))
-	}
-	for _, id := range []int64{a, b} {
-		if got := all[id].DraftUpdatedByUserID; got != editor {
-			t.Errorf("category %d editor = %d, want %d", id, got, editor)
-		}
 	}
 }

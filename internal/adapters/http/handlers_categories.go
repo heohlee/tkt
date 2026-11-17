@@ -138,26 +138,20 @@ type categoryDrawerData struct {
 //
 // It is composed here, from facts, rather than in the store, so the wording is a
 // presentation concern; and it is the only composition, so no surface invents a
-// competing vocabulary. Before this, the store returned one of three words and
-// "published with edits not yet live" rendered as the same "Draft" as "never
-// published" — two different governance states behind one word.
+// competing vocabulary.
+//
+// There is no draft to report (S3: saving IS publishing), so a category has a
+// saved version or none, and the saved version can be unable to run.
 func categoryBadge(s application.WorkflowSummary) application.Msg {
 	switch {
-	case s.Version == 0 && !s.HasDraft:
-		return application.MsgRef("categories.badge.not_configured")
 	case s.Version == 0:
-		return application.MsgRef("categories.badge.draft_only")
+		return application.MsgRef("categories.badge.not_configured")
 	case !s.CannotRun.Empty():
-		// Published, and unable to move a ticket. Without this the category looked
+		// Saved, and unable to move a ticket. Without this the category looked
 		// exactly like a healthy one while every ticket filed against it failed.
 		// The reason is a catalogue reference (or data), composed as a nested
 		// sentence so it follows the instance language.
 		return application.MsgRef("categories.badge.cannot_run", application.Nested(s.CannotRun))
-	case s.PendingSteps == 1:
-		return application.MsgRef("categories.badge.published_one_change", application.Text(strconv.Itoa(s.Version)))
-	case s.PendingSteps > 1:
-		return application.MsgRef("categories.badge.published_many_changes",
-			application.Text(strconv.Itoa(s.Version)), application.Text(strconv.Itoa(s.PendingSteps)))
 	default:
 		return application.MsgRef("categories.badge.published", application.Text(strconv.Itoa(s.Version)))
 	}

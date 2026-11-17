@@ -92,13 +92,15 @@ func (s *deskStore) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// All immutable versions matter, not just the current pointer: older versions
+// Every immutable version matters, not just the current pointer: older versions
 // can still be pinned by tickets. Decode with the domain parser rather than
 // matching JSON text (which could confuse IDs or instructional prose). Broken
 // stored JSON fails closed, without deleting a potentially referenced desk.
+//
+// Only workflow_versions is scanned: saving IS publishing (S3), so a saved-but-
+// never-versioned definition no longer exists anywhere.
 func workflowReferencesDesk(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT draft_json FROM category_workflows WHERE draft_json IS NOT NULL
-		UNION ALL SELECT steps_json FROM workflow_versions`)
+	rows, err := tx.QueryContext(ctx, `SELECT steps_json FROM workflow_versions`)
 	if err != nil {
 		return false, fmt.Errorf("sqlite: delete desk workflow references: %w", err)
 	}

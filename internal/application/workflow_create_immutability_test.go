@@ -45,18 +45,19 @@ func workflowCreateMutationFixture() domain.WorkflowDefinition {
 				{Key: "priority", Label: "Priority", Kind: domain.FieldSingleSelect, Options: []string{"low", "high"}},
 			},
 		}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Provision the server"}},
+		personStep("Provision the server"),
 	}
 }
 
 // mutateWorkflowAllShapes mutates every nested pointer/slice shape of the closed
 // WorkflowDefinition union in place: each step's Type, the AssignToDesk payload
 // fields, the Form actor plus its nested Fields slice (element fields and a
-// slice append) and an Options slice element, and the ManualTask payload. A
+// slice append) and an Options slice element, and the person step's
+// instructions. A
 // deep-snapshotting boundary must make ALL of these invisible to a plan it
 // captured before (or regardless of) the mutation.
 func mutateWorkflowAllShapes(wf domain.WorkflowDefinition) {
-	wf[0].Type = domain.StepManualTask
+	wf[0].Type = "tampered"
 	wf[0].AssignToDesk.DeskID = 999
 	wf[0].AssignToDesk.Strategy = domain.StrategyClaim
 
@@ -71,7 +72,7 @@ func mutateWorkflowAllShapes(wf domain.WorkflowDefinition) {
 	wf[1].Form.Fields = append(wf[1].Form.Fields, domain.FormField{Key: "extra", Label: "Extra", Kind: domain.FieldShortText})
 
 	wf[2].Type = domain.StepAssignToDesk
-	wf[2].ManualTask.Instructions = "HACKED"
+	wf[2].Form.Instructions = "HACKED"
 }
 
 // TestTicketService_CreateWithWorkflow_CapturedPlanImmuneToStoreMutation is the
@@ -102,7 +103,7 @@ func TestTicketService_CreateWithWorkflow_CapturedPlanImmuneToStoreMutation(t *t
 	stored.VersionID = 777
 
 	in := h.wfTx.calls[0]
-	if !reflect.DeepEqual(in.Workflow, workflowCreateMutationFixture()) {
+	if !reflect.DeepEqual(in.Workflow, workflowCreateMutationFixture().WithFinish(domain.OnFinishLeaveOpen)) {
 		t.Fatal("Create: the captured plan must be a deep snapshot — mutating the store-owned definition after capture must not alter the pinned workflow")
 	}
 	if in.ExpectedVersionID != versionID {
@@ -150,7 +151,7 @@ func TestTicketService_CreateWithWorkflow_OriginalDefMutationAfterPublishDoesNot
 		t.Fatalf("Create: unexpected error: %v", err)
 	}
 	in := h.wfTx.calls[0]
-	if !reflect.DeepEqual(in.Workflow, want) {
+	if !reflect.DeepEqual(in.Workflow, want.WithFinish(domain.OnFinishLeaveOpen)) {
 		t.Fatal("Create: a mutation of the caller's definition after publish must not leak into the captured plan")
 	}
 	if in.ExpectedVersionID == 0 {
@@ -203,7 +204,7 @@ func TestTicketService_CreateWithWorkflow_CapturesUntrustedSourceOnce(t *testing
 		t.Fatalf("Create: exactly one CreateTicketWithRun plan expected, got %d", len(wfTx.calls))
 	}
 	in := wfTx.calls[0]
-	if !reflect.DeepEqual(in.Workflow, want) {
+	if !reflect.DeepEqual(in.Workflow, want.WithFinish(domain.OnFinishLeaveOpen)) {
 		t.Fatal("Create: the persisted workflow must be the SAME definition the runner planned against — a mid-flight mutation of the untrusted source must not produce a divergent persisted snapshot B")
 	}
 	if in.ExpectedVersionID != versionID {

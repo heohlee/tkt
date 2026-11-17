@@ -22,12 +22,32 @@ func fm(a domain.FormActor, f ...domain.FormField) domain.WorkflowStep {
 	return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: a, Fields: f}}
 }
 func man() domain.WorkflowStep {
-	return domain.WorkflowStep{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}
+	return personStep("do")
 }
+
+// pinnedVersion models the version an execution snapshot carries. A fixture that
+// ends its definition with a terminal step is expressing the version's ON-FINISH
+// setting (S5): that step is not authored, so it is stripped into OnFinish and
+// the runner appends it again itself. Every step index in the expectations
+// therefore stays exactly the same.
+func pinnedVersion(def domain.WorkflowDefinition) (domain.WorkflowDefinition, domain.OnFinish) {
+	if len(def) == 0 {
+		return def, domain.OnFinishLeaveOpen
+	}
+	switch def[len(def)-1].Type {
+	case domain.StepResolve:
+		return def[:len(def)-1], domain.OnFinishResolve
+	case domain.StepClose:
+		return def[:len(def)-1], domain.OnFinishClose
+	}
+	return def, domain.OnFinishLeaveOpen
+}
+
 func snap(st domain.State, cur int, def domain.WorkflowDefinition) application.WorkflowExecutionSnapshot {
 	n := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
 	t := &domain.Ticket{ID: 1, State: st, CreatedAt: n, UpdatedAt: n, RequesterUserID: ptr(int64(1))}
-	return application.WorkflowExecutionSnapshot{Ticket: t, Run: &application.WorkflowRun{TicketID: 1, CurrentStepIndex: cur, Status: "active", StartedAt: n}, Workflow: def}
+	authored, onFinish := pinnedVersion(def)
+	return application.WorkflowExecutionSnapshot{Ticket: t, Run: &application.WorkflowRun{TicketID: 1, CurrentStepIndex: cur, Status: "active", StartedAt: n}, Workflow: authored, OnFinish: onFinish}
 }
 func TestWorkflowRunner_PositionConflict(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
@@ -101,15 +121,20 @@ func TestWorkflowRunner_LifecycleAndAssignment(t *testing.T) {
 			t.Fatalf("least op %+v", pl.Operations[0])
 		}
 	})
-	t.Run("manual advances", func(t *testing.T) {
+	t.Run("person form advances with no answers", func(t *testing.T) {
 		s := snap(domain.StateNew, 0, wf(man()))
 		s.Ticket.UserID = ptr(int64(1))
 		pl, err := r.PlanComplete(context.Background(), s, application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 1})
-		if err != nil || pl.NextCursor != 1 || len(pl.Operations) != 1 {
-			t.Fatalf("manual %v %+v", err, pl.Operations)
+		if err != nil || pl.NextCursor != 1 || len(pl.Operations) != 2 {
+			t.Fatalf("person step %v %+v", err, pl.Operations)
 		}
-		if _, ok := pl.Operations[0].(application.WorkflowStepOperation); !ok {
-			t.Fatalf("manual op %+v", pl.Operations[0])
+		fa, ok := pl.Operations[0].(application.FormAnswerOperation)
+		if !ok || string(fa.AnswersJSON) != "[]" {
+			t.Fatalf("instructions-only answer = %+v, want the empty array", pl.Operations[0])
+		}
+		ws, ok := pl.Operations[1].(application.WorkflowStepOperation)
+		if !ok || ws.Audit.Action != domain.ActionWorkflowAssigneeForm {
+			t.Fatalf("person completion audit = %+v", pl.Operations[1])
 		}
 	})
 	t.Run("terminal resolve from new completes", func(t *testing.T) {

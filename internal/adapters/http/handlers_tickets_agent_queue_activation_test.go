@@ -32,7 +32,7 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 		AssignToDesk: &domain.AssignToDeskStep{
 			DeskID: desk.ID, Strategy: domain.StrategyClaim,
 		},
-	}, {Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Continue"}}})
+	}, personStep("Continue")})
 	claimable, err := h.tickets.Create(t.Context(), *h.admin, application.CreateTicketInput{
 		Title: "Claim me now", CategoryID: cat.ID, Priority: domain.PriorityHigh,
 	})

@@ -23,7 +23,7 @@ func lateralBuilderPageData() workflowBuilderData {
 	desks := []domain.Desk{{ID: 1, Name: "Support", CreatedAt: goldenT0}}
 	draft := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 1, Strategy: domain.StrategyLeastLoaded}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Verify connectivity"}},
+		personStep("Verify connectivity"),
 		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "serial", Label: "Serial", Kind: domain.FieldShortText}}}},
 		{Type: domain.StepResolve},
 	}
