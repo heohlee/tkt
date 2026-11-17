@@ -112,7 +112,7 @@ func suggestionCategory(t *testing.T, h *harness, name, keywords string) domain.
 	if !ok {
 		t.Fatalf("category %q must be readable", name)
 	}
-	h.publishWorkflow(t, created.ID, simpleManualDef())
+	h.publishWorkflow(t, created.ID, simplePersonStepDef())
 	return created
 }
 

@@ -21,7 +21,7 @@ func least(d int64) domain.WorkflowStep {
 func fm(a domain.FormActor, f ...domain.FormField) domain.WorkflowStep {
 	return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: a, Fields: f}}
 }
-func man() domain.WorkflowStep {
+func fieldlessPersonStep() domain.WorkflowStep {
 	return personStep("do")
 }
 
@@ -122,7 +122,7 @@ func TestWorkflowRunner_LifecycleAndAssignment(t *testing.T) {
 		}
 	})
 	t.Run("person form advances with no answers", func(t *testing.T) {
-		s := snap(domain.StateNew, 0, wf(man()))
+		s := snap(domain.StateNew, 0, wf(fieldlessPersonStep()))
 		s.Ticket.UserID = ptr(int64(1))
 		pl, err := r.PlanComplete(context.Background(), s, application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 1})
 		if err != nil || pl.NextCursor != 1 || len(pl.Operations) != 2 {

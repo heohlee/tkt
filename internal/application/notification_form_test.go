@@ -29,11 +29,11 @@ func formWaitingKinds(pl application.WorkflowMutationPlan, userID int64) []domai
 }
 
 // TestPlanCompleteFormWaitingNotifiesTheRequester: an assignee finishing a
-// manual task opens a requester form — the requester now has something to do.
+// person step opens a requester form — the requester now has something to do.
 func TestPlanCompleteFormWaitingNotifiesTheRequester(t *testing.T) {
 	const requester, agent = 7, 9
 	r := application.NewWorkflowRunner(fixedClock())
-	def := wf(man(), fm(domain.FormActorRequester, domain.FormField{Key: "host", Label: "Host", Kind: domain.FieldShortText}))
+	def := wf(fieldlessPersonStep(), fm(domain.FormActorRequester, domain.FormField{Key: "host", Label: "Host", Kind: domain.FieldShortText}))
 	snapshot := notifySnap(t, domain.StateInProgress, 0, def, requester, agent)
 
 	plan, err := r.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{
@@ -51,7 +51,7 @@ func TestPlanCompleteFormWaitingNotifiesTheRequester(t *testing.T) {
 		t.Errorf("step index = %v, want the newly current step %d", n.StepIndex, plan.NextCursor)
 	}
 	if n.ActorUserID == nil || *n.ActorUserID != agent {
-		t.Errorf("actor = %v, want the agent who completed the manual task %d", n.ActorUserID, agent)
+		t.Errorf("actor = %v, want the agent who completed the person step %d", n.ActorUserID, agent)
 	}
 	if n.TicketID != 1 {
 		t.Errorf("ticket = %d, want 1", n.TicketID)

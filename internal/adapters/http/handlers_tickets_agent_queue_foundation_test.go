@@ -56,7 +56,7 @@ func TestAgentQueueSectionsBatchesRowContextIntoWrapper(t *testing.T) {
 		t.Errorf("manually assigned desk = %q, want empty (no desk audit)", row.Context.DeskName)
 	}
 	if row.Context.CurrentTask != "handle" {
-		t.Errorf("assigned current task = %q, want the pinned manual instruction", row.Context.CurrentTask)
+		t.Errorf("assigned current task = %q, want the pinned person-step instruction", row.Context.CurrentTask)
 	}
 	if row.Context.Position != nil {
 		t.Errorf("assigned row must carry no claim position, got %d", *row.Context.Position)

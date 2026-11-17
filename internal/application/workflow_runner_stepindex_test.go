@@ -54,16 +54,16 @@ func TestWorkflowRunner_StepIndexSealedOnSemanticAudits(t *testing.T) {
 		TicketID: 1, ActorUserID: assignee, ActorName: "Assignee", ExpectedPosition: 2,
 	})
 	if err != nil {
-		t.Fatalf("plan manual: %v", err)
+		t.Fatalf("plan person step: %v", err)
 	}
-	var manualAudit *domain.AuditEvent
+	var personAudit *domain.AuditEvent
 	for _, op := range plan.Operations {
 		if ws, ok := op.(application.WorkflowStepOperation); ok && ws.Audit.Action == domain.ActionWorkflowAssigneeForm {
-			manualAudit = &ws.Audit
+			personAudit = &ws.Audit
 		}
 	}
-	if manualAudit == nil || manualAudit.StepIndex == nil || *manualAudit.StepIndex != 1 {
-		t.Fatalf("person step audit StepIndex = %v, want sealed 1", manualAudit)
+	if personAudit == nil || personAudit.StepIndex == nil || *personAudit.StepIndex != 1 {
+		t.Fatalf("person step audit StepIndex = %v, want sealed 1", personAudit)
 	}
 
 	// A claim assignment seals its own step index; its planned new->in_progress

@@ -2338,8 +2338,8 @@ type workflowChecklist struct {
 // Glyph is its marker. A done row carries the completion Actor (empty for the
 // automatic sentinel, which never renders) and At. A current row carries its
 // control facts (Kind, Fields, CanAct) plus an optional Blocked hint; Kind is
-// manual, form or claim, and a claim renders the claim control instead of a
-// completion form. A next row carries only its honest Meta label.
+// form or claim, and a claim renders the claim control instead of a completion
+// form. A next row carries only its honest Meta label.
 type workflowChecklistRow struct {
 	Position  int
 	Name      string
@@ -2674,7 +2674,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 // action (application.StepCompletionAction). Occurrence order is not the
 // correlation key (domain/audit.go): a contextual workflow_assignment completes
 // only an assign_to_desk step, a requester/assignee form action only its
-// matching form step, and a manual-task action only a manual step. An event
+// matching form step, and a legacy manual-task action only the step it sealed. An event
 // that merely bears the index with the wrong action for that step type is never
 // the completion.
 //
@@ -3327,8 +3327,8 @@ func (h *TicketHandlers) renderAgentQueueClaimError(w http.ResponseWriter, r *ht
 // WorkflowRunner; stale/missing/non-positive/mismatched positions return the
 // typed ErrWorkflowPositionConflict mapped to 422 with NO writes. The closed
 // input grammar is validated against the current pinned step before any
-// write: a claim posts only a reason, a manual step posts no metadata, and a
-// form posts raw answer_<zeroPos> values (unknown/duplicate/extra/ambiguous
+// write: a claim posts only a reason, a person step posts no assignee or
+// reason, and a form posts raw answer_<zeroPos> values (unknown/duplicate/extra/ambiguous
 // rejected). Planning and persistence reuse the runner + unit-of-work
 // contracts.
 func (h *TicketHandlers) completeWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -3425,7 +3425,7 @@ func workflowFormAnswers(snap *application.WorkflowExecutionSnapshot, form url.V
 		if step.AssignToDesk.Strategy != domain.StrategyClaim {
 			return nil, &domain.ValidationError{Field: "state", Message: "automatic step", Key: "error.workflow_automatic_step"}
 		}
-		if hasWorkflowMeta(form) || form.Has("reason") || form.Has("solution") {
+		if hasWorkflowMeta(form) || form.Has("reason") {
 			return nil, &domain.ValidationError{Field: "claim", Message: "claim posts no form values", Key: "error.workflow_claim_form"}
 		}
 		return nil, nil
@@ -3438,8 +3438,8 @@ func workflowFormAnswers(snap *application.WorkflowExecutionSnapshot, form url.V
 }
 
 // hasWorkflowMeta reports whether the submitted form carries any workflow-
-// mutation field beyond the allowed plain reason (design S9: claim/manual
-// post no assignee id or raw answers).
+// mutation field beyond the allowed plain reason (design S9: a claim or person
+// step posts no assignee id or raw answers).
 func hasWorkflowMeta(form url.Values) bool {
 	for k := range form {
 		if strings.HasPrefix(k, "answer_") || k == "assignee_id" || k == "user_id" {

@@ -93,7 +93,7 @@ func TestTimelineCommentsAreCardsWithTypeDots(t *testing.T) {
 // timeline entry with a dot.
 func TestTimelineStepsCardLeavesActivity(t *testing.T) {
 	h := newHarness(t)
-	tkt, _ := pendingManualFixture(t, h, "Inspect the intake queue")
+	tkt, _ := pendingPersonStepFixture(t, h, "Inspect the intake queue")
 
 	body := h.get(t, ticketPath(tkt.ID), false).Body.String()
 	stepsAt := strings.Index(body, `id="workflow-pending"`)
@@ -247,9 +247,9 @@ func TestTimelineMentionTextIsEscaped(t *testing.T) {
 }
 
 // Issue #438 keeps what the comment card and the event entry could already do:
-// the files of a comment render inside its card, and a manual completion keeps
-// its task fields. Both are covered deeper elsewhere; this pins the card the
-// redesign rebuilt around them.
+// the files of a comment render inside its card, and a completed person step
+// keeps its answer fields. Both are covered deeper elsewhere; this pins the card
+// the redesign rebuilt around them.
 func TestTimelineCardKeepsAttachments(t *testing.T) {
 	h := newHarness(t)
 	tkt := h.seedTicket(t, "Card attachments", nil)

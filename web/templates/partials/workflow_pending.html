@@ -23,11 +23,7 @@
               hx-target="#ticket-detail"
               hx-swap="outerHTML"
         >
-{{if eq .Kind "manual"}}          <div class="field workflow-pending-field">
-            <label class="visually-hidden" for="solution">{{t "tickets.pending.solution_optional"}}</label>
-            <textarea id="solution" name="solution" placeholder="{{t "tickets.pending.solution_optional"}}" rows="3"></textarea>
-          </div>
-{{else if eq .Kind "form"}}{{range $i, $f := .Fields}}          <div class="field workflow-pending-field">
+{{if eq .Kind "form"}}{{range $i, $f := .Fields}}          <div class="field workflow-pending-field">
             <label for="answer_{{$i}}">{{$f.Label}}</label>
             {{if eq (printf "%s" $f.Kind) "short_text"}}<input
               type="text"

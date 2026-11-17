@@ -828,7 +828,7 @@ func TestWorkflowTerminalStepOnHeldTicketIsRefused(t *testing.T) {
 	}{
 		{"resolve step", nil, domain.OnFinishResolve},
 		{"close step", nil, domain.OnFinishClose},
-		{"human step then resolve", wf(man()), domain.OnFinishResolve},
+		{"human step then resolve", wf(fieldlessPersonStep()), domain.OnFinishResolve},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

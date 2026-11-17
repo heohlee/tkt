@@ -121,61 +121,21 @@ func TestTimelineFormEventRendersEscapedInlineDefinitionList(t *testing.T) {
 	}
 }
 
-// PR10 task 10.2 — a manual completion item renders its contextual pinned
-// instruction escaped within the same static event entry.
-func TestTimelineManualEventRendersEscapedPinnedInstruction(t *testing.T) {
+// S4 removed the manual step and its stored solution from the model, but the
+// historical workflow_manual_task rows stay in audit_events. A legacy row must
+// still render as a plain event entry, labelled by its own narrative, with no
+// Task/Solution detail block the model can no longer bind.
+func TestTimelineLegacyManualTaskRendersByItsLabel(t *testing.T) {
 	renderer := newTestRenderer(t, nil)
 	req := httptest.NewRequest("GET", "/tickets/1", nil)
 	req.Header.Set("HX-Request", "true")
 	response := httptest.NewRecorder()
 	data := detailData{View: &application.TicketView{Timeline: []application.TimelineItem{{
-		Event:           &domain.AuditEvent{Actor: "Beto", Action: domain.ActionWorkflowManualTask, CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)},
-		Summary:         "completed the task",
-		ActorLabel:      "Beto",
-		SuppressDetail:  true,
-		StepInstruction: `<script>alert(1)</script>`,
-	}}}}
-
-	renderer.Render(response, req, "", "timeline", data, 200)
-	body := response.Body.String()
-	for _, want := range []string{
-		`<article class="timeline-entry timeline-event timeline-manual">`,
-		`<div class="timeline-entry-head">`,
-		`<strong class="timeline-actor">Beto</strong> <span class="timeline-action">completed the task</span>`,
-		`<dt>Task</dt>`,
-		`<dd>&lt;script&gt;alert(1)&lt;/script&gt;</dd>`,
-		`<div class="when"><time`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("static manual event must render escaped task content, missing %q in: %s", want, body)
-		}
-	}
-	if strings.Contains(body, "<script>") {
-		t.Fatalf("instruction rendered as raw HTML inside the event: %s", body)
-	}
-	if strings.Contains(body, `<details class="timeline-entry timeline-event timeline-manual">`) || strings.Contains(body, `<summary class="timeline-event-summary">`) || strings.Contains(body, "timeline-event-summary") {
-		t.Fatalf("manual event must not render disclosure or interaction markup: %s", body)
-	}
-	if strings.Contains(body, `</time> · Beto`) {
-		t.Fatalf("manual event timestamp must not duplicate the actor: %s", body)
-	}
-}
-
-// WB.6 (Amendment 2) — a manual completion event renders its stored solution
-// INSIDE the existing event entry only when non-empty, as escaped plain text;
-// the completing actor's name and the event timestamp stay on the entry.
-func TestTimelineManualEventRendersEscapedSolutionWhenPresent(t *testing.T) {
-	renderer := newTestRenderer(t, nil)
-	req := httptest.NewRequest("GET", "/tickets/1", nil)
-	req.Header.Set("HX-Request", "true")
-	response := httptest.NewRecorder()
-	data := detailData{View: &application.TicketView{Timeline: []application.TimelineItem{{
-		Event:           &domain.AuditEvent{Actor: "Beto", Action: domain.ActionWorkflowManualTask, CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)},
-		Summary:         "completed the task",
-		ActorLabel:      "Beto",
-		SuppressDetail:  true,
-		StepInstruction: "inspect the server",
-		StepSolution:    `<b>reseat</b> the cable & reboot`,
+		Event:          &domain.AuditEvent{Actor: "Beto", Action: domain.ActionWorkflowManualTask, CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)},
+		Summary:        "completed the task",
+		Narrative:      "completed the task",
+		ActorLabel:     "Beto",
+		SuppressDetail: true,
 	}}}}
 
 	renderer.Render(response, req, "", "timeline", data, 200)
@@ -184,82 +144,39 @@ func TestTimelineManualEventRendersEscapedSolutionWhenPresent(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", response.Code, body)
 	}
 	for _, want := range []string{
-		`<article class="timeline-entry timeline-event timeline-manual">`,
-		`<div class="timeline-entry-head">`,
+		`<article class="timeline-entry timeline-event">`,
 		`<strong class="timeline-actor">Beto</strong> <span class="timeline-action">completed the task</span>`,
-		`<dt>Task</dt>`,
-		`<dd>inspect the server</dd>`,
-		`<dt>Solution</dt>`,
-		`<dd>&lt;b&gt;reseat&lt;/b&gt; the cable &amp; reboot</dd>`,
 		`<div class="when"><time`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Fatalf("manual event must render static actor-first markup and escaped task/solution details, missing %q in: %s", want, body)
+			t.Fatalf("a legacy manual completion must still render its label, missing %q in: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `<details class="timeline-entry timeline-event timeline-manual">`) || strings.Contains(body, `<summary class="timeline-event-summary">`) || strings.Contains(body, "timeline-event-summary") {
-		t.Fatalf("manual event must not render disclosure or interaction markup: %s", body)
-	}
-	if strings.Contains(body, "<b>reseat</b>") || strings.Contains(body, "<script") {
-		t.Fatalf("solution must never render as raw HTML inside the event: %s", body)
-	}
-	// Attribution stays first on the completion event, while metadata is only
-	// the timestamp and does not duplicate the actor.
-	if !strings.Contains(body, `<strong class="timeline-actor">Beto</strong>`) {
-		t.Fatalf("solution entry must keep the completing actor attribution: %s", body)
-	}
-	if strings.Contains(body, `</time> · Beto`) {
-		t.Fatalf("solution entry must not duplicate the actor in timestamp metadata: %s", body)
+	for _, gone := range []string{"workflow-manual-details", `<dt>Task</dt>`, `<dt>Solution</dt>`, "timeline-manual"} {
+		if strings.Contains(body, gone) {
+			t.Fatalf("a legacy manual completion must render no removed detail block, found %q in: %s", gone, body)
+		}
 	}
 }
 
-// WB.6 (Amendment 2) — an empty/legacy completion renders the pinned
-// instruction in a static event with no empty solution block or placeholder.
-func TestTimelineManualEventOmitsEmptySolution(t *testing.T) {
-	renderer := newTestRenderer(t, nil)
+// The legacy row is labelled by the CATALOGUE narrative when the view model
+// carries one (issue #335, S8), so a Spanish instance labels it in Spanish even
+// though the step that produced it no longer exists.
+func TestTimelineLegacyManualTaskFollowsTheInstanceLanguage(t *testing.T) {
+	renderer := newTestRenderer(t, stubInterfaceLanguage{language: "es"})
 	req := httptest.NewRequest("GET", "/tickets/1", nil)
 	req.Header.Set("HX-Request", "true")
 	response := httptest.NewRecorder()
 	data := detailData{View: &application.TicketView{Timeline: []application.TimelineItem{{
-		Event:           &domain.AuditEvent{Actor: "Beto", Action: domain.ActionWorkflowManualTask, CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)},
-		Summary:         "completed the task",
-		ActorLabel:      "Beto",
-		SuppressDetail:  true,
-		StepInstruction: "inspect the server",
-		StepSolution:    "",
+		Event:          &domain.AuditEvent{Actor: "Beto", Action: domain.ActionWorkflowManualTask, CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)},
+		NarrativeMsg:   application.MsgRef("tickets.timeline.narrative.completed_task"),
+		ActorLabel:     "Beto",
+		SuppressDetail: true,
 	}}}}
 
 	renderer.Render(response, req, "", "timeline", data, 200)
 	body := response.Body.String()
-	if !strings.Contains(body, `<article class="timeline-entry timeline-event timeline-manual">`) || !strings.Contains(body, `<div class="timeline-entry-head">`) || !strings.Contains(body, `<strong class="timeline-actor">Beto</strong> <span class="timeline-action">completed the task</span>`) || !strings.Contains(body, `<dt>Task</dt>`) || !strings.Contains(body, `<dd>inspect the server</dd>`) {
-		t.Fatalf("static manual event must render actor-first task details: %s", body)
-	}
-	if strings.Contains(body, `<details class="timeline-entry timeline-event timeline-manual">`) || strings.Contains(body, `<summary class="timeline-event-summary">`) || strings.Contains(body, "timeline-event-summary") {
-		t.Fatalf("manual event must not render disclosure or interaction markup: %s", body)
-	}
-	if strings.Contains(body, `<dt>Solution</dt>`) || strings.Contains(body, "No solution") {
-		t.Fatalf("empty solution must render no block or placeholder: %s", body)
-	}
-}
-
-// WB.6 (Amendment 2) — form events never carry a solution block even if a
-// hostile caller populated the field: only manual events bind StepSolution.
-func TestTimelineFormEventNeverRendersSolutionBlock(t *testing.T) {
-	renderer := newTestRenderer(t, nil)
-	req := httptest.NewRequest("GET", "/tickets/1", nil)
-	req.Header.Set("HX-Request", "true")
-	response := httptest.NewRecorder()
-	data := detailData{View: &application.TicketView{Timeline: []application.TimelineItem{{
-		Event:          &domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowRequesterForm, CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)},
-		Summary:        "submitted request details",
-		ActorLabel:     "Ada",
-		SuppressDetail: true,
-		StepFields:     []application.WorkflowResponseField{{Label: "Host", Value: "api-01"}},
-		StepSolution:   "should not render",
-	}}}}
-
-	renderer.Render(response, req, "", "timeline", data, 200)
-	if body := response.Body.String(); strings.Contains(body, "should not render") {
-		t.Fatalf("form event leaked a solution value: %s", body)
+	if !strings.Contains(body, `<strong class="timeline-actor">Beto</strong> <span class="timeline-action">completó la tarea</span>`) {
+		t.Fatalf("a legacy manual completion must render its catalogued label, got: %s", body)
 	}
 }

@@ -30,9 +30,9 @@ var errVersionStoreFailed = errors.New("workflow version store failed")
 // workflowCreateMutationFixture returns the all-shapes workflow definition used
 // by the alias/immutability regressions: an automatic least_loaded assignment, a
 // requester form with nested Fields (short_text + single_select with Options),
-// and a manual step — together touching every nested pointer/slice shape of the
-// closed WorkflowDefinition union (step type, AssignToDesk, Form, Fields,
-// Options, ManualTask). It plans exactly 2 initial automatic operations
+// and a field-less person step — together touching every nested pointer/slice
+// shape of the closed WorkflowDefinition union (step type, AssignToDesk, Form,
+// Fields, Options, instructions). It plans exactly 2 initial automatic operations
 // (least_loaded step 0 + the new→in_progress workflow transition), then stops
 // pending human input at the form.
 func workflowCreateMutationFixture() domain.WorkflowDefinition {

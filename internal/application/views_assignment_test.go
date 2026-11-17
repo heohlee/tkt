@@ -199,7 +199,7 @@ func TestTicketViewDetailSuppressionMatrix(t *testing.T) {
 		wantSuppress bool
 	}{
 		{"legacy workflow_step suppresses note", domain.AuditEvent{Action: domain.ActionWorkflowStep, Note: &note}, true},
-		{"manual task suppresses note", domain.AuditEvent{Action: domain.ActionWorkflowManualTask, Note: &note}, true},
+		{"legacy manual completion suppresses note", domain.AuditEvent{Action: domain.ActionWorkflowManualTask, Note: &note}, true},
 		{"requester form suppresses note", domain.AuditEvent{Action: domain.ActionWorkflowRequesterForm, Note: &note}, true},
 		{"assignee form suppresses note", domain.AuditEvent{Action: domain.ActionWorkflowAssigneeForm, Note: &note}, true},
 		{"transition keeps reopen reason visible", domain.AuditEvent{Action: domain.ActionTransition, Field: &fieldState, FromValue: ptr("closed"), ToValue: ptr("in_progress"), Note: &note}, false},

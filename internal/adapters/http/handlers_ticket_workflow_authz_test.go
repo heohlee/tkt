@@ -132,7 +132,7 @@ func TestTicketWorkflow_Authz_AssigneeFormDeniedNonAssignee(t *testing.T) {
 	}
 }
 
-// TestTicketWorkflow_Authz_PersonStepDeniedNonAssignee proves a manual_task
+// TestTicketWorkflow_Authz_PersonStepDeniedNonAssignee proves a person-step
 // completion by a non-assignee is denied 403 with no writes; only the current
 // assignee may mark the step done.
 func TestTicketWorkflow_Authz_PersonStepDeniedNonAssignee(t *testing.T) {
@@ -144,7 +144,7 @@ func TestTicketWorkflow_Authz_PersonStepDeniedNonAssignee(t *testing.T) {
 	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep("inspect the server")})
 
 	assignee := h.createUser(t, "Assignee Carol", "carol@tkt.test", "s3cret-pass-12")
-	tkt := h.seedTicket(t, "manual task", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	tkt := h.seedTicket(t, "person step task", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 	h.assignTicket(t, tkt.ID, assignee.ID)
 	id := strconv.FormatInt(tkt.ID, 10)
 

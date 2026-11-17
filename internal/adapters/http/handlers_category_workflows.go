@@ -188,6 +188,13 @@ func (h *CategoryWorkflowHandlers) clone(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if err := h.workflows.Clone(r.Context(), *userFromContext(r.Context()), sourceID, targetID); err != nil {
+		// A target that moved while this request was in flight is the same refusal
+		// the save path gives: the newer version stays, and the operator is told
+		// their clone was not applied.
+		if errors.Is(err, application.ErrVersionConflict) {
+			h.renderVersionConflict(w, r, targetID)
+			return
+		}
 		h.renderCloneRefused(w, r, targetID, mapErrorMsg(r, err), statusFor(err))
 		return
 	}
@@ -213,6 +220,13 @@ func (h *CategoryWorkflowHandlers) post(w http.ResponseWriter, r *http.Request) 
 	categoryID, ok := categoryID(r)
 	if !ok {
 		httpError(w, r, "error.invalid_category_id", http.StatusBadRequest)
+		return
+	}
+	// A save for a category that does not exist is NOT FOUND, exactly as this
+	// route's GET answers: the store's insert would otherwise fail as an internal
+	// error the operator can neither understand nor act on.
+	if _, err := h.categories.GetByID(r.Context(), categoryID); err != nil {
+		http.Error(w, mapErrorMsg(r, err), statusFor(err))
 		return
 	}
 	if err := r.ParseForm(); err != nil {
@@ -245,7 +259,7 @@ func (h *CategoryWorkflowHandlers) post(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	h.renderSubmitted(w, r, categoryID, definition, onFinish, issues)
+	h.renderSubmitted(w, r, categoryID, definition, onFinish, expected, issues)
 }
 
 // versionConflictMessage is the user-facing refusal (S3). It says what happened
@@ -292,9 +306,12 @@ func (h *CategoryWorkflowHandlers) renderVersionConflict(w http.ResponseWriter, 
 
 // renderSubmitted renders the SUBMITTED definition with its issues, so the
 // operator keeps the edit that was refused instead of losing it. The stored
-// version facts come from the CURRENT version: the refused submission changed
-// nothing, so the next save still carries that version.
-func (h *CategoryWorkflowHandlers) renderSubmitted(w http.ResponseWriter, r *http.Request, categoryID int64, definition domain.WorkflowDefinition, onFinish domain.OnFinish, issues []domain.WorkflowValidationIssue) {
+// version facts come from the CURRENT version, but the version the next save
+// must carry is the one the operator SUBMITTED: a refused edit that is also
+// stale keeps its own expectation, so re-rendering the newer version number can
+// never silently re-base a stale edit onto it (the next save is refused as stale
+// instead of overwriting the version that landed meanwhile).
+func (h *CategoryWorkflowHandlers) renderSubmitted(w http.ResponseWriter, r *http.Request, categoryID int64, definition domain.WorkflowDefinition, onFinish domain.OnFinish, expected int64, issues []domain.WorkflowValidationIssue) {
 	stored, err := h.workflows.GetForBuilder(r.Context(), *userFromContext(r.Context()), categoryID)
 	if err != nil {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
@@ -302,7 +319,7 @@ func (h *CategoryWorkflowHandlers) renderSubmitted(w http.ResponseWriter, r *htt
 	}
 	stored.Workflow = definition
 	stored.OnFinish = onFinish
-	h.renderBuilder(w, r, stored, issues, "", http.StatusUnprocessableEntity)
+	h.renderBuilderWithExpected(w, r, stored, expected, issues, "", http.StatusUnprocessableEntity)
 }
 
 func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
@@ -314,8 +331,17 @@ func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
 }
 
 // renderBuilder is the single render entry point: it resolves the category, the
-// desk options and the clone sources, and composes the page data.
+// desk options and the clone sources, and composes the page data. The version a
+// save must carry back is the stored one, because everything rendered here is
+// the CURRENT version.
 func (h *CategoryWorkflowHandlers) renderBuilder(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
+	h.renderBuilderWithExpected(w, r, builder, builder.VersionNo, issues, cloneError, status)
+}
+
+// renderBuilderWithExpected is renderBuilder with the version the next save must
+// carry back stated explicitly. Only a refused submission differs: it keeps the
+// expectation the operator submitted instead of adopting the stored one.
+func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, expectedVersion int64, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
 	category, err := h.categories.GetByID(r.Context(), builder.CategoryID)
 	if err != nil {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
@@ -364,7 +390,7 @@ func (h *CategoryWorkflowHandlers) renderBuilder(w http.ResponseWriter, r *http.
 		Desks:           desks,
 		OnFinish:        builder.OnFinish,
 		DefinitionJSON:  string(definitionJSON),
-		ExpectedVersion: builder.VersionNo,
+		ExpectedVersion: expectedVersion,
 		VersionNo:       builder.VersionNo,
 		NextVersionNo:   builder.VersionNo + 1,
 		SavedBy:         builder.SavedBy,
@@ -576,27 +602,31 @@ func deskName(id int64, desks []domain.Desk) string {
 // parseBuilderDefinition reads the submitted definition and its on-finish
 // setting. The definition is ONE canonical JSON array: an unparsable document or
 // an unknown ending is a blocking page-level issue, never a silently empty
-// definition and never an issue anchored to a step that does not exist.
+// definition and never an issue anchored to a step that does not exist. The two
+// are independent findings: an unknown ending is a finding ABOUT the submitted
+// definition, so the parsed definition is still returned and the refused page
+// keeps the operator's steps.
 func parseBuilderDefinition(r *http.Request) (domain.WorkflowDefinition, domain.OnFinish, []domain.WorkflowValidationIssue) {
 	onFinish := domain.OnFinish(strings.TrimSpace(r.PostFormValue("on_finish")))
 	if onFinish == "" {
 		onFinish = domain.OnFinishLeaveOpen
 	}
+	var issues []domain.WorkflowValidationIssue
 	if !onFinish.Valid() {
-		return nil, onFinish, []domain.WorkflowValidationIssue{{
+		issues = append(issues, domain.WorkflowValidationIssue{
 			Step: 0, Field: "on_finish", Key: "error.workflow.on_finish", Args: []any{0, string(onFinish)},
 			Message: "unknown on-finish setting " + strconv.Quote(string(onFinish)),
-		}}
+		})
 	}
 	raw := strings.TrimSpace(r.PostFormValue("definition"))
 	if raw == "" {
-		return nil, onFinish, []domain.WorkflowValidationIssue{{Step: 0, Field: "definition", Key: "error.workflow_definition_required",
-			Message: "the workflow definition is required"}}
+		return nil, onFinish, append(issues, domain.WorkflowValidationIssue{Step: 0, Field: "definition", Key: "error.workflow_definition_required",
+			Message: "the workflow definition is required"})
 	}
 	definition, err := domain.ParseWorkflowDefinition([]byte(raw))
 	if err != nil {
-		return nil, onFinish, []domain.WorkflowValidationIssue{{Step: 0, Field: "definition", Key: "error.workflow_definition_invalid",
-			Message: "the workflow definition cannot be read: " + err.Error()}}
+		return nil, onFinish, append(issues, domain.WorkflowValidationIssue{Step: 0, Field: "definition", Key: "error.workflow_definition_invalid",
+			Message: "the workflow definition cannot be read: " + err.Error()})
 	}
-	return definition, onFinish, nil
+	return definition, onFinish, issues
 }

@@ -72,7 +72,7 @@ func TestAPIReadCategories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.publishWorkflow(t, noForm.ID, simpleManualDef())
+	f.h.publishWorkflow(t, noForm.ID, simplePersonStepDef())
 	if _, err := f.h.categories.Create(t.Context(), "Unpublished"); err != nil {
 		t.Fatal(err)
 	}
