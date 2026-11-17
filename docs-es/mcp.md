@@ -141,7 +141,7 @@ completas de cada campo y las formas de respuesta.
 | `search_tickets` | `tickets:read` | `GET /api/v1/tickets` | opcionales `q`, `state` (arreglo), `cursor` |
 | `get_ticket` | `tickets:read` | `GET /api/v1/tickets/{id}` | `ticket_id` |
 | `create_ticket` | `tickets:write` | `POST /api/v1/tickets` | `category_id`, `title`, `priority`; opcional `description` |
-| `complete_workflow_step` | `tickets:write` | `POST /api/v1/tickets/{id}/workflow/steps/{position}/complete` | `ticket_id`, `position`; opcionales `answers`, `solution` |
+| `complete_workflow_step` | `tickets:write` | `POST /api/v1/tickets/{id}/workflow/steps/{position}/complete` | `ticket_id`, `position`; opcional `answers` |
 | `transition_ticket` | `tickets:write` | `POST /api/v1/tickets/{id}/transition` | `ticket_id`, `state`; opcional `reason` |
 | `add_comment` | `comments:write`, o `comments:internal` cuando `internal` es verdadero | `POST /api/v1/tickets/{id}/comments` | `ticket_id`, `body`; opcional `internal` (booleano) |
 | `confirm_resolution` | `tickets:write` | `POST /api/v1/tickets/{id}/confirm` | `ticket_id` |
@@ -151,6 +151,12 @@ completas de cada campo y las formas de respuesta.
 - `whoami` responde la persona: `id`, `name`, `role` y los `scopes` autorizados.
 - `search_tickets` devuelve páginas de diez; `next_cursor` se envía de vuelta como `cursor` con
   los mismos filtros.
+- `get_ticket` muestra el paso del flujo que la persona puede completar: quién actúa (`actor`),
+  qué pide (`instructions`) y los `fields` que se responden. `on_finish` dice qué hace el flujo
+  con el ticket cuando se completa su último paso.
+- `complete_workflow_step` completa ese paso como la persona: se envían `answers` para sus
+  campos, o se omiten en un paso sin campos y en un reclamo sobre la mesa del paso. Solo actúa
+  la persona que nombra el paso, y solo un agente de la mesa puede reclamar.
 - `add_comment` envía `internal: true` como `visibility: "internal"`; si no, el comentario es público.
 - Una herramienta correcta devuelve la respuesta JSON del endpoint, como texto y como contenido
   estructurado.

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,11 @@ func TestAPIReadCategories(t *testing.T) {
 	if err := f.h.desks.RemoveMember(t.Context(), *f.h.admin, desk.ID, f.h.admin.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The category keeps its saved version: exclusion below comes from the desk
+	// facts the same assessment reads, not from a missing version.
+	if current, err := f.h.store.WorkflowVersionStore().GetCurrentVersion(t.Context(), broken.ID); err != nil || current == nil {
+		t.Fatalf("the unrunnable category must keep its saved version: %v", err)
+	}
 	before := f.domainCounts(t)
 	for _, token := range []string{userToken, agentToken} {
 		got := apiObject(t, f.request("GET", "/api/v1/categories", "Bearer "+token, "", ""))
@@ -115,6 +121,64 @@ func TestAPIReadCategories(t *testing.T) {
 	}
 	if f.domainCounts(t) != before {
 		t.Fatal("read changed domain data")
+	}
+}
+
+// TestAPIReadTicketWorkflowObject pins the workflow object against the model
+// S4-S6 rewrote: the pending step is the person step, so it names who acts and
+// carries its instructions and fields, the version's on-finish setting travels
+// with it, and the removed manual-task and terminal-step vocabulary never
+// appears.
+func TestAPIReadTicketWorkflowObject(t *testing.T) {
+	f := newAPIFixture(t)
+	_, agentToken := apiAgent(t, f)
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{
+			Actor:        domain.FormActorRequester,
+			Instructions: "Describe the problem",
+			Fields: []domain.FormField{
+				{Key: "summary", Label: "Summary", Kind: domain.FieldShortText, Required: true},
+				{Key: "choice", Label: "Choice", Kind: domain.FieldSingleSelect, Options: []string{"One", "Two"}},
+			},
+		},
+	}}, domain.OnFinishResolve)
+	ticket := apiOwnTicket(t, f, "Workflow shape")
+	path := fmt.Sprintf("/api/v1/tickets/%d", ticket.ID)
+	before := f.domainCounts(t)
+	mine := apiObject(t, f.request("GET", path, "Bearer "+f.token, "", ""))
+	assertAPIWorkflow(t, mine, `{
+		"current_position": 1,
+		"on_finish": "resolve",
+		"pending_step": {
+			"position": 1,
+			"actor": "requester",
+			"instructions": "Describe the problem",
+			"fields": [
+				{"name": "summary", "label": "Summary", "type": "short_text", "required": true, "options": []},
+				{"name": "choice", "label": "Choice", "type": "single_select", "required": false, "options": ["One", "Two"]}
+			]
+		}
+	}`)
+	if mine["state"] != "new" {
+		t.Fatalf("on_finish must not fire before the last step completes: %#v", mine)
+	}
+	// Queue-wide access reads the run and its ending, but the pending step
+	// belongs to the person it names: an agent who is neither requester nor
+	// assignee is offered no action.
+	theirs := apiObject(t, f.request("GET", path, "Bearer "+agentToken, "", ""))
+	assertAPIWorkflow(t, theirs, `{"current_position": 1, "on_finish": "resolve", "pending_step": null}`)
+	raw, err := json.Marshal(mine["workflow"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"manual_task", "solution", "resolve_ticket", "close_ticket", `"kind"`} {
+		if strings.Contains(string(raw), gone) {
+			t.Fatalf("the workflow object still carries %q: %s", gone, raw)
+		}
+	}
+	if f.domainCounts(t) != before {
+		t.Fatal("reads changed domain data")
 	}
 }
 

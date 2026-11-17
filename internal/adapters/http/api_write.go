@@ -3,7 +3,6 @@ package httpadapter
 import (
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -201,22 +200,37 @@ func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Requ
 		writeErrorProblem(w, r, domain.NewWorkflowPositionConflictError("workflow position conflict"))
 		return
 	}
-	form := url.Values{}
 	var raw application.RawPositionalValues
 	for _, answer := range in.Answers {
 		raw = append(raw, application.RawPositionalValue{Position: answer.Position, Values: answer.Values})
 	}
+	// The pending step is one of two things: a person step, whose fields are
+	// answered by zero-based position (an instructions-only step has no fields,
+	// so it is completed with no answers at all), or a desk claim, which is taken
+	// with no answers. Anything else is automatic and never waits for a human.
 	step := snap.Workflow[pos-1]
-	if step.Type == domain.StepForm && step.Form != nil {
-		raw, err = validatePositionalAnswers(raw, len(step.Form.Fields))
-	} else {
-		if len(raw) > 0 {
-			form.Set("answer_0", "")
+	switch {
+	case step.Type == domain.StepForm && step.Form != nil:
+		if raw, err = validatePositionalAnswers(raw, len(step.Form.Fields)); err != nil {
+			writeErrorProblem(w, r, err)
+			return
 		}
-		raw, err = workflowFormAnswers(snap, form)
-	}
-	if err != nil {
-		writeErrorProblem(w, r, err)
+	case step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil:
+		if step.AssignToDesk.Strategy != domain.StrategyClaim {
+			writeErrorProblem(w, r, &domain.ValidationError{Field: "state", Message: "automatic step", Key: "error.workflow_automatic_step"})
+			return
+		}
+		if len(raw) > 0 {
+			writeErrorProblem(w, r, &domain.ValidationError{Field: "answers", Message: "claim posts no form values", Key: "error.workflow_claim_form"})
+			return
+		}
+		raw = nil
+	case step.Type == domain.StepForm || step.Type == domain.StepAssignToDesk:
+		// A step whose type is known but config is missing cannot come from a
+		// saved version, which is validated on the way in; the runner rechecks it
+		// before any write and answers for this impossible shape.
+	default:
+		writeErrorProblem(w, r, &domain.ValidationError{Field: "state", Message: "workflow step cannot complete in current ticket state", Key: "error.workflow_step_state"})
 		return
 	}
 	plan, err := h.writes.Runner.PlanComplete(r.Context(), *snap, application.CompleteWorkflowCommand{
@@ -229,14 +243,21 @@ func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Requ
 }
 
 type apiWorkflow struct {
-	CurrentPosition int             `json:"current_position"`
-	PendingStep     *apiPendingStep `json:"pending_step"`
+	CurrentPosition int `json:"current_position"`
+	// OnFinish is what the pinned version does to the ticket when its last step
+	// completes. It is a setting of the version, never a step of the definition.
+	OnFinish    string          `json:"on_finish"`
+	PendingStep *apiPendingStep `json:"pending_step"`
 }
 
+// apiPendingStep is the person step the caller may complete. The model has one
+// person step, so it says who acts, what the step asks of them and which fields
+// they answer; an instructions-only step has none.
 type apiPendingStep struct {
-	Position int            `json:"position"`
-	Kind     string         `json:"kind"`
-	Fields   []apiFormField `json:"fields"`
+	Position     int            `json:"position"`
+	Actor        string         `json:"actor"`
+	Instructions string         `json:"instructions"`
+	Fields       []apiFormField `json:"fields"`
 }
 
 // Like the browser checklist, only the persisted requester/assignee may act.
@@ -247,8 +268,15 @@ func apiWorkflowFor(snap *application.WorkflowExecutionSnapshot, actor domain.Us
 		return nil
 	}
 	cur := snap.Run.CurrentStepIndex
-	out := &apiWorkflow{CurrentPosition: cur + 1}
-	if snap.Run.Status != "active" || cur < 0 || cur >= len(snap.Workflow) || domain.IsClosed(snap.Ticket.State) {
+	// A finished run's stored cursor is past its last step, and the finish setting
+	// is walked as one more: the projection never lets that runtime step appear as
+	// a position, so a completed run answers the same number whether its ending is
+	// leave-open or resolve/close.
+	if cur > len(snap.Workflow) || cur < 0 {
+		cur = len(snap.Workflow)
+	}
+	out := &apiWorkflow{CurrentPosition: cur + 1, OnFinish: string(snap.OnFinish)}
+	if snap.Run.Status != "active" || cur >= len(snap.Workflow) || domain.IsClosed(snap.Ticket.State) {
 		return out
 	}
 	step := snap.Workflow[cur]
@@ -257,14 +285,15 @@ func apiWorkflowFor(snap *application.WorkflowExecutionSnapshot, actor domain.Us
 	if step.Type == domain.StepForm && step.Form != nil && step.Form.Actor == domain.FormActorRequester {
 		canAct = ticket.RequesterUserID != nil && *ticket.RequesterUserID == actor.ID
 	}
-	if !canAct || step.Type != domain.StepForm {
+	if !canAct || step.Type != domain.StepForm || step.Form == nil {
 		return out
 	}
-	pending := &apiPendingStep{Position: cur + 1, Kind: string(step.Type), Fields: make([]apiFormField, 0)}
-	if step.Type == domain.StepForm && step.Form != nil {
-		for _, field := range step.Form.Fields {
-			pending.Fields = append(pending.Fields, apiFormField{Name: field.Key, Label: field.Label, Type: string(field.Kind), Required: field.Required, Options: append([]string{}, field.Options...)})
-		}
+	pending := &apiPendingStep{
+		Position: cur + 1, Actor: string(step.Form.Actor), Instructions: step.Form.Instructions,
+		Fields: make([]apiFormField, 0, len(step.Form.Fields)),
+	}
+	for _, field := range step.Form.Fields {
+		pending.Fields = append(pending.Fields, apiFormField{Name: field.Key, Label: field.Label, Type: string(field.Kind), Required: field.Required, Options: append([]string{}, field.Options...)})
 	}
 	out.PendingStep = pending
 	return out

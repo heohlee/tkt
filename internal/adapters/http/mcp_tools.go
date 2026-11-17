@@ -47,7 +47,7 @@ type mcpAnswer struct {
 type mcpCompleteInput struct {
 	TicketID int64       `json:"ticket_id" jsonschema:"the ticket id"`
 	Position int         `json:"position" jsonschema:"one-based position of the pending step, from get_ticket workflow.pending_step.position"`
-	Answers  []mcpAnswer `json:"answers,omitempty" jsonschema:"answers to a form step"`
+	Answers  []mcpAnswer `json:"answers,omitempty" jsonschema:"answers to the step's fields; leave them out for a step that has no fields or for a claim"`
 }
 
 type mcpTransitionInput struct {
@@ -90,7 +90,7 @@ func (h *MCPHandlers) addTools() {
 			}
 			return h.dispatch(ctx, http.MethodGet, "/api/v1/tickets", query, nil)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_ticket", Description: "Read one ticket: description, comments, timeline and the workflow step the person can complete, if any."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_ticket", Description: "Read one ticket: description, comments, timeline and the workflow step the person can complete, with who acts and what it asks, if any."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTicketInput) (*mcp.CallToolResult, any, error) {
 			return h.dispatch(ctx, http.MethodGet, apiTicketPath(in.TicketID, ""), nil, nil)
 		})
@@ -98,7 +98,7 @@ func (h *MCPHandlers) addTools() {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCreateInput) (*mcp.CallToolResult, any, error) {
 			return h.dispatch(ctx, http.MethodPost, "/api/v1/tickets", nil, in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "complete_workflow_step", Description: "Complete the ticket's pending workflow step: answer its form, or an instructions-only step with no answers. Only the step's requester or assignee can."},
+	mcp.AddTool(s, &mcp.Tool{Name: "complete_workflow_step", Description: "Complete the ticket's pending workflow step as the person it names: answer a person step's fields, complete an instructions-only step with no answers, or take a claim on the step's desk with no answers. Only the step's requester or assignee can act, and only an agent who belongs to the desk can claim."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCompleteInput) (*mcp.CallToolResult, any, error) {
 			body := struct {
 				Answers []mcpAnswer `json:"answers,omitempty"`

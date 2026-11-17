@@ -132,7 +132,7 @@ The API reference holds the full field rules and the response shapes.
 | `search_tickets` | `tickets:read` | `GET /api/v1/tickets` | optional `q`, `state` (array), `cursor` |
 | `get_ticket` | `tickets:read` | `GET /api/v1/tickets/{id}` | `ticket_id` |
 | `create_ticket` | `tickets:write` | `POST /api/v1/tickets` | `category_id`, `title`, `priority`; optional `description` |
-| `complete_workflow_step` | `tickets:write` | `POST /api/v1/tickets/{id}/workflow/steps/{position}/complete` | `ticket_id`, `position`; optional `answers`, `solution` |
+| `complete_workflow_step` | `tickets:write` | `POST /api/v1/tickets/{id}/workflow/steps/{position}/complete` | `ticket_id`, `position`; optional `answers` |
 | `transition_ticket` | `tickets:write` | `POST /api/v1/tickets/{id}/transition` | `ticket_id`, `state`; optional `reason` |
 | `add_comment` | `comments:write`, or `comments:internal` when `internal` is true | `POST /api/v1/tickets/{id}/comments` | `ticket_id`, `body`; optional `internal` (boolean) |
 | `confirm_resolution` | `tickets:write` | `POST /api/v1/tickets/{id}/confirm` | `ticket_id` |
@@ -141,6 +141,12 @@ The API reference holds the full field rules and the response shapes.
 - `ticket_id` is the ticket ID returned by `search_tickets`, not its display number.
 - `whoami` answers the person: `id`, `name`, `role`, and the approved `scopes`.
 - `search_tickets` returns pages of ten; pass `next_cursor` back as `cursor` with the same filters.
+- `get_ticket` shows the workflow step the person can complete: who acts (`actor`), what it
+  asks (`instructions`), and the `fields` to answer. `on_finish` says what the workflow does
+  to the ticket when its last step completes.
+- `complete_workflow_step` completes that step as the person: send `answers` for its fields,
+  or leave them out for a step with no fields and for a claim on the step's desk. Only the
+  person the step names can act, and only an agent in the desk can claim.
 - `add_comment` sends `internal: true` as `visibility: "internal"`; otherwise the comment is public.
 - A successful tool returns the endpoint's JSON response, both as text and as structured content.
 

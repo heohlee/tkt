@@ -344,6 +344,25 @@ func TestMCPListsTheTenTools(t *testing.T) {
 		if tool.Description == "" || tool.InputSchema == nil {
 			t.Fatalf("tool %s lacks a description or schema", tool.Name)
 		}
+		if tool.Name != "complete_workflow_step" {
+			continue
+		}
+		schema, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The removed manual-task vocabulary is gone from the contract too: a
+		// client is never offered a solution member to fill.
+		for _, gone := range []string{"solution", "manual_task"} {
+			if strings.Contains(string(schema), gone) {
+				t.Fatalf("complete_workflow_step still offers %q: %s", gone, schema)
+			}
+		}
+		for _, kept := range []string{"ticket_id", "position", "answers"} {
+			if !strings.Contains(string(schema), kept) {
+				t.Fatalf("complete_workflow_step schema lacks %q: %s", kept, schema)
+			}
+		}
 	}
 	slices.Sort(names)
 	want := []string{"add_comment", "complete_workflow_step", "confirm_resolution", "create_ticket", "get_ticket", "list_categories", "reject_resolution", "search_tickets", "transition_ticket", "whoami"}
@@ -387,10 +406,13 @@ func TestMCPToolsAsAUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.publishWorkflow(t, access.ID, domain.WorkflowDefinition{
-		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText, Required: true}}}},
-		personStep("handle"),
-	})
+	f.h.saveWorkflow(t, access.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor: domain.FormActorRequester, Instructions: "Which machine?",
+			Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText, Required: true}},
+		}},
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Bring it to the desk"}},
+	}, domain.OnFinishResolve)
 	// A user's role drops comments:internal at consent.
 	token, _ := f.mint(t, person, "")
 	cs := f.session(t, token)
@@ -418,17 +440,28 @@ func TestMCPToolsAsAUser(t *testing.T) {
 	toolProblem(t, callTool(t, cs, "search_tickets", map[string]any{"state": []string{"bogus"}}), problemValidation, "unknown ticket state", "state")
 
 	detail := toolObject(t, callTool(t, cs, "get_ticket", map[string]any{"ticket_id": id}))
-	pending := detail["workflow"].(map[string]any)["pending_step"].(map[string]any)
-	if detail["description"] != "Cannot sign in" || pending["position"] != float64(1) {
+	if detail["description"] != "Cannot sign in" {
 		t.Fatalf("detail = %#v", detail)
 	}
+	assertAPIWorkflow(t, detail, `{
+		"current_position": 1,
+		"on_finish": "resolve",
+		"pending_step": {
+			"position": 1,
+			"actor": "requester",
+			"instructions": "Which machine?",
+			"fields": [{"name": "host", "label": "Host", "type": "short_text", "required": true, "options": []}]
+		}
+	}`)
 	toolProblem(t, callTool(t, cs, "get_ticket", map[string]any{"ticket_id": 999999}), problemNotFound)
 
 	toolProblem(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": id, "position": 1, "answers": []map[string]any{}}), problemValidation)
 	advanced := toolObject(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": id, "position": 1, "answers": []map[string]any{{"position": 0, "values": []string{"host01"}}}}))
-	if advanced["workflow"].(map[string]any)["current_position"] != float64(2) {
-		t.Fatalf("advanced = %#v", advanced)
-	}
+	assertAPIWorkflow(t, advanced, `{
+		"current_position": 2,
+		"on_finish": "resolve",
+		"pending_step": {"position": 2, "actor": "requester", "instructions": "Bring it to the desk", "fields": []}
+	}`)
 	toolProblem(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": id, "position": 1, "answers": []map[string]any{{"position": 0, "values": []string{"host01"}}}}), problemRejected, "workflow position conflict")
 
 	comment := toolObject(t, callTool(t, cs, "add_comment", map[string]any{"ticket_id": id, "body": "Second floor"}))
@@ -455,6 +488,14 @@ func TestMCPToolsAsAUser(t *testing.T) {
 			t.Fatalf("%s = %#v", action, out)
 		}
 	}
+
+	// The last step asks only for its instructions, so it is completed with no
+	// answers, and the version's on-finish setting then applies to the ticket.
+	done := toolObject(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": id, "position": 2}))
+	if done["state"] != "resolved" {
+		t.Fatalf("on_finish should resolve the ticket: %#v", done)
+	}
+	assertAPIWorkflow(t, done, `{"current_position": 3, "on_finish": "resolve", "pending_step": null}`)
 }
 
 func TestMCPToolsAsAnAgent(t *testing.T) {
@@ -488,14 +529,19 @@ func TestMCPToolsAsAnAgent(t *testing.T) {
 		t.Fatalf("internal comment = %#v", internal)
 	}
 	detail := toolObject(t, callTool(t, cs, "get_ticket", map[string]any{"ticket_id": ticket.ID}))
-	if len(detail["comments"].([]any)) != 1 || detail["workflow"].(map[string]any)["pending_step"].(map[string]any)["kind"] != "form" {
+	if len(detail["comments"].([]any)) != 1 {
 		t.Fatalf("detail = %#v", detail)
 	}
+	// The pending step is the person step: the assignee acts, and the step
+	// carries the instructions it asks for and no fields.
+	assertAPIWorkflow(t, detail, `{
+		"current_position": 1,
+		"on_finish": "leave_open",
+		"pending_step": {"position": 1, "actor": "assignee", "instructions": "handle", "fields": []}
+	}`)
 	toolProblem(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 2}), problemRejected)
 	done := toolObject(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 1}))
-	if done["workflow"].(map[string]any)["pending_step"] != nil {
-		t.Fatalf("completed = %#v", done)
-	}
+	assertAPIWorkflow(t, done, `{"current_position": 2, "on_finish": "leave_open", "pending_step": null}`)
 	// The agent reaches its assigned ticket, but not the requester's actions.
 	toolProblem(t, callTool(t, cs, "confirm_resolution", map[string]any{"ticket_id": ticket.ID}), problemForbidden, "only the ticket requester")
 	found := toolObject(t, callTool(t, cs, "search_tickets", map[string]any{"state": []string{"in_progress", "resolved"}}))
@@ -503,6 +549,33 @@ func TestMCPToolsAsAnAgent(t *testing.T) {
 		t.Fatalf("search = %#v", found)
 	}
 	toolProblem(t, callTool(t, cs, "search_tickets", map[string]any{"cursor": "!"}), problemBadRequest)
+}
+
+// TestMCPCompleteWorkflowStepClaims proves the tool's grammar takes a claim: an
+// agent who is a member of the step's desk completes it with no answers and
+// becomes the assignee.
+func TestMCPCompleteWorkflowStepClaims(t *testing.T) {
+	f := newMCPFixture(t)
+	agent := seedUserRole(t, f.h.store, "Ava", "ava@tkt.test", domain.RoleAgent)
+	desk, err := f.h.desks.Create(t.Context(), *f.h.admin, "Returns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	if err := f.h.desks.AddMember(t.Context(), *f.h.admin, desk.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	reporter := seedUserRole(t, f.h.store, "Rita", "rita@tkt.test", domain.RoleUser)
+	ticket, err := f.h.tickets.Create(t.Context(), *reporter, application.CreateTicketInput{Title: "Return the laptop", CategoryID: f.h.bugCategory.ID, Priority: domain.PriorityMedium})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := f.mint(t, agent, "")
+	claimed := toolObject(t, callTool(t, f.session(t, token), "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 1}))
+	if claimed["assignee"] == nil || claimed["assignee"].(map[string]any)["id"] != float64(agent.ID) || claimed["state"] != "in_progress" {
+		t.Fatalf("claim = %#v", claimed)
+	}
+	assertAPIWorkflow(t, claimed, `{"current_position": 2, "on_finish": "leave_open", "pending_step": null}`)
 }
 
 func TestMCPMissingScopeAsksForStepUp(t *testing.T) {

@@ -47,10 +47,13 @@ func apiAuditKey(t *testing.T, f *apiFixture, ticketID, keyID, actorID int64) {
 func TestAPIWriteCreateAndWorkflow(t *testing.T) {
 	f := newAPIFixture(t)
 	key, token := apiWriteKey(t, f, f.user, "tickets:write", "tickets:read")
-	f.h.publishWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{
-		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText, Required: true}}}},
-		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "next", Label: "Next", Kind: domain.FieldLongText}}}},
-	})
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor: domain.FormActorRequester, Instructions: "Tell us which machine",
+			Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText, Required: true}},
+		}},
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Bring it to the desk"}},
+	}, domain.OnFinishResolve)
 	body := fmt.Sprintf(`{"category_id":%d,"title":"API created","description":"Details","priority":"medium"}`, f.h.bugCategory.ID)
 	w := f.request("POST", "/api/v1/tickets", "Bearer "+token, body, "application/json")
 	out := apiWriteObject(t, w, 201)
@@ -63,13 +66,17 @@ func TestAPIWriteCreateAndWorkflow(t *testing.T) {
 	if _, present := out["description"]; present {
 		t.Fatal("create returned detail instead of summary")
 	}
-	for _, detail := range []map[string]any{apiObject(t, f.request("GET", path, "Bearer "+token, "", ""))} {
-		workflow := detail["workflow"].(map[string]any)
-		pending := workflow["pending_step"].(map[string]any)
-		if workflow["current_position"] != float64(1) || pending["position"] != float64(1) || pending["kind"] != "form" || len(pending["fields"].([]any)) != 1 {
-			t.Fatalf("workflow = %#v", workflow)
+	detail := apiObject(t, f.request("GET", path, "Bearer "+token, "", ""))
+	assertAPIWorkflow(t, detail, `{
+		"current_position": 1,
+		"on_finish": "resolve",
+		"pending_step": {
+			"position": 1,
+			"actor": "requester",
+			"instructions": "Tell us which machine",
+			"fields": [{"name": "host", "label": "Host", "type": "short_text", "required": true, "options": []}]
 		}
-	}
+	}`)
 	complete := path + "/workflow/steps/1/complete"
 	before := f.domainCounts(t)
 	for _, bad := range []string{`{"answers":[{"position":0,"values":["a","b"]}]}`, `{"answers":[{"position":0,"values":["a"]},{"position":0,"values":["b"]}]}`, `{"answers":[{"position":2,"values":["a"]}]}`, `{"answers":[]}`, `{"answers":[{"position":-1,"values":["a"]}]}`} {
@@ -79,15 +86,187 @@ func TestAPIWriteCreateAndWorkflow(t *testing.T) {
 		}
 	}
 	out = apiObject(t, f.request("POST", complete, "Bearer "+token, `{"answers":[{"position":0,"values":["host01"]}]}`, "application/json"))
-	if out["workflow"].(map[string]any)["current_position"] != float64(2) || out["assignee"] != nil {
+	assertAPIWorkflow(t, out, `{
+		"current_position": 2,
+		"on_finish": "resolve",
+		"pending_step": {
+			"position": 2,
+			"actor": "requester",
+			"instructions": "Bring it to the desk",
+			"fields": []
+		}
+	}`)
+	if out["assignee"] != nil {
 		t.Fatalf("advanced = %#v", out)
 	}
+	// The form completion is attributed to the person and the key that made it.
 	apiAuditKey(t, f, id, key.ID, f.user.ID)
+	// The second step asks only for its instructions: no answers complete it, and
+	// the version's on-finish setting then applies to the ticket.
+	done := apiObject(t, f.request("POST", path+"/workflow/steps/2/complete", "Bearer "+token, `{}`, "application/json"))
+	if done["state"] != "resolved" {
+		t.Fatalf("on_finish should resolve the ticket: %#v", done)
+	}
+	assertAPIWorkflow(t, done, `{"current_position": 3, "on_finish": "resolve", "pending_step": null}`)
 	before = f.domainCounts(t)
 	w = f.request("POST", complete, "Bearer "+token, `{"answers":[{"position":0,"values":["host01"]}]}`, "application/json")
 	assertAPIProblem(t, w, problemRejected, complete)
 	if !strings.Contains(w.Body.String(), "workflow position conflict") || f.domainCounts(t) != before {
 		t.Fatalf("stale completion = %s", w.Body.String())
+	}
+}
+
+// TestAPIWriteCompleteInstructionsOnlyStep proves a person step that asks only
+// for its instructions is completed with no answers at all, and that answers
+// sent where there are no fields are refused before anything is written.
+func TestAPIWriteCompleteInstructionsOnlyStep(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := apiWriteKey(t, f, f.user, "tickets:write", "tickets:read")
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Drop the laptop at the front desk"},
+	}}, domain.OnFinishResolve)
+	body := fmt.Sprintf(`{"category_id":%d,"title":"Laptop return","priority":"medium"}`, f.h.bugCategory.ID)
+	out := apiWriteObject(t, f.request("POST", "/api/v1/tickets", "Bearer "+token, body, "application/json"), 201)
+	id := int64(out["id"].(float64))
+	path := fmt.Sprintf("/api/v1/tickets/%d", id)
+	complete := path + "/workflow/steps/1/complete"
+	detail := apiObject(t, f.request("GET", path, "Bearer "+token, "", ""))
+	assertAPIWorkflow(t, detail, `{
+		"current_position": 1,
+		"on_finish": "resolve",
+		"pending_step": {
+			"position": 1,
+			"actor": "requester",
+			"instructions": "Drop the laptop at the front desk",
+			"fields": []
+		}
+	}`)
+	before := f.domainCounts(t)
+	assertAPIProblem(t, f.request("POST", complete, "Bearer "+token, `{"answers":[{"position":0,"values":["x"]}]}`, "application/json"), problemValidation, complete)
+	if f.domainCounts(t) != before {
+		t.Fatal("an answer to a step without fields wrote data")
+	}
+	done := apiObject(t, f.request("POST", complete, "Bearer "+token, `{}`, "application/json"))
+	if done["state"] != "resolved" {
+		t.Fatalf("the only step completed must apply the on-finish setting: %#v", done)
+	}
+	assertAPIWorkflow(t, done, `{"current_position": 2, "on_finish": "resolve", "pending_step": null}`)
+	raw, err := json.Marshal(done["workflow"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"manual_task", "solution", "resolve_ticket", "close_ticket", `"kind"`} {
+		if strings.Contains(string(raw), gone) {
+			t.Fatalf("the workflow object still carries %q: %s", gone, raw)
+		}
+	}
+}
+
+// TestAPIWriteWorkflowStepNeedsThePersonItWaitsOn proves the completion route
+// only accepts the person the pending step names: queue-wide access is not
+// identity, so an agent who is neither the requester nor the assignee is
+// refused with 403 and the ticket keeps its state and workflow.
+func TestAPIWriteWorkflowStepNeedsThePersonItWaitsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		step   domain.WorkflowStep
+		assign bool
+		detail string
+	}{
+		{
+			name: "requester form",
+			step: domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{
+				Actor:  domain.FormActorRequester,
+				Fields: []domain.FormField{{Key: "summary", Label: "Summary", Kind: domain.FieldShortText}},
+			}},
+			detail: "form requires the ticket requester",
+		},
+		{
+			name:   "assignee form",
+			step:   personStep("Print the badge"),
+			assign: true,
+			detail: "form requires the current assignee",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAPIFixture(t)
+			agent, _ := apiAgent(t, f)
+			_, token := apiWriteKey(t, f, agent, "tickets:all", "tickets:read", "tickets:write")
+			reporter := seedUserRole(t, f.h.store, "Rita", "rita@tkt.test", domain.RoleUser)
+			f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{tc.step}, domain.OnFinishLeaveOpen)
+			ticket, err := f.h.tickets.Create(t.Context(), *reporter, application.CreateTicketInput{Title: "Waits on someone", CategoryID: f.h.bugCategory.ID, Priority: domain.PriorityMedium})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.assign {
+				assignee := seedUserRole(t, f.h.store, "Ava", "ava@tkt.test", domain.RoleAgent)
+				f.h.assignTicket(t, ticket.ID, assignee.ID)
+			}
+			path := fmt.Sprintf("/api/v1/tickets/%d", ticket.ID)
+			detail := apiObject(t, f.request("GET", path, "Bearer "+token, "", ""))
+			assertAPIWorkflow(t, detail, `{"current_position": 1, "on_finish": "leave_open", "pending_step": null}`)
+			beforeBody := f.request("GET", path, "Bearer "+token, "", "").Body.String()
+			before := f.domainCounts(t)
+			complete := path + "/workflow/steps/1/complete"
+			w := f.request("POST", complete, "Bearer "+token, `{}`, "application/json")
+			assertAPIProblem(t, w, problemForbidden, complete)
+			var p apiProblem
+			if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Detail != tc.detail || len(p.Errors) != 0 {
+				t.Fatalf("refusal = %+v, %v", p, err)
+			}
+			if f.domainCounts(t) != before {
+				t.Fatal("the refusal wrote data")
+			}
+			if after := f.request("GET", path, "Bearer "+token, "", "").Body.String(); after != beforeBody {
+				t.Fatalf("the refusal changed the ticket:\nbefore %s\nafter  %s", beforeBody, after)
+			}
+		})
+	}
+}
+
+// TestAPIWriteRemovedSolutionField pins the removal S6 allows: the completion
+// body no longer has a solution member, so sending one is an unknown field and
+// no step is completed.
+func TestAPIWriteRemovedSolutionField(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := apiWriteKey(t, f, f.user, "tickets:write")
+	body := fmt.Sprintf(`{"category_id":%d,"title":"Removed field","priority":"medium"}`, f.h.bugCategory.ID)
+	out := apiWriteObject(t, f.request("POST", "/api/v1/tickets", "Bearer "+token, body, "application/json"), 201)
+	path := fmt.Sprintf("/api/v1/tickets/%d/workflow/steps/1/complete", int64(out["id"].(float64)))
+	before := f.domainCounts(t)
+	assertAPIProblem(t, f.request("POST", path, "Bearer "+token, `{"solution":"Cleared the tray"}`, "application/json"), problemBadRequest, path)
+	if f.domainCounts(t) != before {
+		t.Fatal("a removed field completed a step")
+	}
+}
+
+// TestAPIWriteWorkflowStepClaimGrammar proves a claim step is completed with no
+// answers: answers are refused by the grammar, and the service user who is the
+// caller can never take the desk's work because a service account cannot be a
+// desk member.
+func TestAPIWriteWorkflowStepClaimGrammar(t *testing.T) {
+	f := newAPIFixture(t)
+	agent, _ := apiAgent(t, f)
+	_, token := apiWriteKey(t, f, agent, "tickets:all", "tickets:read", "tickets:write")
+	desk, err := f.h.desks.Create(t.Context(), *f.h.admin, "Returns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.staff(t, desk.ID)
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	body := fmt.Sprintf(`{"category_id":%d,"title":"Return the laptop","priority":"medium"}`, f.h.bugCategory.ID)
+	out := apiWriteObject(t, f.request("POST", "/api/v1/tickets", "Bearer "+token, body, "application/json"), 201)
+	path := fmt.Sprintf("/api/v1/tickets/%d", int64(out["id"].(float64)))
+	complete := path + "/workflow/steps/1/complete"
+	before := f.domainCounts(t)
+	assertAPIProblem(t, f.request("POST", complete, "Bearer "+token, `{"answers":[{"position":0,"values":["x"]}]}`, "application/json"), problemValidation, complete)
+	if f.domainCounts(t) != before {
+		t.Fatal("answers to a claim step wrote data")
+	}
+	assertAPIProblem(t, f.request("POST", complete, "Bearer "+token, `{}`, "application/json"), problemRejected, complete)
+	if f.domainCounts(t) != before {
+		t.Fatal("a service account claimed desk work")
 	}
 }
 
@@ -271,9 +450,15 @@ func TestAPIWriteCreateValidationAndServiceAssignment(t *testing.T) {
 	id := int64(out["id"].(float64))
 	path := fmt.Sprintf("/api/v1/tickets/%d/workflow/steps/1/complete", id)
 	before = f.domainCounts(t)
-	w := f.request("POST", path, "Bearer "+token, `{}`, "application/json")
-	if w.Code < 400 || w.Header().Get("Content-Type") != problemContentType || f.domainCounts(t) != before {
-		t.Fatalf("service claim = %d %s", w.Code, w.Body.String())
+	// A claim step is completed with no answers at all: answers are refused by
+	// the grammar, and a service user cannot take the desk's work either.
+	assertAPIProblem(t, f.request("POST", path, "Bearer "+token, `{"answers":[{"position":0,"values":["x"]}]}`, "application/json"), problemValidation, path)
+	if f.domainCounts(t) != before {
+		t.Fatal("answers to a claim step wrote data")
+	}
+	assertAPIProblem(t, f.request("POST", path, "Bearer "+token, `{}`, "application/json"), problemRejected, path)
+	if f.domainCounts(t) != before {
+		t.Fatal("service claim wrote data")
 	}
 	for _, endpoint := range []string{"", "/transition", "/comments", "/confirm", "/reject", "/workflow/steps/1/complete"} {
 		path := fmt.Sprintf("/api/v1/tickets/%d%s", id, endpoint)
