@@ -32,7 +32,7 @@ func TestWorkflowAssetSerializesTheWholeDefinition(t *testing.T) {
 		// ending setting, which lives outside the definition array.
 		"function snapshot()",
 		"definition: JSON.parse(serialize()), onFinish: onFinishValue()",
-		"const isDirty = () => unsavedOnLoad || version === 0 || snapshot() !== baseline",
+		"const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the definition editor must keep %q, got: %.2000s", want, body)
@@ -116,7 +116,9 @@ func TestWorkflowAssetGuardsUnsavedEdits(t *testing.T) {
 		// The guard's one dirty rule is the script's own, not the header badge's:
 		// the save bar states the dirty state, so the header pill is gone.
 		"const guardActive = () => isDirty()",
-		"saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : copy.saved",
+		// Clean and never saved is the EMPTY builder: it has no version to call
+		// saved, so the bar carries no status text at all.
+		`saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : version > 0 ? copy.saved : ""`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the unsaved-edit guard must keep %q", want)
@@ -148,9 +150,14 @@ func TestWorkflowAssetFollowsTheFieldsAndTheSaveState(t *testing.T) {
 		// server did not store: the page is dirty from the first paint, so Save is
 		// offered and the leave guard arms until a save or a Discard.
 		`const unsavedOnLoad = form.dataset.workflowUnsaved === "1"`,
-		// A category with no saved version has no baseline to be clean against, so
-		// the steps of its refused submission stay savable.
-		`const isDirty = () => unsavedOnLoad || version === 0 || snapshot() !== baseline`,
+		// A category with no saved version is dirty only once it HOLDS a step: an
+		// untouched empty builder holds nothing to save and nothing to guard, so it
+		// must not prompt on the first navigation away.
+		`const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline`,
+		// Clean and never saved is the EMPTY builder: it has no version to call
+		// saved, so the bar carries no status text at all. Removing the last step
+		// of a never-saved builder lands back here with no reload.
+		`saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : version > 0 ? copy.saved : ""`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the live builder state must keep %q, got: %.2000s", want, body)

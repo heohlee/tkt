@@ -105,13 +105,15 @@
   // an unsaved edit even though it travels outside the definition array. Two
   // page states are unsaved from the first paint: a refused save (422) renders
   // the operator's own submission, which the server did NOT store, and a category
-  // with no saved version has no baseline to be clean against.
+  // that has never been saved is dirty as soon as it holds a step, because those
+  // steps exist only here. An untouched empty builder holds nothing: there is
+  // nothing to save and nothing for the leave guard to protect, so it is clean.
   function snapshot() {
     return JSON.stringify({ definition: JSON.parse(serialize()), onFinish: onFinishValue() });
   }
 
   const unsavedOnLoad = form.dataset.workflowUnsaved === "1";
-  const isDirty = () => unsavedOnLoad || version === 0 || snapshot() !== baseline;
+  const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline;
 
   // ==== One-line summary of a collapsed card ====
   function summaryFor(card) {
@@ -155,8 +157,8 @@
     if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : "saved";
     // Save is the one control the dirty rule gates: a clean editor has nothing to
     // publish, so pressing it there would create a version identical to the live
-    // one. The two pages that are unsaved on load (a refused save, and a category
-    // with no saved version) keep it reachable.
+    // one. The two pages that are unsaved on load (a refused save, and a
+    // never-saved category holding a step) keep it reachable.
     if (saveButton) saveButton.disabled = !dirty;
     if (saveText) {
       if (blocked) {
@@ -164,8 +166,11 @@
           issueCount === 1 ? copy.blockedOne || "" : fill(copy.blockedOther, issueCount);
       } else {
         // The clean state names the outcome only: the header already states the
-        // live version, so the save bar never repeats the number.
-        saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : copy.saved;
+        // live version, so the save bar never repeats the number. A never-saved
+        // builder with no steps states nothing at all: the header already says no
+        // version is saved, so a bar claiming "Saved" would contradict it. That is
+        // also where removing the last step of a never-saved builder lands.
+        saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : version > 0 ? copy.saved : "";
       }
     }
     if (emptyNote) emptyNote.hidden = cards().length > 0;

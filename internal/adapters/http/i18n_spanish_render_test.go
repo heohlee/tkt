@@ -595,19 +595,21 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 // TestSpanishWorkflowBuilderIssues renders the builder's findings in Spanish: a
 // domain validation issue is addressed by a catalogue key (the domain keeps the
 // English Message and exposes the finding as structured data), the version
-// conflict refusal follows the instance language, and an issue that carries no
+// conflict notice follows the instance language, and an issue that carries no
 // key still renders its own text verbatim.
 func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 	data := builderPageData(i18n.Spanish)
 	data.Issues = []domain.WorkflowValidationIssue{
 		{Step: 2, Field: "fields", Message: "Step 2: add instructions or at least one field", Key: "error.workflow.form_empty", Args: []any{2}},
-		{Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey},
 		{Step: 0, Field: "raw", Message: "raw internal detail"},
 	}
 	data.Steps[1].Issues = []string{"Paso 2: agrega instrucciones o al menos un campo"}
 	data.Steps[1].IssueCount = 1
-	data.IssueCount = 1
+	data.IssueCount = 2
 	data.PageIssues = data.Issues[1:]
+	// The conflict is a notice, not a finding, so it renders through the same
+	// catalogue resolution the handler uses for the banner.
+	data.Notice = i18n.T(i18n.Spanish, versionConflictKey)
 	body := renderLocalized(t, "es", "category_workflow", "workflow_builder", data)
 	for _, want := range []string{
 		"Paso 2: agrega instrucciones o al menos un campo",

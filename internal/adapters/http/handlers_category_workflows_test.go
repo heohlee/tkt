@@ -45,7 +45,7 @@ func TestCategoryWorkflowBuilder_UsesUsersHeaderFoundationAndCategoryIdentity(t 
 		`name="definition"`,
 		`name="expected_version"`,
 		`name="on_finish" value="leave_open" checked`,
-		`data-workflow-save>Save version 1</button>`,
+		`data-workflow-save disabled>Save version 1</button>`,
 		`/static/users.css`,
 		// The elevation ladder is defined once in the inline token block; the
 		// external users.css resolves the same custom properties on this page.
@@ -444,6 +444,26 @@ func TestCategoryWorkflowBuilder_StaleVersionIsRefused(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the 409 page must render the clean state %q, got: %.2000s", want, body)
+		}
+	}
+	// The refusal is a CONFLICT notice about what this submission did not do, not
+	// a validation finding: the stored version is valid and its next save does
+	// succeed, so nothing is counted as blocking and the bar says the page is
+	// clean until the operator edits it again.
+	for _, want := range []string{
+		`data-workflow-conflict`,
+		versionConflictMessage,
+		`data-workflow-issues="0"`,
+		`data-workflow-page-issues="0"`,
+		`data-workflow-save-text>Saved</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the 409 page must show the conflict as a notice that blocks nothing: missing %q, got: %.2000s", want, body)
+		}
+	}
+	for _, gone := range []string{"problem blocks saving</span>", "problems block saving</span>", `class="workflow-card-error"`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("a conflict must not count as a blocking issue, got %q in: %.2000s", gone, body)
 		}
 	}
 }
@@ -1281,7 +1301,8 @@ func TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines(t *testing.T) {
 		data any
 	}{
 		{"builder", "category_workflow", mobileBuilderPageData()},
-		{"builder with issues", "category_workflow", builderPageWithIssues()},
+		{"builder with conflict", "category_workflow", builderPageWithConflict()},
+		{"builder with issues", "category_workflow", builderPageWithRefusedSubmission()},
 	} {
 		body := renderGolden(t, tc.page, "", tc.data, false)
 		for lineNumber, line := range strings.Split(body, "\n") {

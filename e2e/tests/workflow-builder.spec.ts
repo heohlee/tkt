@@ -268,12 +268,11 @@ test.describe("Workflow builder", () => {
     await page.locator(".workflow-reuse > summary").click();
     const cloneForm = page.locator(".workflow-reuse-body");
     await expect(cloneForm).toBeVisible();
-    // Choosing a source is not a workflow edit: the save bar keeps stating the
-    // state it stated before the choice.
+    // Choosing a source is not a workflow edit: the bar keeps its previous
+    // state, and a never-saved builder with no steps states no status text at
+    // all, because the header already says no version is saved.
     await cloneForm.locator("#clone-source").selectOption({ label: sourceName });
-    await expect(page.locator("[data-workflow-save-state]")).toContainText(
-      "Unsaved changes · saving creates version 1",
-    );
+    await expect(page.locator("[data-workflow-save-text]")).toHaveText("");
 
     await Promise.all([
       page.waitForNavigation(),

@@ -138,6 +138,13 @@ type workflowBuilderData struct {
 	// (409) renders the stored version and stays clean.
 	Unsaved bool
 
+	// Notice is a display-only message about the page as a whole that is NOT a
+	// validation finding: the version conflict (S3), which says the submitted copy
+	// was not saved and the stored version is shown. It renders as the page banner
+	// and is deliberately absent from IssueCount, because the stored version the
+	// page shows is valid and its own save does succeed.
+	Notice string
+
 	// CopyJSON is the browser vocabulary above, serialized once for the page.
 	CopyJSON templateHTML
 	// BlankAssign and BlankForm are the two NEW steps the browser clones from a
@@ -157,6 +164,17 @@ type workflowBuilderData struct {
 	CloneError string
 }
 
+// DirtyOnLoad says the page holds work the store does not: the refused
+// submission a 422 re-renders, or steps typed into a category that has never
+// been saved. An untouched never-saved builder holds nothing, so it is clean:
+// there is nothing to save and nothing for the leave guard to protect.
+func (d workflowBuilderData) DirtyOnLoad() bool {
+	if d.Unsaved {
+		return true
+	}
+	return d.VersionNo == 0 && len(d.Steps) > 0
+}
+
 func (h *CategoryWorkflowHandlers) get(w http.ResponseWriter, r *http.Request) {
 	if !requireCapability(w, r, application.CapManageCategories) {
 		return
@@ -171,7 +189,7 @@ func (h *CategoryWorkflowHandlers) get(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
 		return
 	}
-	h.renderBuilder(w, r, builder, nil, "", http.StatusOK)
+	h.renderBuilder(w, r, builder, nil, "", "", http.StatusOK)
 }
 
 // clone reuses a source category's current workflow as a NEW version of this
@@ -217,7 +235,7 @@ func (h *CategoryWorkflowHandlers) renderCloneRefused(w http.ResponseWriter, r *
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
 		return
 	}
-	h.renderBuilder(w, r, builder, nil, message, status)
+	h.renderBuilder(w, r, builder, nil, "", message, status)
 }
 
 func (h *CategoryWorkflowHandlers) post(w http.ResponseWriter, r *http.Request) {
@@ -309,17 +327,24 @@ const (
 )
 
 // renderVersionConflict re-renders the builder from the CURRENT stored version,
-// with the message that says the submitted copy was not saved. It writes nothing:
-// the newer version stays exactly as it is.
+// with the notice that says the submitted copy was not saved. It writes nothing:
+// the newer version stays exactly as it is. The refusal is a NOTICE, never a
+// validation finding: the stored version is valid and its own save does succeed,
+// so the page is not blocked and the save bar is clean until the next edit.
 func (h *CategoryWorkflowHandlers) renderVersionConflict(w http.ResponseWriter, r *http.Request, categoryID int64) {
 	builder, err := h.workflows.GetForBuilder(r.Context(), *userFromContext(r.Context()), categoryID)
 	if err != nil {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
 		return
 	}
-	h.renderBuilder(w, r, builder,
-		[]domain.WorkflowValidationIssue{{Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey}},
-		"", http.StatusConflict)
+	h.renderBuilder(w, r, builder, nil, versionConflictNotice(r), "", http.StatusConflict)
+}
+
+// versionConflictNotice is the conflict banner's text resolved through the
+// active catalogue: the English constant is the source of the wording, the key
+// makes it follow the instance language.
+func versionConflictNotice(r *http.Request) string {
+	return localizedMessage(i18n.New(requestLocale(r)), versionConflictKey, versionConflictMessage)
 }
 
 // renderSubmitted renders the SUBMITTED definition with its issues, so the
@@ -337,7 +362,7 @@ func (h *CategoryWorkflowHandlers) renderSubmitted(w http.ResponseWriter, r *htt
 	}
 	stored.Workflow = definition
 	stored.OnFinish = onFinish
-	h.renderBuilderWithExpected(w, r, stored, expected, builderShowsRefused, issues, "", http.StatusUnprocessableEntity)
+	h.renderBuilderWithExpected(w, r, stored, expected, builderShowsRefused, issues, "", "", http.StatusUnprocessableEntity)
 }
 
 func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
@@ -352,15 +377,16 @@ func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
 // desk options and the clone sources, and composes the page data. The version a
 // save must carry back is the stored one, because everything rendered here is
 // the CURRENT version.
-func (h *CategoryWorkflowHandlers) renderBuilder(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
-	h.renderBuilderWithExpected(w, r, builder, builder.VersionNo, builderShowsStored, issues, cloneError, status)
+func (h *CategoryWorkflowHandlers) renderBuilder(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, issues []domain.WorkflowValidationIssue, notice, cloneError string, status int) {
+	h.renderBuilderWithExpected(w, r, builder, builder.VersionNo, builderShowsStored, issues, notice, cloneError, status)
 }
 
 // renderBuilderWithExpected is renderBuilder with the version the next save must
 // carry back and the definition the page shows stated explicitly. Only a refused
 // submission differs: it keeps the expectation the operator submitted instead of
-// adopting the stored one, and it is marked as an unsaved edit.
-func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, expectedVersion int64, source builderSource, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
+// adopting the stored one, and it is marked as an unsaved edit. Notice is a
+// display-only banner (the version conflict) that is never a blocking finding.
+func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, expectedVersion int64, source builderSource, issues []domain.WorkflowValidationIssue, notice, cloneError string, status int) {
 	category, err := h.categories.GetByID(r.Context(), builder.CategoryID)
 	if err != nil {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
@@ -418,6 +444,7 @@ func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWrit
 		PageIssues:      pageIssues,
 		IssueCount:      issueCount,
 		Unsaved:         source == builderShowsRefused,
+		Notice:          notice,
 		FirstIssueStep:  firstIssueStep,
 		CopyJSON:        templateHTML(copyJSON),
 		BlankAssign:     blankStepView(translator, domain.StepAssignToDesk, desks),

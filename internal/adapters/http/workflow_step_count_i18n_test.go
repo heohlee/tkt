@@ -47,7 +47,7 @@ func TestMessagesNeverRenderABrokenVerb(t *testing.T) {
 	timeline := fixtureDetailData()
 
 	for _, locale := range []string{"en", "es"} {
-		builder := builderPageWithIssues()
+		builder := builderPageWithRefusedSubmission()
 		builder.OnFinish = domain.OnFinishResolve
 		for name, body := range map[string]string{
 			"workflow builder": renderLocalized(t, locale, "category_workflow", "", builder),

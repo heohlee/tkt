@@ -4,6 +4,7 @@
     <input type="hidden" name="definition" value="{{.DefinitionJSON}}" data-workflow-definition>
     <input type="hidden" name="expected_version" value="{{.ExpectedVersion}}">
 {{if .PageIssues}}    <div class="error-banner" role="alert" data-workflow-page-issues>{{range .PageIssues}}{{issueMessage .}} {{end}}</div>
+{{end}}{{if .Notice}}    <div class="error-banner" role="alert" data-workflow-conflict>{{.Notice}}</div>
 {{end}}    <ol class="workflow-step-list" aria-label="{{t "workflow.builder.title"}}" data-workflow-steps>
 {{range .Steps}}{{template "workflow_step_card" (dict "View" . "Root" $)}}
 {{end}}    </ol>
@@ -31,11 +32,11 @@
         </div>
       </fieldset>
     </section>
-    {{/* Clean page, nothing to publish (S3): a refused submission (422) holds work the server did not store, so Save stays enabled there and the browser enables it on the first edit otherwise. */}}<div class="workflow-save-bar" data-workflow-save-bar>
-      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{else}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{end}}</span></p>
+    {{/* Clean page, nothing to publish (S3): a refused submission (422) holds work the server did not store, and a never-saved category is dirty as soon as it holds a step, so Save stays enabled there. An untouched empty builder and a conflict page (which renders the stored version plus a notice) hold nothing to publish, so Save is disabled and the bar states the clean state. An untouched never-saved builder has no version to call saved, so its bar carries no status text at all. */}}<div class="workflow-save-bar" data-workflow-save-bar>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .DirtyOnLoad}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{end}}</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
-        <button class="btn primary" type="submit" data-workflow-save{{if and .VersionNo (not .Unsaved)}} disabled{{end}}>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
+        <button class="btn primary" type="submit" data-workflow-save{{if not .DirtyOnLoad}} disabled{{end}}>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
       </div>
     </div>
     <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
