@@ -1,6 +1,6 @@
 {{define "workflow_builder"}}
 <section id="workflow-builder" class="workflow-builder" aria-label="{{t "workflow.builder.title"}}">
-  <form method="post" action="/categories/{{.CategoryID}}/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{{.CopyJSON}}" data-workflow-version="{{.VersionNo}}" data-workflow-issues="{{.IssueCount}}" data-workflow-page-issues="{{len .PageIssues}}">
+  <form method="post" action="/categories/{{.CategoryID}}/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{{.CopyJSON}}" data-workflow-version="{{.VersionNo}}" data-workflow-unsaved="{{if .Unsaved}}1{{else}}0{{end}}" data-workflow-issues="{{.IssueCount}}" data-workflow-page-issues="{{len .PageIssues}}">
     <input type="hidden" name="definition" value="{{.DefinitionJSON}}" data-workflow-definition>
     <input type="hidden" name="expected_version" value="{{.ExpectedVersion}}">
 {{if .PageIssues}}    <div class="error-banner" role="alert" data-workflow-page-issues>{{range .PageIssues}}{{issueMessage .}} {{end}}</div>
@@ -31,11 +31,11 @@
         </div>
       </fieldset>
     </section>
-    <div class="workflow-save-bar" data-workflow-save-bar>
+    {{/* Clean page, nothing to publish (S3): a refused submission (422) holds work the server did not store, so Save stays enabled there and the browser enables it on the first edit otherwise. */}}<div class="workflow-save-bar" data-workflow-save-bar>
       <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{else}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{end}}</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
-        <button class="btn primary" type="submit" data-workflow-save>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
+        <button class="btn primary" type="submit" data-workflow-save{{if and .VersionNo (not .Unsaved)}} disabled{{end}}>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
       </div>
     </div>
     <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
@@ -98,7 +98,7 @@
         </div>
         <div class="workflow-fields-head">
           <h3 class="workflow-fields-title">{{t "workflow.editor.fields"}}</h3>
-          <p class="help">{{t "workflow.editor.fields_help"}}</p>
+          {{/* Hidden when the step HAS fields; the browser reveals it when the last one goes. */}}<p class="help" data-workflow-fields-help{{if and $view.Step.Form $view.Step.Form.Fields}} hidden{{end}}>{{t "workflow.editor.fields_help"}}</p>
         </div>
         <ul class="workflow-field-list" data-workflow-fields>
 {{if $view.Step.Form}}{{range $i, $f := $view.Step.Form.Fields}}{{template "workflow_field_row" (dict "ID" $view.ID "Index" (inc $i) "Field" $f)}}

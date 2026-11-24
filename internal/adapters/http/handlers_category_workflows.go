@@ -131,6 +131,13 @@ type workflowBuilderData struct {
 	IssueCount     int
 	FirstIssueStep int
 
+	// Unsaved says the page renders the operator's REFUSED submission, which the
+	// server did NOT store (the 422 render), instead of the stored version. It is
+	// an unsaved edit from the first paint: Save is offered and the leave guard is
+	// armed, so navigating away cannot silently drop the work. A conflict page
+	// (409) renders the stored version and stays clean.
+	Unsaved bool
+
 	// CopyJSON is the browser vocabulary above, serialized once for the page.
 	CopyJSON templateHTML
 	// BlankAssign and BlankForm are the two NEW steps the browser clones from a
@@ -290,6 +297,17 @@ func submittedVersionNo(r *http.Request) (int64, error) {
 	return value, nil
 }
 
+// builderSource says which definition the page renders: the version the store
+// holds, or the operator's own submission the server REFUSED (422). The refused
+// page is an unsaved edit from the first paint, so it is marked dirty; a conflict
+// page (409) renders the stored version and is clean.
+type builderSource int
+
+const (
+	builderShowsStored builderSource = iota
+	builderShowsRefused
+)
+
 // renderVersionConflict re-renders the builder from the CURRENT stored version,
 // with the message that says the submitted copy was not saved. It writes nothing:
 // the newer version stays exactly as it is.
@@ -319,7 +337,7 @@ func (h *CategoryWorkflowHandlers) renderSubmitted(w http.ResponseWriter, r *htt
 	}
 	stored.Workflow = definition
 	stored.OnFinish = onFinish
-	h.renderBuilderWithExpected(w, r, stored, expected, issues, "", http.StatusUnprocessableEntity)
+	h.renderBuilderWithExpected(w, r, stored, expected, builderShowsRefused, issues, "", http.StatusUnprocessableEntity)
 }
 
 func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
@@ -335,13 +353,14 @@ func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
 // save must carry back is the stored one, because everything rendered here is
 // the CURRENT version.
 func (h *CategoryWorkflowHandlers) renderBuilder(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
-	h.renderBuilderWithExpected(w, r, builder, builder.VersionNo, issues, cloneError, status)
+	h.renderBuilderWithExpected(w, r, builder, builder.VersionNo, builderShowsStored, issues, cloneError, status)
 }
 
 // renderBuilderWithExpected is renderBuilder with the version the next save must
-// carry back stated explicitly. Only a refused submission differs: it keeps the
-// expectation the operator submitted instead of adopting the stored one.
-func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, expectedVersion int64, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
+// carry back and the definition the page shows stated explicitly. Only a refused
+// submission differs: it keeps the expectation the operator submitted instead of
+// adopting the stored one, and it is marked as an unsaved edit.
+func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWriter, r *http.Request, builder application.WorkflowBuilder, expectedVersion int64, source builderSource, issues []domain.WorkflowValidationIssue, cloneError string, status int) {
 	category, err := h.categories.GetByID(r.Context(), builder.CategoryID)
 	if err != nil {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
@@ -398,6 +417,7 @@ func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWrit
 		Issues:          issues,
 		PageIssues:      pageIssues,
 		IssueCount:      issueCount,
+		Unsaved:         source == builderShowsRefused,
 		FirstIssueStep:  firstIssueStep,
 		CopyJSON:        templateHTML(copyJSON),
 		BlankAssign:     blankStepView(translator, domain.StepAssignToDesk, desks),

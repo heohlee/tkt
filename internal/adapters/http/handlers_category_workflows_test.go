@@ -246,7 +246,9 @@ func TestCategoryWorkflowBuilder_GetRendersVersionFactsOnFinishAndSteps(t *testi
 		// The version facts name who saved it; the fixture clock date rides along.
 		`saved by Admin, `,
 		`name="on_finish" value="resolve" checked`,
-		`data-workflow-save>Save version 2</button>`,
+		// The page renders the version that just landed, so the editor is clean and
+		// Save is disabled until the operator edits again (L21).
+		`data-workflow-save disabled>Save version 2</button>`,
 		`name="expected_version" value="1"`,
 		// One card per step, each with its one-line collapsed summary.
 		"Assignee · 2 fields, 1 required",
@@ -387,6 +389,11 @@ func TestCategoryWorkflowBuilder_IssuesWriteNothingAndKeepThePostedDefinition(t 
 		`data-workflow-card-error`,
 		// The posted ending setting is what the page keeps showing.
 		`name="on_finish" value="close" checked`,
+		// The page holds the operator's own refused submission, which the server did
+		// NOT store: it is an unsaved edit from the first paint, so the page says so
+		// and Save stays reachable instead of looking like a clean page.
+		`data-workflow-unsaved="1"`,
+		`data-workflow-save>Save version 2</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("422 response must contain %q, got: %.3000s", want, body)
@@ -426,6 +433,17 @@ func TestCategoryWorkflowBuilder_StaleVersionIsRefused(t *testing.T) {
 	for _, gone := range []string{"Stale tab instruction", `class="workflow-step-card has-error"`} {
 		if strings.Contains(body, gone) {
 			t.Errorf("409 must render the CURRENT version, not %q, got: %.2000s", gone, body)
+		}
+	}
+	// The conflict page shows the stored version with nothing changed since it was
+	// saved, so it is clean: Save stays disabled, because pressing it would publish
+	// a version identical to the live one (L21).
+	for _, want := range []string{
+		`data-workflow-unsaved="0"`,
+		`data-workflow-save disabled>Save version 2</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the 409 page must render the clean state %q, got: %.2000s", want, body)
 		}
 	}
 }

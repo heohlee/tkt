@@ -32,7 +32,7 @@ func TestWorkflowAssetSerializesTheWholeDefinition(t *testing.T) {
 		// ending setting, which lives outside the definition array.
 		"function snapshot()",
 		"definition: JSON.parse(serialize()), onFinish: onFinishValue()",
-		"const isDirty = () => baseline !== \"\" && snapshot() !== baseline",
+		"const isDirty = () => unsavedOnLoad || version === 0 || snapshot() !== baseline",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the definition editor must keep %q, got: %.2000s", want, body)
@@ -125,6 +125,35 @@ func TestWorkflowAssetGuardsUnsavedEdits(t *testing.T) {
 	for _, gone := range []string{"data-workflow-dirty", "dirtyBadge"} {
 		if strings.Contains(body, gone) {
 			t.Errorf("the header dirty pill is gone, found %q", gone)
+		}
+	}
+}
+
+// TestWorkflowAssetFollowsTheFieldsAndTheSaveState pins the two live states the
+// server cannot keep current (L21): the fields helper belongs to a step with no
+// fields, and Save is reachable only while the editor holds an unsaved edit.
+func TestWorkflowAssetFollowsTheFieldsAndTheSaveState(t *testing.T) {
+	h := newHarness(t)
+	body := h.get(t, "/static/workflow.js", false).Body.String()
+	for _, want := range []string{
+		// The helper follows the field list of its own card, so adding the first
+		// field drops it and removing the last one brings it back with no reload.
+		`const fieldsHelp = card.querySelector("[data-workflow-fields-help]")`,
+		`fieldsHelp.hidden = card.querySelectorAll("[data-workflow-field]").length > 0`,
+		// Save is the one control the dirty rule disables: clean means the page was
+		// rendered from a saved version and nothing changed since.
+		`const saveButton = form.querySelector("[data-workflow-save]")`,
+		`saveButton.disabled = !dirty`,
+		// A refused save (422) re-renders the operator's own submission, which the
+		// server did not store: the page is dirty from the first paint, so Save is
+		// offered and the leave guard arms until a save or a Discard.
+		`const unsavedOnLoad = form.dataset.workflowUnsaved === "1"`,
+		// A category with no saved version has no baseline to be clean against, so
+		// the steps of its refused submission stay savable.
+		`const isDirty = () => unsavedOnLoad || version === 0 || snapshot() !== baseline`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the live builder state must keep %q, got: %.2000s", want, body)
 		}
 	}
 }

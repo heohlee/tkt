@@ -14,6 +14,7 @@
   const nextVersion = version + 1;
   const live = form.querySelector("[data-workflow-live]");
   const saveBar = form.querySelector("[data-workflow-save-bar]");
+  const saveButton = form.querySelector("[data-workflow-save]");
   const saveText = form.querySelector("[data-workflow-save-text]");
   const emptyNote = form.querySelector("[data-workflow-empty]");
   const leaveDialog = document.querySelector("#workflow-leave-dialog");
@@ -101,12 +102,16 @@
   }
 
   // Dirty compares the WHOLE page state, so choosing another ending setting is
-  // an unsaved edit even though it travels outside the definition array.
+  // an unsaved edit even though it travels outside the definition array. Two
+  // page states are unsaved from the first paint: a refused save (422) renders
+  // the operator's own submission, which the server did NOT store, and a category
+  // with no saved version has no baseline to be clean against.
   function snapshot() {
     return JSON.stringify({ definition: JSON.parse(serialize()), onFinish: onFinishValue() });
   }
 
-  const isDirty = () => baseline !== "" && snapshot() !== baseline;
+  const unsavedOnLoad = form.dataset.workflowUnsaved === "1";
+  const isDirty = () => unsavedOnLoad || version === 0 || snapshot() !== baseline;
 
   // ==== One-line summary of a collapsed card ====
   function summaryFor(card) {
@@ -148,6 +153,11 @@
     const dirty = isDirty();
     const blocked = issueCount > 0;
     if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : "saved";
+    // Save is the one control the dirty rule gates: a clean editor has nothing to
+    // publish, so pressing it there would create a version identical to the live
+    // one. The two pages that are unsaved on load (a refused save, and a category
+    // with no saved version) keep it reachable.
+    if (saveButton) saveButton.disabled = !dirty;
     if (saveText) {
       if (blocked) {
         saveText.textContent =
@@ -207,6 +217,13 @@
       card.querySelectorAll("[data-workflow-field]").forEach((row, fieldIndex) => {
         renumberField(card, row, fieldIndex + 1);
       });
+      // The fields helper explains the one case the empty list cannot: a person
+      // step with no fields is a plain task. It follows the list of its own card,
+      // so adding the first field drops it and removing the last brings it back.
+      const fieldsHelp = card.querySelector("[data-workflow-fields-help]");
+      if (fieldsHelp) {
+        fieldsHelp.hidden = card.querySelectorAll("[data-workflow-field]").length > 0;
+      }
     });
     renderState();
   }

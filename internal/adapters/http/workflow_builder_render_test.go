@@ -78,8 +78,10 @@ func builderPageData(locale string) workflowBuilderData {
 // catalogue test renders.
 func mobileBuilderPageData() workflowBuilderData { return builderPageData(i18n.English) }
 
-// builderPageWithIssues is a refused-save page: the problem step carries its
+// builderPageWithIssues is a refused save: the problem step carries its
 // finding and is the one card open, and the document itself has a page issue.
+// The page issue is the version CONFLICT message, which is the 409 shape: the
+// page renders the stored version, so it is clean.
 func builderPageWithIssues() workflowBuilderData {
 	data := builderPageData(i18n.English)
 	for i := range data.Steps {
@@ -91,6 +93,22 @@ func builderPageWithIssues() workflowBuilderData {
 	data.PageIssues = []domain.WorkflowValidationIssue{{
 		Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey,
 	}}
+	return data
+}
+
+// builderPageWithRefusedSubmission is the 422 page: the definition it renders is
+// the operator's own refused submission, which the server did NOT store. The
+// stored version stays behind it, so Save must remain reachable and the leave
+// guard must arm — otherwise the refused edit is lost by the next navigation.
+func builderPageWithRefusedSubmission() workflowBuilderData {
+	data := builderPageData(i18n.English)
+	for i := range data.Steps {
+		data.Steps[i].Selected = i == 1
+	}
+	data.Steps[1].Issues = []string{"Step 2: add instructions or at least one field"}
+	data.Steps[1].IssueCount = 1
+	data.IssueCount = 1
+	data.Unsaved = true
 	return data
 }
 
@@ -152,7 +170,7 @@ func TestWorkflowBuilderVersionFacts(t *testing.T) {
 	for _, want := range []string{
 		`data-workflow-version>Version 7<`,
 		`data-workflow-saved-by>saved by Ana Ruiz, `,
-		`data-workflow-save>Save version 8</button>`,
+		`>Save version 8</button>`,
 		`name="expected_version" value="7"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -406,6 +424,127 @@ func TestWorkflowBuilderFieldsExposeLabelsAndTypes(t *testing.T) {
 	if got := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", withCheckbox, false))); !strings.Contains(got, "data-workflow-field-required-label>Must be ticked</span>") {
 		t.Errorf("a required checkbox must read Must be ticked, got: %.2000s", got)
 	}
+}
+
+// TestWorkflowBuilderFieldsHelperOnlyWhileTheStepHasNoFields pins the helper's
+// one case (L21): a person step WITH fields must not claim the person just marks
+// it done. The line still ships hidden, so the browser can bring it back when
+// the last field is removed, and the blank step template, which starts with no
+// fields of its own, carries it visible.
+func TestWorkflowBuilderFieldsHelperOnlyWhileTheStepHasNoFields(t *testing.T) {
+	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	const helper = `data-workflow-fields-help>No fields: the person marks it done.</p>`
+	// Step 2 carries instructions only; step 3 collects three fields.
+	if got := builderCardMarkup(t, body, 2); !strings.Contains(got, helper) {
+		t.Errorf("a person step with no fields must keep the helper, got: %.2000s", got)
+	}
+	fields := builderCardMarkup(t, body, 3)
+	if strings.Contains(fields, `data-workflow-fields-help>`) {
+		t.Errorf("a person step with fields must not claim it has none, got: %.2000s", fields)
+	}
+	if !strings.Contains(fields, `data-workflow-fields-help hidden>`) {
+		t.Errorf("the fields step must still render the helper hidden, so removing the last field can reveal it, got: %.2000s", fields)
+	}
+	// The blank person step clones with no fields, so its helper is visible.
+	blank := body[strings.Index(body, `id="workflow-blank-form"`):]
+	if !strings.Contains(blank, helper) {
+		t.Errorf("the blank person step must show the helper it starts in, got: %.1200s", blank)
+	}
+	// Fields belong to a person step only: the routing step renders none of it.
+	if got := builderCardMarkup(t, body, 1); strings.Contains(got, "data-workflow-fields-help") {
+		t.Errorf("a routing step must not render the fields helper, got: %.2000s", got)
+	}
+}
+
+// TestWorkflowBuilderSaveNeedsAnUnsavedEdit pins the save control to the dirty
+// rule (L21): saving IS publishing (S3), so a page rendered from the saved
+// version must not offer a Save that creates a byte-identical new one, and a page
+// holding a definition the server did NOT store must.
+func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
+	clean := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	if !strings.Contains(clean, `data-workflow-save disabled>Save version 8</button>`) {
+		t.Errorf("a clean builder must not offer a save nothing asked for, got: %.2000s", clean)
+	}
+	if !strings.Contains(clean, `data-workflow-unsaved="0"`) {
+		t.Errorf("a page rendered from the stored version must say so, got: %.2000s", clean)
+	}
+
+	// A conflict page (409) renders the STORED version with the message that the
+	// submission was not saved: it is clean until the next edit, because pressing
+	// Save there would publish a version identical to the live one.
+	conflict := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", builderPageWithIssues(), false)))
+	if !strings.Contains(conflict, `data-workflow-save disabled`) {
+		t.Errorf("a conflict page shows the stored version and is clean, got: %.2000s", conflict)
+	}
+	if !strings.Contains(conflict, `data-workflow-unsaved="0"`) {
+		t.Errorf("a conflict page renders the stored version, got: %.2000s", conflict)
+	}
+
+	// A refused save (422) re-renders the operator's own submission, which the
+	// server did NOT store: the page is an unsaved edit from the first paint, so
+	// Save must be offered and the leave guard armed.
+	refused := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", builderPageWithRefusedSubmission(), false)))
+	if strings.Contains(refused, `data-workflow-save disabled`) {
+		t.Errorf("a 422 page holds the operator's unsaved submission and must keep Save reachable, got: %.2000s", refused)
+	}
+	if !strings.Contains(refused, `data-workflow-save>Save version 8</button>`) {
+		t.Errorf("the reachable save must name version 8, got: %.2000s", refused)
+	}
+	if !strings.Contains(refused, `data-workflow-unsaved="1"`) {
+		t.Errorf("a 422 page must state that its definition is the refused submission, got: %.2000s", refused)
+	}
+
+	// A category with no saved version has no baseline to be clean against: its
+	// steps came from the operator's own refused submission, so they stay savable.
+	neverSaved := builderPageData(i18n.English)
+	neverSaved.VersionNo = 0
+	neverSaved.NextVersionNo = 1
+	neverSaved.SavedBy = ""
+	neverSaved.SavedAt = ""
+	neverSaved.ExpectedVersion = 0
+	neverSaved.Unsaved = true
+	neverSaved.IssueCount = 1
+	neverSaved.PageIssues = []domain.WorkflowValidationIssue{{
+		Step: 0, Field: "definition", Message: "Add at least one step.",
+	}}
+	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", neverSaved, false)))
+	if strings.Contains(body, `data-workflow-save disabled`) {
+		t.Errorf("a category with no saved version must keep Save reachable, got: %.2000s", body)
+	}
+	if !strings.Contains(body, `data-workflow-save>Save version 1</button>`) {
+		t.Errorf("the reachable save must name version 1, got: %.2000s", body)
+	}
+}
+
+// builderCardMarkup returns ONE rendered step card, so an assertion can pin a
+// fact to that step instead of to somewhere on the page.
+func builderCardMarkup(t *testing.T, body string, position int) string {
+	t.Helper()
+	const cardMarker = `data-workflow-card data-step-type=`
+	var starts []int
+	for at := 0; ; {
+		next := strings.Index(body[at:], cardMarker)
+		if next < 0 {
+			break
+		}
+		at += next
+		starts = append(starts, at)
+		at += len(cardMarker)
+	}
+	if position < 1 || position > len(starts) {
+		t.Fatalf("step %d card missing among %d rendered cards: %.2000s", position, len(starts), body)
+	}
+	from := starts[position-1]
+	end := strings.Index(body[from:], `</ol>`)
+	if end < 0 {
+		t.Fatalf("step %d card end missing: %.2000s", position, body[from:])
+	}
+	if position < len(starts) {
+		if gap := starts[position] - from; gap < end {
+			end = gap
+		}
+	}
+	return body[from : from+end]
 }
 
 // builderMarkup returns just the builder region, so an assertion failure prints
