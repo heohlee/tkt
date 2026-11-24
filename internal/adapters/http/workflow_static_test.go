@@ -113,9 +113,18 @@ func TestWorkflowAssetGuardsUnsavedEdits(t *testing.T) {
 		// Leaving through a link follows THAT link, not merely the previous entry.
 		"pendingLeaveHref = href",
 		"window.location.assign(href)",
+		// The guard's one dirty rule is the script's own, not the header badge's:
+		// the save bar states the dirty state, so the header pill is gone.
+		"const guardActive = () => isDirty()",
+		"saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : copy.saved",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the unsaved-edit guard must keep %q", want)
+		}
+	}
+	for _, gone := range []string{"data-workflow-dirty", "dirtyBadge"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the header dirty pill is gone, found %q", gone)
 		}
 	}
 }

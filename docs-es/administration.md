@@ -95,8 +95,8 @@ publica la versión con la que corren los tickets nuevos.
    **Pedir a una persona**.
 2. Elegí qué pasa en **Cuando termina el flujo**: **Dejar abierto**, **Resolver el ticket** o
    **Cerrar el ticket**.
-3. **Guardar versión N**. Guardar la publica: los tickets nuevos corren con ella y la página pasa
-   a decir **Guardado · la versión N está activa**.
+3. **Guardar versión N**. Guardar la publica: los tickets nuevos corren con ella, la barra de
+   guardado pasa a decir **Guardado** y el encabezado de la página muestra la versión activa.
 4. Creá un ticket en la categoría para confirmar que corre los pasos guardados.
 
 - No hay borrador. Cada guardado crea una versión nueva, y cada ticket conserva la versión con la
@@ -113,9 +113,9 @@ publica la versión con la que corren los tickets nuevos.
   **Mover el paso N abajo** de la tarjeta.
 - **Reutilizar un flujo** copia aquí los pasos de otra categoría y los guarda como una versión
   nueva; reemplaza el flujo de esta categoría.
-- Editar sin guardar muestra **Cambios sin guardar**. **Descartar cambios** vuelve a la última
-  versión guardada, y salir de la página con cambios sin guardar pregunta **¿Salir sin guardar?**
-  con **Quedarme** y **Descartar cambios**.
+- Editar sin guardar hace que la barra de guardado diga **Cambios sin guardar · guardar crea la
+  versión N**. **Descartar cambios** vuelve a la última versión guardada, y salir de la página con
+  cambios sin guardar pregunta **¿Salir sin guardar?** con **Quedarme** y **Descartar cambios**.
 - El editor necesita JavaScript: edita toda la definición en la página y la guarda en una sola
   solicitud.
 

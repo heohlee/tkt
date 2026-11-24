@@ -315,7 +315,9 @@ test.describe("The bell's polling never drives the page behind it", () => {
     await refreshBell(page);
     await expect(instructions).toHaveValue("Provision the account");
     await expect(page.locator("#workflow-leave-dialog")).not.toBeVisible();
-    await expect(page.locator("[data-workflow-dirty]")).toBeVisible();
+    await expect(page.locator("[data-workflow-save-state]")).toContainText(
+      "Unsaved changes",
+    );
     await expect(workflowCards(page)).toHaveCount(1);
 
     // A second card after the poll is added and saved like the first: the poll

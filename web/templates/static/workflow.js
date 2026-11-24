@@ -16,7 +16,6 @@
   const saveBar = form.querySelector("[data-workflow-save-bar]");
   const saveText = form.querySelector("[data-workflow-save-text]");
   const emptyNote = form.querySelector("[data-workflow-empty]");
-  const dirtyBadge = document.querySelector("[data-workflow-dirty]");
   const leaveDialog = document.querySelector("#workflow-leave-dialog");
   const blanks = {
     assign_to_desk: document.querySelector("#workflow-blank-assign"),
@@ -147,7 +146,6 @@
     const definition = serialize();
     definitionInput.value = definition;
     const dirty = isDirty();
-    if (dirtyBadge) dirtyBadge.hidden = !dirty;
     const blocked = issueCount > 0;
     if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : "saved";
     if (saveText) {
@@ -155,7 +153,9 @@
         saveText.textContent =
           issueCount === 1 ? copy.blockedOne || "" : fill(copy.blockedOther, issueCount);
       } else {
-        saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : fill(copy.saved, version);
+        // The clean state names the outcome only: the header already states the
+        // live version, so the save bar never repeats the number.
+        saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : copy.saved;
       }
     }
     if (emptyNote) emptyNote.hidden = cards().length > 0;

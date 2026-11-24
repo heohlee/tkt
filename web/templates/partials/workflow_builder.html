@@ -20,7 +20,6 @@
         <span class="workflow-finish-mark" aria-hidden="true">→</span>
         <div class="workflow-finish-titles">
           <h2 class="workflow-finish-title" id="workflow-finish-title">{{t "workflow.finish.title"}}</h2>
-          <p class="help">{{t "workflow.finish.help"}}</p>
         </div>
       </div>
       <fieldset class="workflow-seg-fieldset">
@@ -33,7 +32,7 @@
       </fieldset>
     </section>
     <div class="workflow-save-bar" data-workflow-save-bar>
-      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .VersionNo}}{{tf "workflow.save.saved" (print .VersionNo)}}{{else}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{end}}</span></p>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{else}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{end}}</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
         <button class="btn primary" type="submit" data-workflow-save>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
@@ -91,7 +90,6 @@
               <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-actor" value="requester" data-workflow-actor{{if or (not $view.Step.Form) (eq $view.Step.Form.Actor "requester")}} checked{{end}}> {{t "workflow.step.actor.requester"}}</label>
               <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-actor" value="assignee" data-workflow-actor{{if and $view.Step.Form (eq $view.Step.Form.Actor "assignee")}} checked{{end}}> {{t "workflow.step.actor.assignee"}}</label>
             </div>
-            <p class="help">{{t "workflow.editor.actor_help"}}</p>
           </fieldset>
           <div class="field">
             <label for="{{$view.ID}}-instructions">{{t "workflow.editor.instructions"}}</label>

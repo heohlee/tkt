@@ -97,7 +97,6 @@ test.describe("Workflow builder", () => {
     await expect(workflowCards(page).nth(1).locator("[data-workflow-summary]")).toHaveText(
       "General Support · Claim",
     );
-    await expect(page.locator("[data-workflow-dirty]")).toBeVisible();
     await expect(page.locator("[data-workflow-save-state]")).toContainText(
       "Unsaved changes · saving creates version 1",
     );
@@ -105,9 +104,8 @@ test.describe("Workflow builder", () => {
     await saveWorkflow(page);
     await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
     await expect(page.locator("[data-workflow-saved-by]")).toContainText("saved by Alice Admin");
-    await expect(page.locator("[data-workflow-save-state]")).toContainText(
-      "Saved · version 1 is live",
-    );
+    // The save bar names the outcome only; the header already states the version.
+    await expect(page.locator("[data-workflow-save-state]")).toContainText("Saved");
     await expect(workflowSaveButton(page)).toHaveText("Save version 2");
 
     // Reload proves the version is stored, not just rendered.
@@ -270,9 +268,12 @@ test.describe("Workflow builder", () => {
     await page.locator(".workflow-reuse > summary").click();
     const cloneForm = page.locator(".workflow-reuse-body");
     await expect(cloneForm).toBeVisible();
-    // Choosing a source is not a workflow edit: it must not arm the dirty guard.
+    // Choosing a source is not a workflow edit: the save bar keeps stating the
+    // state it stated before the choice.
     await cloneForm.locator("#clone-source").selectOption({ label: sourceName });
-    await expect(page.locator("[data-workflow-dirty]")).toBeHidden();
+    await expect(page.locator("[data-workflow-save-state]")).toContainText(
+      "Unsaved changes · saving creates version 1",
+    );
 
     await Promise.all([
       page.waitForNavigation(),
@@ -297,7 +298,6 @@ test.describe("Workflow builder", () => {
     await openWorkflowBuilder(page, categoryID);
 
     await setStepInstructions(page, workflowCards(page).nth(0), "Unsaved edit");
-    await expect(page.locator("[data-workflow-dirty]")).toBeVisible();
     await expect(page.locator("[data-workflow-save-state]")).toContainText(
       "Unsaved changes · saving creates version 2",
     );
@@ -330,7 +330,7 @@ test.describe("Workflow builder", () => {
     await expect(workflowCards(page).nth(0).getByLabel("Instructions")).toHaveValue(
       "Saved instruction",
     );
-    await expect(page.locator("[data-workflow-dirty]")).toBeHidden();
+    await expect(page.locator("[data-workflow-save-state]")).toHaveText("Saved");
     await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
   });
 

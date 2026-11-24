@@ -89,19 +89,19 @@
     <div class="workflow-header-main">
       <nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/categories">Catalog</a><span aria-hidden="true"> / </span><span>Laptop request</span></nav>
       <h1 class="page-title">Configure workflow</h1>
-      <p class="workflow-page-meta"><span class="workflow-version-badge" data-workflow-version>Version 7</span><span data-workflow-saved-by>saved by Ana Ruiz, 10:00 · 06-08-2026</span><span class="workflow-dirty" data-workflow-dirty hidden><span class="workflow-dirty-dot" aria-hidden="true"></span>Unsaved changes</span></p>
+      <p class="workflow-page-meta"><span class="workflow-version-badge" data-workflow-version>Version 7</span><span data-workflow-saved-by>saved by Ana Ruiz, 10:00 · 06-08-2026</span></p>
     </div>
     <div class="page-actions">
       <details class="workflow-reuse">
         <summary class="btn">Reuse a workflow</summary>
         <form class="workflow-reuse-body" method="post" action="/categories/1/workflow/clone">
-          <label for="clone-source">Copy the steps from another category</label>
+          <label class="visually-hidden" for="clone-source">Copy the steps from another category</label>
           <select id="clone-source" name="source_category_id" required>
             <option value="">Choose a category</option>
             <option value="2">Printer support</option>
             <option value="3">Account access</option>
           </select>
-          <p class="help">Copies its steps here and saves them as a new version. This workflow is replaced.</p>
+          <p class="help">Replaces this workflow with a new version.</p>
           <button class="btn" type="submit">Copy and save</button>
         </form>
       </details>
@@ -109,7 +109,7 @@
   </header>
 
 <section id="workflow-builder" class="workflow-builder" aria-label="Workflow steps">
-  <form method="post" action="/categories/1/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{&#34;chooseDesk&#34;:&#34;Choose a desk&#34;,&#34;noFields&#34;:&#34;Task with no fields&#34;,&#34;actorNames&#34;:{&#34;assignee&#34;:&#34;Assignee&#34;,&#34;requester&#34;:&#34;Requester&#34;},&#34;strategyNames&#34;:{&#34;claim&#34;:&#34;Claim&#34;,&#34;least_loaded&#34;:&#34;Least loaded&#34;},&#34;fieldCountOne&#34;:&#34;%s field&#34;,&#34;fieldCountOther&#34;:&#34;%s fields&#34;,&#34;requiredCountOne&#34;:&#34;1 required&#34;,&#34;requiredCountOther&#34;:&#34;%s required&#34;,&#34;fieldRequired&#34;:&#34;Required&#34;,&#34;fieldMustBeTicked&#34;:&#34;Must be ticked&#34;,&#34;fieldLabelIndex&#34;:&#34;Field %s label&#34;,&#34;fieldKindIndex&#34;:&#34;Field %s type&#34;,&#34;fieldRemoveIndex&#34;:&#34;Remove field %s&#34;,&#34;moveUpIndex&#34;:&#34;Move step %s up&#34;,&#34;moveDownIndex&#34;:&#34;Move step %s down&#34;,&#34;removeStepIndex&#34;:&#34;Remove step %s&#34;,&#34;liveAdded&#34;:&#34;Step added.&#34;,&#34;liveRemoved&#34;:&#34;Step removed.&#34;,&#34;liveMoved&#34;:&#34;Step moved to position %s.&#34;,&#34;liveFieldAdded&#34;:&#34;Field added.&#34;,&#34;liveFieldRemoved&#34;:&#34;Field removed.&#34;,&#34;saved&#34;:&#34;Saved · version %s is live&#34;,&#34;dirty&#34;:&#34;Unsaved changes · saving creates version %s&#34;,&#34;blockedOne&#34;:&#34;1 problem blocks saving&#34;,&#34;blockedOther&#34;:&#34;%s problems block saving&#34;}" data-workflow-version="7" data-workflow-issues="0" data-workflow-page-issues="0">
+  <form method="post" action="/categories/1/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{&#34;chooseDesk&#34;:&#34;Choose a desk&#34;,&#34;noFields&#34;:&#34;Task with no fields&#34;,&#34;actorNames&#34;:{&#34;assignee&#34;:&#34;Assignee&#34;,&#34;requester&#34;:&#34;Requester&#34;},&#34;strategyNames&#34;:{&#34;claim&#34;:&#34;Claim&#34;,&#34;least_loaded&#34;:&#34;Least loaded&#34;},&#34;fieldCountOne&#34;:&#34;%s field&#34;,&#34;fieldCountOther&#34;:&#34;%s fields&#34;,&#34;requiredCountOne&#34;:&#34;1 required&#34;,&#34;requiredCountOther&#34;:&#34;%s required&#34;,&#34;fieldRequired&#34;:&#34;Required&#34;,&#34;fieldMustBeTicked&#34;:&#34;Must be ticked&#34;,&#34;fieldLabelIndex&#34;:&#34;Field %s label&#34;,&#34;fieldKindIndex&#34;:&#34;Field %s type&#34;,&#34;fieldRemoveIndex&#34;:&#34;Remove field %s&#34;,&#34;moveUpIndex&#34;:&#34;Move step %s up&#34;,&#34;moveDownIndex&#34;:&#34;Move step %s down&#34;,&#34;removeStepIndex&#34;:&#34;Remove step %s&#34;,&#34;liveAdded&#34;:&#34;Step added.&#34;,&#34;liveRemoved&#34;:&#34;Step removed.&#34;,&#34;liveMoved&#34;:&#34;Step moved to position %s.&#34;,&#34;liveFieldAdded&#34;:&#34;Field added.&#34;,&#34;liveFieldRemoved&#34;:&#34;Field removed.&#34;,&#34;saved&#34;:&#34;Saved&#34;,&#34;dirty&#34;:&#34;Unsaved changes · saving creates version %s&#34;,&#34;blockedOne&#34;:&#34;1 problem blocks saving&#34;,&#34;blockedOther&#34;:&#34;%s problems block saving&#34;}" data-workflow-version="7" data-workflow-issues="0" data-workflow-page-issues="0">
     <input type="hidden" name="definition" value="[{&#34;type&#34;:&#34;assign_to_desk&#34;,&#34;assign_to_desk&#34;:{&#34;desk_id&#34;:1,&#34;strategy&#34;:&#34;least_loaded&#34;}},{&#34;type&#34;:&#34;form&#34;,&#34;form&#34;:{&#34;actor&#34;:&#34;assignee&#34;,&#34;instructions&#34;:&#34;Verify connectivity&#34;,&#34;fields&#34;:null}},{&#34;type&#34;:&#34;form&#34;,&#34;form&#34;:{&#34;actor&#34;:&#34;requester&#34;,&#34;instructions&#34;:&#34;Describe what you need&#34;,&#34;fields&#34;:[{&#34;key&#34;:&#34;laptop&#34;,&#34;label&#34;:&#34;Laptop model&#34;,&#34;kind&#34;:&#34;short_text&#34;,&#34;required&#34;:true},{&#34;key&#34;:&#34;notes&#34;,&#34;label&#34;:&#34;What they need it for&#34;,&#34;kind&#34;:&#34;long_text&#34;,&#34;required&#34;:true},{&#34;key&#34;:&#34;dock&#34;,&#34;label&#34;:&#34;Needs a dock&#34;,&#34;kind&#34;:&#34;checkbox&#34;,&#34;required&#34;:false}]}}]" data-workflow-definition>
     <input type="hidden" name="expected_version" value="7">
     <ol class="workflow-step-list" aria-label="Workflow steps" data-workflow-steps>
@@ -176,7 +176,6 @@
               <label class="workflow-seg-option"><input type="radio" name="workflow-step-2-actor" value="requester" data-workflow-actor> Requester</label>
               <label class="workflow-seg-option"><input type="radio" name="workflow-step-2-actor" value="assignee" data-workflow-actor checked> Assignee</label>
             </div>
-            <p class="help">The ticket waits until this person answers.</p>
           </fieldset>
           <div class="field">
             <label for="workflow-step-2-instructions">Instructions</label>
@@ -185,7 +184,7 @@
         </div>
         <div class="workflow-fields-head">
           <h3 class="workflow-fields-title">Fields</h3>
-          <p class="help">A step with no fields is a task: the person just marks it done.</p>
+          <p class="help">No fields: the person marks it done.</p>
         </div>
         <ul class="workflow-field-list" data-workflow-fields>
         </ul>
@@ -217,7 +216,6 @@
               <label class="workflow-seg-option"><input type="radio" name="workflow-step-3-actor" value="requester" data-workflow-actor checked> Requester</label>
               <label class="workflow-seg-option"><input type="radio" name="workflow-step-3-actor" value="assignee" data-workflow-actor> Assignee</label>
             </div>
-            <p class="help">The ticket waits until this person answers.</p>
           </fieldset>
           <div class="field">
             <label for="workflow-step-3-instructions">Instructions</label>
@@ -226,7 +224,7 @@
         </div>
         <div class="workflow-fields-head">
           <h3 class="workflow-fields-title">Fields</h3>
-          <p class="help">A step with no fields is a task: the person just marks it done.</p>
+          <p class="help">No fields: the person marks it done.</p>
         </div>
         <ul class="workflow-field-list" data-workflow-fields>
           <li class="workflow-field-row" data-workflow-field data-field-key="laptop">
@@ -313,7 +311,6 @@
         <span class="workflow-finish-mark" aria-hidden="true">→</span>
         <div class="workflow-finish-titles">
           <h2 class="workflow-finish-title" id="workflow-finish-title">When the workflow ends</h2>
-          <p class="help">Applied once the last step is done. A workflow setting, not a step.</p>
         </div>
       </div>
       <fieldset class="workflow-seg-fieldset">
@@ -326,7 +323,7 @@
       </fieldset>
     </section>
     <div class="workflow-save-bar" data-workflow-save-bar>
-      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>Saved · version 7 is live</span></p>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>Saved</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>Discard changes</button>
         <button class="btn primary" type="submit" data-workflow-save>Save version 8</button>
@@ -397,7 +394,6 @@
               <label class="workflow-seg-option"><input type="radio" name="workflow-step-__uid__-actor" value="requester" data-workflow-actor checked> Requester</label>
               <label class="workflow-seg-option"><input type="radio" name="workflow-step-__uid__-actor" value="assignee" data-workflow-actor> Assignee</label>
             </div>
-            <p class="help">The ticket waits until this person answers.</p>
           </fieldset>
           <div class="field">
             <label for="workflow-step-__uid__-instructions">Instructions</label>
@@ -406,7 +402,7 @@
         </div>
         <div class="workflow-fields-head">
           <h3 class="workflow-fields-title">Fields</h3>
-          <p class="help">A step with no fields is a task: the person just marks it done.</p>
+          <p class="help">No fields: the person marks it done.</p>
         </div>
         <ul class="workflow-field-list" data-workflow-fields>
         </ul>

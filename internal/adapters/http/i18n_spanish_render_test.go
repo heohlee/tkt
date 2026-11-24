@@ -558,6 +558,11 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		"3 campos, 2 obligatorios",
 		"Quién responde",
 		"Quién lo toma",
+		// The trimmed copy (L20) speaks Spanish too: the fields helper, the reuse
+		// sentence and the save bar's clean state.
+		"Sin campos: la persona lo marca como hecho.",
+		"Reemplaza este flujo con una versión nueva.",
+		"data-workflow-save-text>Guardado</span>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish workflow builder must render %q, got: %.3000s", want, body)
@@ -567,6 +572,14 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		">Configure workflow<", ">Workflow steps<", ">Send to a desk<", ">Ask a person<",
 		">When the workflow ends<", ">Save version 8<", ">Reuse a workflow<",
 		">Leave open<", ">Resolve the ticket<", ">Close the ticket<",
+		// No helper line that only repeats its own control survives, in either
+		// language.
+		"El ticket espera hasta que esta persona responda.",
+		"Se aplica cuando se completa el último paso. Es un ajuste del flujo, no un paso.",
+		"Un paso sin campos es una tarea: la persona solo la marca como hecha.",
+		"Copia sus pasos aquí y los guarda como una versión nueva. Este flujo se reemplaza.",
+		"Cambios sin guardar</span>",
+		"la versión 7 está activa",
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)

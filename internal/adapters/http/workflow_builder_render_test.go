@@ -154,11 +154,15 @@ func TestWorkflowBuilderVersionFacts(t *testing.T) {
 		`data-workflow-saved-by>saved by Ana Ruiz, `,
 		`data-workflow-save>Save version 8</button>`,
 		`name="expected_version" value="7"`,
-		`data-workflow-dirty hidden`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the version facts must contain %q, got: %.1600s", want, body)
 		}
+	}
+	// The header states the version, not the editing state: the save bar already
+	// carries the dirty/blocked/saved state, so a second badge would repeat it.
+	if strings.Contains(body, "data-workflow-dirty") {
+		t.Errorf("the header must not repeat the save bar's dirty state, got: %.1600s", body)
 	}
 }
 
@@ -168,7 +172,6 @@ func TestWorkflowBuilderEndingCard(t *testing.T) {
 	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
 	for _, want := range []string{
 		`>When the workflow ends<`,
-		`Applied once the last step is done. A workflow setting, not a step.`,
 		`name="on_finish" value="leave_open"> Leave open`,
 		`name="on_finish" value="resolve" checked> Resolve the ticket`,
 		`name="on_finish" value="close"> Close the ticket`,
@@ -177,11 +180,63 @@ func TestWorkflowBuilderEndingCard(t *testing.T) {
 			t.Errorf("the ending card must render %q, got: %.1600s", want, body)
 		}
 	}
+	// The ending card is one control and its title: the sentence explaining that
+	// it is a setting (not a step) repeated what the card already shows.
+	if strings.Contains(builderMarkup(t, body), "A workflow setting, not a step.") {
+		t.Errorf("the ending card must not carry an explanatory helper line, got: %.1600s", body)
+	}
 	// No terminal STEP survives the model change.
 	for _, gone := range []string{"Mark the ticket resolved", "Close the ticket"} {
 		if strings.Contains(body, `data-step-type="resolve_ticket"`) || strings.Contains(body, `data-step-type="close_ticket"`) {
 			t.Errorf("authored terminal steps are gone; %q must not render as a step", gone)
 		}
+	}
+}
+
+// TestWorkflowBuilderCopyStaysTerse pins the trimmed copy (L20): every helper
+// line that repeated what its own control already says is gone, and the two
+// sentences that stay say the one thing the operator cannot see themselves.
+func TestWorkflowBuilderCopyStaysTerse(t *testing.T) {
+	page := html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false))
+	body := builderMarkup(t, page)
+	for _, want := range []string{
+		// The fields helper keeps the one fact the empty list does not show: a
+		// person step with no fields is a plain task.
+		`No fields: the person marks it done.`,
+		// The save bar's clean state names the outcome only: the header already
+		// states which version is live.
+		`data-workflow-save-text>Saved</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the trimmed builder must render %q, got: %.4000s", want, body)
+		}
+	}
+	for _, want := range []string{
+		// The reuse control says what choosing a source does, without restating
+		// that the steps come from another category.
+		`Replaces this workflow with a new version.`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the trimmed builder must render %q, got: %.4000s", want, page)
+		}
+	}
+	for _, gone := range []string{
+		"The ticket waits until this person answers.",
+		"A step with no fields is a task: the person just marks it done.",
+		"Copies its steps here and saves them as a new version. This workflow is replaced.",
+		// The header pill's sentence is gone; the popover subtitle is asserted
+		// below, since it survives only as an accessible name.
+		"Unsaved changes</span>",
+		"is live",
+	} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the trimmed page must not render %q, got: %.4000s", gone, page)
+		}
+	}
+	// The select inside the reuse control keeps a label for assistive technology:
+	// the visible sentence is gone, the accessible name is not.
+	if !strings.Contains(page, `<label class="visually-hidden" for="clone-source">Copy the steps from another category</label>`) {
+		t.Errorf("the reuse select must keep its accessible name, got: %.4000s", page)
 	}
 }
 
@@ -283,8 +338,12 @@ func TestWorkflowBuilderBrowserVocabulary(t *testing.T) {
 	if !strings.Contains(copy.LiveMoved, "%s") || !strings.Contains(copy.BlockedOther, "%s") {
 		t.Errorf("a message the browser interpolates must keep its placeholder: %+v", copy)
 	}
-	// The save bar renders its server-side state from the same sentences.
-	for _, want := range []string{"Saved · version 7 is live"} {
+	// The save bar renders its server-side state from the same sentences, and the
+	// clean state carries no version: the header already states it.
+	if strings.Contains(copy.Saved, "%s") {
+		t.Errorf("the clean save state must not interpolate a version, got %q", copy.Saved)
+	}
+	for _, want := range []string{`data-workflow-save-text>Saved</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the save bar must state %q, got: %.1600s", want, body)
 		}
