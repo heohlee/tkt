@@ -148,8 +148,10 @@ The API reference holds the full field rules and the response shapes.
   tool returns that step only to an active agent who belongs to the desk.
 - `complete_workflow_step` completes that step as the person: send `answers` for its fields,
   or leave them out for a step with no fields and for a claim on the step's desk. Only the
-  person the step names can act, and only an active agent who belongs to the desk can claim;
-  anyone else is refused with 403 before anything is written.
+  person the step names can act, and only an active agent who belongs to the desk can claim.
+  The ticket is read first: a ticket the caller cannot read answers `Not found` (404) before
+  anything is written, while a caller who can read it but cannot take the step is refused
+  with 403 before anything is written.
 - `add_comment` sends `internal: true` as `visibility: "internal"`; otherwise the comment is public.
 - A successful tool returns the endpoint's JSON response, both as text and as structured content.
 

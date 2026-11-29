@@ -885,6 +885,53 @@ func TestTicketWorkflow_CompletedRunWithoutRoutingKeepsEmptyDesk(t *testing.T) {
 	}
 }
 
+// TestTicketWorkflow_CompletedLeastLoadedRunKeepsDeskAndAutomaticStep (T7b
+// follow-up, T7 item 3): a run that ROUTES by least-loaded load and then ends
+// keeps the same two records a claim route does. The Desk property names the
+// routed desk, and the finished Steps summary shows the automatic step as
+// completed automatically — the routing row is the audit fact both read.
+func TestTicketWorkflow_CompletedLeastLoadedRunKeepsDeskAndAutomaticStep(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Least loaded completion")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	// saveWorkflow staffs every routed desk first, so the automatic step finds
+	// the administrator and the person step belongs to them.
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyLeastLoaded}},
+		personStep("Rack the switch"),
+	}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "least loaded summary", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+
+	if rec := h.postForm(t, "/tickets/"+itoa(tkt.ID)+"/workflow/steps/2/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("person completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	body := h.get(t, "/tickets/"+itoa(tkt.ID), false).Body.String()
+	for _, want := range []string{
+		`class="timeline-entry workflow-pending workflow-pending-finished"`,
+		`workflow-checklist-count">2 of 2 done</span>`,
+		`<span class="workflow-checklist-name">The least busy member of Network is assigned</span>`,
+		`class="workflow-checklist-meta">Completed automatically · <time`,
+		`<span class="workflow-checklist-name">Rack the switch</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the finished summary must contain %q, got: %.3000s", want, body)
+		}
+	}
+	if !strings.Contains(body, `<span class="prop-value">Network</span>`) {
+		t.Errorf("the Desk property must name the routed desk, got: %.1200s", body)
+	}
+	if strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a ticket routed by least-loaded must not render the empty Desk value: %.1200s", body)
+	}
+}
+
 // TestTicketWorkflow_PendingClaimKeepsDeskProperty pins the Desk property the
 // change must preserve: while a claim is still pending, every reader keeps
 // seeing the desk that is holding the ticket, with no empty value anywhere.
@@ -910,5 +957,73 @@ func TestTicketWorkflow_PendingClaimKeepsDeskProperty(t *testing.T) {
 	}
 	if strings.Contains(body, `prop-value-empty">—`) {
 		t.Errorf("a ticket held by a desk must not render the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketFormAnswerErrorsNameLabelAndStep proves every person-step answer
+// refusal on the browser route names the STEP the operator is on and the field's
+// visible LABEL, never the field's index or its internal key (L24, L25): the four
+// refusals sit on the second step, whose fields are a short text, a single
+// select and a required checkbox, so a wrong step number or a wrong field
+// identity is visible in the sentence.
+func TestTicketFormAnswerErrorsNameLabelAndStep(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Answer labels")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Read the request"}},
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{
+			{Key: "full_name", Label: "Full name", Kind: domain.FieldShortText, Required: true},
+			{Key: "kind", Label: "Kind", Kind: domain.FieldSingleSelect, Options: []string{"Bug", "Feature"}},
+			{Key: "terms", Label: "I accept the terms", Kind: domain.FieldCheckbox, Required: true},
+		}}},
+	})
+	requester := seedUserRole(t, h.store, "Requester Rosa", "rosa-answers@tkt.test", domain.RoleUser)
+	ticket, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
+		Title: "answer labels", Description: "d", CategoryID: category.ID, Priority: domain.PriorityMedium,
+	})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+	id := itoa(ticket.ID)
+	session := h.sessionFor(t, requester.ID)
+	if first := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{}, session); first.Code != http.StatusOK {
+		t.Fatalf("step 1 completion = %d, want 200 (body %.300s)", first.Code, first.Body.String())
+	}
+
+	for _, tc := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"missing required", url.Values{}, "Step 2: Full name is required"},
+		{"invalid option", url.Values{"answer_0": {"Ana Ruiz"}, "answer_1": {"Nope"}}, `Step 2: Kind has an invalid option &#34;Nope&#34;`},
+		{"invalid checkbox value", url.Values{"answer_0": {"Ana Ruiz"}, "answer_1": {"Bug"}, "answer_2": {"yes please"}}, "Step 2: I accept the terms has an invalid checkbox value"},
+		{"unticked", url.Values{"answer_0": {"Ana Ruiz"}, "answer_1": {"Bug"}}, "Step 2: I accept the terms must be ticked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/2/complete", tc.form, session)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("the 422 must carry %q, got: %.1200s", tc.want, body)
+			}
+			// The operator sees the label and the step, never the internal key or
+			// the field's position inside the step.
+			for _, gone := range []string{"full_name", "Step 1: "} {
+				if strings.Contains(body, gone) {
+					t.Errorf("the 422 must not render %q, got: %.1200s", gone, body)
+				}
+			}
+		})
+	}
+
+	// Every refusal wrote nothing: the run still waits on the second step.
+	if cur := scanOneInt(t, h.rawDB(t), "SELECT current_step_index FROM ticket_workflow_runs WHERE ticket_id=?", ticket.ID); cur != 1 {
+		t.Errorf("refused answers moved the run cursor to %d, want 1", cur)
 	}
 }

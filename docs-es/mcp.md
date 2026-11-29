@@ -159,7 +159,9 @@ completas de cada campo y las formas de respuesta.
 - `complete_workflow_step` completa ese paso como la persona: se envían `answers` para sus
   campos, o se omiten en un paso sin campos y en un reclamo sobre la mesa del paso. Solo actúa
   la persona que nombra el paso, y solo un agente activo que pertenece a la mesa puede
-  reclamar; cualquier otra cuenta recibe 403 antes de escribir nada.
+  reclamar. El ticket se lee primero: un ticket que quien llama no puede leer responde `Not
+  found` (404) antes de escribir nada, y quien puede leerlo pero no puede tomar el paso recibe
+  403 antes de escribir nada.
 - `add_comment` envía `internal: true` como `visibility: "internal"`; si no, el comentario es público.
 - Una herramienta correcta devuelve la respuesta JSON del endpoint, como texto y como contenido
   estructurado.
