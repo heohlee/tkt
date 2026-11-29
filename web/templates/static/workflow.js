@@ -112,7 +112,8 @@
   }
 
   const unsavedOnLoad = form.dataset.workflowUnsaved === "1";
-  const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline;
+  const isDirty = () =>
+    unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline;
 
   // ==== One-line summary of a collapsed card ====
   function summaryFor(card) {
@@ -160,7 +161,8 @@
     // is pending, so the bar has no version to call saved — no status text and no
     // saved dot. Removing the last step of a never-saved builder lands back here.
     const bare = !dirty && version === 0;
-    if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
+    if (saveBar)
+      saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
     // Save is the one control the dirty rule gates: a clean editor has nothing to
     // publish, so pressing it there would create a version identical to the live
     // one. The two pages that are unsaved on load (a refused save, and a
@@ -247,7 +249,9 @@
   // ==== Cards ====
   function setOpen(card, open) {
     card.classList.toggle("is-open", open);
-    card.querySelector("[data-workflow-toggle]")?.setAttribute("aria-expanded", open ? "true" : "false");
+    card
+      .querySelector("[data-workflow-toggle]")
+      ?.setAttribute("aria-expanded", open ? "true" : "false");
     const body = card.querySelector("[data-workflow-body]");
     if (body) body.hidden = !open;
   }
@@ -366,9 +370,9 @@
     row.remove();
     sync();
     const next = rows.children[index] || rows.children[index - 1];
-    const target = next?.querySelector("[data-workflow-field-label]") || card?.querySelector(
-      "[data-workflow-add-field]",
-    );
+    const target =
+      next?.querySelector("[data-workflow-field-label]") ||
+      card?.querySelector("[data-workflow-add-field]");
     target?.focus({ preventScroll: true });
     announce(copy.liveFieldRemoved || "");
   }
@@ -444,7 +448,8 @@
   // pointer drag, next to the per-card Move up/Move down controls.
   form.addEventListener("keydown", (event) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
-    const card = event.target instanceof Element ? event.target.closest("[data-workflow-card]") : null;
+    const card =
+      event.target instanceof Element ? event.target.closest("[data-workflow-card]") : null;
     if (!card) return;
     event.preventDefault();
     moveCard(card, event.key === "ArrowUp" ? -1 : 1);

@@ -32,7 +32,7 @@ func TestWorkflowAssetSerializesTheWholeDefinition(t *testing.T) {
 		// ending setting, which lives outside the definition array.
 		"function snapshot()",
 		"definition: JSON.parse(serialize()), onFinish: onFinishValue()",
-		"const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline",
+		"const isDirty = () =>\n    unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the definition editor must keep %q, got: %.2000s", want, body)
@@ -179,8 +179,9 @@ func TestWorkflowAssetFollowsTheFieldsAndTheSaveState(t *testing.T) {
 		`const unsavedOnLoad = form.dataset.workflowUnsaved === "1"`,
 		// A category with no saved version is dirty only once it HOLDS a step: an
 		// untouched empty builder holds nothing to save and nothing to guard, so it
-		// must not prompt on the first navigation away.
-		`const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline`,
+		// must not prompt on the first navigation away. The formatter breaks the
+		// arrow body onto its own line, so the pinned text is the shipped shape.
+		"const isDirty = () =>\n    unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline",
 		// Clean and never saved is the EMPTY builder: it has no version to call
 		// saved, so the bar carries no status text at all. Removing the last step
 		// of a never-saved builder lands back here with no reload.

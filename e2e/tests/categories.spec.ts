@@ -1154,7 +1154,17 @@ test.describe("Categories", () => {
         hxTarget: "#ticket-detail",
       },
     );
-    await expect(page.locator("#workflow-pending")).toHaveCount(0);
+    // The claim was the run's last step, so the workflow ends there: the card
+    // stays as the read-only summary of what happened (T7, S8) instead of
+    // vanishing, and it offers no control of its own.
+    const finished = page.locator("#workflow-pending");
+    await expect(finished).toHaveClass(/workflow-pending-finished/);
+    await expect(finished.locator(".workflow-checklist-count")).toHaveText("1 of 1 done");
+    await expect(finished.locator(".workflow-checklist-step.is-done")).toHaveCount(1);
+    await expect(
+      finished.locator(".workflow-checklist-step.is-done .workflow-checklist-meta"),
+    ).toHaveText(new RegExp(`^${seededCredentials.name}`));
+    await expect(finished.getByRole("button")).toHaveCount(0);
     await expect(page.locator("#timeline")).toContainText(
       `assigned the ticket to ${seededCredentials.name}`,
     );

@@ -51,19 +51,12 @@ export async function openWorkflowStep(card: Locator): Promise<void> {
   await expect(card.locator("[data-workflow-body]")).toBeVisible();
 }
 
-export async function setStepInstructions(
-  page: Page,
-  card: Locator,
-  instructions: string,
-): Promise<void> {
+export async function setStepInstructions(card: Locator, instructions: string): Promise<void> {
   await openWorkflowStep(card);
   await card.locator("[data-workflow-instructions]").fill(instructions);
 }
 
-export async function setStepActor(
-  card: Locator,
-  actor: "requester" | "assignee",
-): Promise<void> {
+export async function setStepActor(card: Locator, actor: "requester" | "assignee"): Promise<void> {
   await openWorkflowStep(card);
   await card.locator(`[data-workflow-actor][value="${actor}"]`).check();
 }
@@ -73,7 +66,6 @@ export async function setStepActor(
  * field, so the label is what makes it savable.
  */
 export async function addStepField(
-  page: Page,
   card: Locator,
   field: { label: string; kind?: string; required?: boolean },
 ): Promise<Locator> {
@@ -166,6 +158,6 @@ export async function configureInstructionWorkflow(
   await openWorkflowBuilder(page, categoryID);
   const card = await addWorkflowStep(page, "form");
   await setStepActor(card, "assignee");
-  await setStepInstructions(page, card, instructions);
+  await setStepInstructions(card, instructions);
   await saveWorkflow(page);
 }

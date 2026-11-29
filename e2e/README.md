@@ -165,9 +165,17 @@ The role matrix exercises real actors (root, admin, agent, user) without a Carte
 cd e2e
 npm ci
 npx playwright test --list
+npm run format:check
 npm test
 CI=true npm test -- --repeat-each=2
 ```
+
+`npm run format:check` is a gate, not a suggestion: it formats `e2e/` and
+`web/templates/static`, and the Go asset tests in
+`internal/adapters/http/workflow_static_test.go` pin the formatted source of
+`web/templates/static/workflow.js` byte for byte. Run `npm run format` on the
+files a change touched before running the suite, or those Go tests fail on
+whitespace alone.
 
 Exploration:
 

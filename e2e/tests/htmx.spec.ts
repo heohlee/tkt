@@ -18,11 +18,7 @@ import { startServer, stopServer } from "../server-lifecycle.js";
 import { loginAsSeeded, base } from "./helpers/auth.js";
 import { assertCanonicalScreen, collectObservability } from "./helpers/layout.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
-import {
-  addWorkflowStep,
-  setStepInstructions,
-  workflowSaveButton,
-} from "./helpers/workflow.js";
+import { addWorkflowStep, setStepInstructions, workflowSaveButton } from "./helpers/workflow.js";
 import { resolveWorkflowHref } from "./helpers/navigation.js";
 
 test.describe("HTMX interactions", () => {
@@ -109,7 +105,7 @@ test.describe("HTMX interactions", () => {
     });
 
     const card = await addWorkflowStep(page, "form");
-    await setStepInstructions(page, card, "Handle the request");
+    await setStepInstructions(card, "Handle the request");
     expect(posts, "editing the definition must send no request").toHaveLength(0);
 
     await Promise.all([page.waitForNavigation(), workflowSaveButton(page).click()]);
