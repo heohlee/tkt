@@ -25,6 +25,12 @@ type APIReadServices struct {
 	Workflows  *application.WorkflowService
 	Versions   application.WorkflowVersionStore
 	Runs       application.WorkflowRunStore
+	// Desks answers the two facts a claim step needs (A1/A2): the desk's name and
+	// whether the caller belongs to it. It is the same store the browser's ticket
+	// page reads, so one caller cannot be eligible here and not there. Without it
+	// no claim pending step is exposed and a claim is refused: an unprovable
+	// answer never grants one.
+	Desks application.DeskStore
 }
 
 func (h *APIHandlers) WithReads(reads APIReadServices) *APIHandlers {
@@ -323,7 +329,7 @@ func (h *APIHandlers) writeTicketDetail(w http.ResponseWriter, r *http.Request, 
 			writeErrorProblem(w, r, err)
 			return
 		}
-		out.Workflow = apiWorkflowFor(snap, *userFromContext(r.Context()))
+		out.Workflow = h.apiWorkflowFor(r.Context(), snap, *userFromContext(r.Context()))
 	}
 	writeJSON(w, status, out)
 }

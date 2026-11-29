@@ -58,7 +58,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	access := application.NewAPIAccessService(s.APIAccessStore(), s.UserStore(), h.clock, nil)
 	follows := application.NewFollowService(s.TicketStore(), s.UserStore(), s.TicketFollowerStore(), h.clock).WithDesks(s.DeskStore())
 	api := NewAPIHandlers(access, h.clock).
-		WithReads(APIReadServices{Tickets: h.tickets, Search: h.search, Categories: h.categories, Users: h.users, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), h.clock), Workflows: h.workflows, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore()}).
+		WithReads(APIReadServices{Tickets: h.tickets, Search: h.search, Categories: h.categories, Users: h.users, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), h.clock), Workflows: h.workflows, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore(), Desks: s.DeskStore()}).
 		WithWrites(APIWriteServices{Comments: h.comments, Runner: application.NewWorkflowRunner(h.clock).WithFollowers(follows), Workflow: s.WorkflowUnitOfWork()})
 	m := NewMCPHandlers(oauth, api)
 	return &mcpFixture{h: h, oauth: oauth, access: access, api: api, mcp: m, root: root,
@@ -576,6 +576,38 @@ func TestMCPCompleteWorkflowStepClaims(t *testing.T) {
 		t.Fatalf("claim = %#v", claimed)
 	}
 	assertAPIWorkflow(t, claimed, `{"current_position": 2, "on_finish": "leave_open", "pending_step": null}`)
+}
+
+// TestMCPGetTicketShowsTheClaimStep proves get_ticket carries the same claim
+// projection the REST detail answers (A1): the member of the step's desk reads
+// the claim step with its desk name, while the ticket's requester — who cannot
+// claim it — reads null and keeps only current_position.
+func TestMCPGetTicketShowsTheClaimStep(t *testing.T) {
+	f := newMCPFixture(t)
+	agent := seedUserRole(t, f.h.store, "Ava", "ava@tkt.test", domain.RoleAgent)
+	desk, err := f.h.desks.Create(t.Context(), *f.h.admin, "Returns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.desks.AddMember(t.Context(), *f.h.admin, desk.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	reporter := seedUserRole(t, f.h.store, "Rita", "rita@tkt.test", domain.RoleUser)
+	ticket, err := f.h.tickets.Create(t.Context(), *reporter, application.CreateTicketInput{Title: "Return the laptop", CategoryID: f.h.bugCategory.ID, Priority: domain.PriorityMedium})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := f.mint(t, agent, "")
+	detail := toolObject(t, callTool(t, f.session(t, token), "get_ticket", map[string]any{"ticket_id": ticket.ID}))
+	assertAPIWorkflow(t, detail, `{
+		"current_position": 1,
+		"on_finish": "leave_open",
+		"pending_step": {"position": 1, "actor": "claim", "desk": "Returns", "instructions": "", "fields": []}
+	}`)
+	reporterToken, _ := f.mint(t, reporter, "")
+	mine := toolObject(t, callTool(t, f.session(t, reporterToken), "get_ticket", map[string]any{"ticket_id": ticket.ID}))
+	assertAPIWorkflow(t, mine, `{"current_position": 1, "on_finish": "leave_open", "pending_step": null}`)
 }
 
 func TestMCPMissingScopeAsksForStepUp(t *testing.T) {

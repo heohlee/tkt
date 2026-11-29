@@ -225,11 +225,20 @@ is a setting, never a step: `leave_open`, `resolve`, or `close`. A ticket stays 
 version it was created with.
 
 `pending_step` is null unless the caller may act on the current active step; queue-wide
-access does not make the caller the requester or the assignee. Otherwise it is the person
-step that is waiting, with integer `position`, string `actor` (`requester` or `assignee`),
-string `instructions` (may be empty), and `fields` in the category field shape. A step that
-asks only for its instructions has an empty `fields` array. Once a run ends,
-`pending_step` is null and `current_position` is one past its last step.
+access does not make the caller the requester or the assignee. Otherwise it is the step
+that is waiting:
+
+- a person step, with integer `position`, string `actor` (`requester` or `assignee`), string
+  `instructions` (may be empty), and `fields` in the category field shape. A step that asks
+  only for its instructions has an empty `fields` array.
+- a claim on a desk, with integer `position`, string `actor` `"claim"`, string `desk` naming
+  the desk, and empty `instructions` and `fields`, because a claim asks for nothing. It is
+  returned only to a caller who may take it: an active agent-or-above account that belongs
+  to that desk. A key never belongs to a person and a service account is never a desk
+  member, so no REST caller receives a claim `pending_step`; an MCP client acting as a
+  person does (see `docs/mcp.md`).
+
+Once a run ends, `pending_step` is null and `current_position` is one past its last step.
 
 Missing scope: 403; missing, malformed, or out-of-scope ID: 404.
 
@@ -298,17 +307,23 @@ empty body:
 {}
 ```
 
-A claim is completed with an empty body too. Only an agent who belongs to the step's desk
-can take it; a service account cannot, because a service account is never a desk member.
-Sending `answers` to a claim is rejected. The workflow also refuses completion by anyone
-but the person the step waits on: only the persisted requester completes a requester step
-and only the persisted assignee completes an assignee step, and `tickets:all` does not
-bypass either identity check.
+A claim is completed with an empty body too. Only an active agent-or-above account that
+belongs to the step's desk can take it. A caller who cannot — an inactive or user-role
+account, or an agent who never joined that desk — is refused with 403 before anything is
+planned, and the ticket keeps its state, assignee and workflow position. The workflow
+re-checks the same facts inside the write transaction, so a membership change in between
+is refused there as well: that refusal is the 422 `rejected` a stale workflow write
+already answers. Sending `answers` to a claim is rejected. The
+workflow also refuses completion by anyone but the person the step waits on: only the
+persisted requester completes a requester step and only the persisted assignee completes an
+assignee step, and `tickets:all` does not bypass either identity check.
 
 **Response:** 200, the full ticket detail shape shown above, reflecting the advanced workflow
 and updated timeline; no additional `tickets:read` scope is required for this response. The
 ticket's `on_finish` setting applies when the last step completes.
-Missing/out-of-scope ticket: 404; the caller is not the person the step waits on: 403;
+Missing/out-of-scope ticket: 404; the caller cannot complete the step — a person step whose
+actor is somebody else, or a claim by a caller who is not an active agent-or-above member of
+the step's desk: 403;
 duplicate, unknown, ambiguous, or missing required answers: 422 `validation`; stale, invalid,
 or inactive step position: 422 `rejected` (not 409); a following automatic step that routes
 to a desk with nobody to take it: 409 `conflict`, nothing written.

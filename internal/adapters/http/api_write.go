@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -168,6 +169,41 @@ func (h *APIHandlers) resolveTicket(w http.ResponseWriter, r *http.Request, conf
 	h.finishTicketWrite(w, r, id, err)
 }
 
+// apiClaimActor marks a pending step that the whole desk may take, where a
+// person step names its requester or assignee.
+const apiClaimActor = "claim"
+
+// claimRefusalMessage is the documented 403 for a claim the caller cannot take:
+// the claimant must be an active agent-or-above member of the step's desk.
+const claimRefusalMessage = "claim requires an active agent who belongs to the step's desk"
+
+// claimableDesk answers whether actor may take the claim step on deskID, and the
+// desk's name when he may. The predicate is the browser claim control's own — an
+// active agent-or-above account that belongs to the desk — and the unit of work
+// re-proves it inside its immediate transaction, which therefore stays the final
+// guard against a membership change between this read and that write. An
+// unprovable answer (no wired desk store, a failed read) is a false, so neither
+// the projection nor the write guard ever guesses.
+func (h *APIHandlers) claimableDesk(ctx context.Context, actor domain.User, deskID int64) (string, bool) {
+	if h.reads.Desks == nil || !actor.Active || !actor.Role.AtLeast(domain.RoleAgent) {
+		return "", false
+	}
+	desk, err := h.reads.Desks.GetByID(ctx, deskID)
+	if err != nil {
+		return "", false
+	}
+	members, err := h.reads.Desks.ListMembers(ctx, deskID)
+	if err != nil {
+		return "", false
+	}
+	for _, member := range members {
+		if member.ID == actor.ID && member.Active && member.Role.AtLeast(domain.RoleAgent) {
+			return desk.Name, true
+		}
+	}
+	return "", false
+}
+
 func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !requireScope(w, r, domain.ScopeTicketsWrite) {
 		return
@@ -224,6 +260,14 @@ func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Requ
 			writeErrorProblem(w, r, &domain.ValidationError{Field: "answers", Message: "claim posts no form values", Key: "error.workflow_claim_form"})
 			return
 		}
+		if _, ok := h.claimableDesk(r.Context(), actor, step.AssignToDesk.DeskID); !ok {
+			// A claim is a personal decision: the caller must be an active
+			// agent-or-above member of the step's desk. This decides the answer before
+			// anything is planned; the unit of work rechecks the same facts in its
+			// transaction, so a membership change after this read still refuses there.
+			writeProblem(w, r, problemForbidden, claimRefusalMessage)
+			return
+		}
 		raw = nil
 	case step.Type == domain.StepForm || step.Type == domain.StepAssignToDesk:
 		// A step whose type is known but config is missing cannot come from a
@@ -250,20 +294,26 @@ type apiWorkflow struct {
 	PendingStep *apiPendingStep `json:"pending_step"`
 }
 
-// apiPendingStep is the person step the caller may complete. The model has one
-// person step, so it says who acts, what the step asks of them and which fields
-// they answer; an instructions-only step has none.
+// apiPendingStep is the step the caller may complete now. For a person step it
+// says who acts, what the step asks of them and which fields they answer (an
+// instructions-only step has none). For a desk claim it says who acts — the
+// literal "claim", which is not a person-step actor — names the desk whose
+// member may take it in desk, and carries no instructions or fields, because a
+// claim asks for nothing.
 type apiPendingStep struct {
 	Position     int            `json:"position"`
 	Actor        string         `json:"actor"`
 	Instructions string         `json:"instructions"`
 	Fields       []apiFormField `json:"fields"`
+	// Desk is the step's desk name, present only for a claim.
+	Desk string `json:"desk,omitempty"`
 }
 
-// Like the browser checklist, only the persisted requester/assignee may act.
-// Queue-wide ticket access does not confer identity for completing a step.
-// Service users cannot claim; automatic and completed steps expose no action.
-func apiWorkflowFor(snap *application.WorkflowExecutionSnapshot, actor domain.User) *apiWorkflow {
+// Like the browser checklist (TicketHandlers.claimFor), only the persisted
+// requester/assignee may act on a person step (queue-wide ticket access does not
+// confer identity), and only an active agent-or-above member of the step's desk
+// may take a claim. Automatic and completed steps expose no action.
+func (h *APIHandlers) apiWorkflowFor(ctx context.Context, snap *application.WorkflowExecutionSnapshot, actor domain.User) *apiWorkflow {
 	if snap == nil || snap.Run == nil || snap.Ticket == nil {
 		return nil
 	}
@@ -280,6 +330,16 @@ func apiWorkflowFor(snap *application.WorkflowExecutionSnapshot, actor domain.Us
 		return out
 	}
 	step := snap.Workflow[cur]
+	if step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil && step.AssignToDesk.Strategy == domain.StrategyClaim {
+		// A claim waits on the whole desk, not on one person: its pending step is
+		// the desk's, and it is exposed only to a caller the claim would accept, so
+		// the control never promises work the claim then refuses. An unprovable
+		// answer (no wired desk store, or a failed read) exposes nothing.
+		if deskName, ok := h.claimableDesk(ctx, actor, step.AssignToDesk.DeskID); ok {
+			out.PendingStep = &apiPendingStep{Position: cur + 1, Actor: apiClaimActor, Desk: deskName, Fields: []apiFormField{}}
+		}
+		return out
+	}
 	ticket := snap.Ticket
 	canAct := ticket.UserID != nil && *ticket.UserID == actor.ID
 	if step.Type == domain.StepForm && step.Form != nil && step.Form.Actor == domain.FormActorRequester {

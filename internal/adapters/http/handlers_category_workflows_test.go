@@ -1025,7 +1025,7 @@ func TestWorkflowCompletion_RequiredCheckboxMatrix(t *testing.T) {
 		wantMsg    string
 	}{
 		{"required ticked", true, true, http.StatusOK, ""},
-		{"required unticked", true, false, http.StatusUnprocessableEntity, "Step 1: agree must be ticked"},
+		{"required unticked", true, false, http.StatusUnprocessableEntity, "Step 1: Agree must be ticked"},
 		{"optional ticked", false, true, http.StatusOK, ""},
 		{"optional unticked", false, false, http.StatusOK, ""},
 	} {

@@ -233,10 +233,20 @@ versión con la que se creó.
 
 `pending_step` es null salvo que el usuario pueda actuar sobre el paso activo actual; el acceso
 a toda la cola no convierte al usuario en solicitante ni en responsable. De lo contrario, es el
-paso de persona que espera, con el entero `position`, la cadena `actor` (`requester` o
-`assignee`), la cadena `instructions` (puede estar vacía) y `fields` con la misma estructura que
-los campos de categoría. Un paso que solo pide sus instrucciones tiene `fields` vacío. Cuando la
-ejecución termina, `pending_step` es null y `current_position` es uno más allá de su último paso.
+paso que espera:
+
+- un paso de persona, con el entero `position`, la cadena `actor` (`requester` o `assignee`), la
+  cadena `instructions` (puede estar vacía) y `fields` con la misma estructura que los campos de
+  categoría. Un paso que solo pide sus instrucciones tiene `fields` vacío.
+- un reclamo sobre una mesa, con el entero `position`, la cadena `actor` `"claim"`, la cadena
+  `desk` con el nombre de la mesa, y `instructions` y `fields` vacíos, porque un reclamo no pide
+  nada. Solo se devuelve a quien puede tomarlo: una cuenta activa de rol Agente o superior que
+  pertenece a esa mesa. Una clave nunca pertenece a una persona y un usuario de servicio nunca
+  es miembro de una mesa, así que ningún cliente REST recibe un `pending_step` de reclamo; sí lo
+  recibe un cliente MCP que actúa como persona (ver `docs-es/mcp.md`).
+
+Cuando la ejecución termina, `pending_step` es null y `current_position` es uno más allá de su
+último paso.
 
 Falta de alcance: 403; identificador mal formado, inexistente o fuera del acceso permitido: 404.
 
@@ -307,18 +317,25 @@ cuerpo vacío:
 {}
 ```
 
-Un reclamo también se completa con un cuerpo vacío. Solo puede tomarlo un agente que pertenece
-a la mesa del paso; un usuario de servicio no puede, porque un usuario de servicio nunca es
-miembro de una mesa. Enviar `answers` a un reclamo se rechaza. El flujo también rechaza que
-complete otra persona: solo el solicitante registrado completa un paso del solicitante y solo
-el responsable registrado completa un paso del responsable, y `tickets:all` no evita ninguna de
-las dos comprobaciones de identidad.
+Un reclamo también se completa con un cuerpo vacío. Solo puede tomarlo una cuenta activa de
+rol Agente o superior que pertenece a la mesa del paso. Quien no puede — una cuenta inactiva
+o de rol Usuario, o un agente que nunca se sumó a esa mesa — recibe 403 antes de planificar
+nada, y el ticket conserva su estado, su responsable y su posición en el flujo. El flujo vuelve
+a comprobar los mismos datos dentro de la transacción de escritura, así que un cambio de
+miembros en el medio también se rechaza ahí: ese rechazo es el 422 `rejected` que ya responde
+otra escritura desactualizada del flujo. Enviar `answers` a un reclamo se rechaza.
+El flujo también rechaza que
+complete otra persona: solo el solicitante registrado completa un
+paso del solicitante y solo el responsable registrado completa un paso del responsable, y
+`tickets:all` no evita ninguna de las dos comprobaciones de identidad.
 
 **Respuesta:** 200, el detalle completo mostrado antes, con el avance del flujo y la cronología
 actualizada; esta respuesta no requiere además `tickets:read`. El ajuste `on_finish` del ticket
 se aplica cuando se completa el último paso.
-Ticket inexistente o fuera del acceso permitido: 404; quien llama no es la persona a la que
-espera el paso: 403; respuestas duplicadas, desconocidas, ambiguas o con un campo obligatorio
+Ticket inexistente o fuera del acceso permitido: 404; quien llama no puede completar el paso
+— un paso de persona cuyo actor es otra persona, o un reclamo de quien no es miembro activo de
+rol Agente o superior de la mesa del paso: 403; respuestas duplicadas, desconocidas, ambiguas o
+con un campo obligatorio
 vacío: 422 `validation`; posición desactualizada, inválida o inactiva: 422 `rejected`, no 409;
 un paso automático siguiente que deriva a una mesa sin nadie que lo tome: 409 `conflict`, sin
 escribir nada.
