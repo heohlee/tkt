@@ -22,7 +22,7 @@ import (
 // same catalogue, so a snapshot cannot drift from the real view model.
 func builderPageData(locale string) workflowBuilderData {
 	ana := domain.User{ID: 1, Name: "Ana Torres", Email: "ana@example.com", Active: true, Role: domain.RoleAdmin, CreatedAt: goldenT0}
-	desks := []domain.Desk{{ID: 1, Name: "Support", CreatedAt: goldenT0}}
+	desks := []deskOption{{Desk: domain.Desk{ID: 1, Name: "Support", CreatedAt: goldenT0}, OptionText: "Support · 1 member"}}
 	definition := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 1, Strategy: domain.StrategyLeastLoaded}},
 		personStep("Verify connectivity"),

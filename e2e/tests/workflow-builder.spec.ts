@@ -245,6 +245,59 @@ test.describe("Workflow builder", () => {
     );
   });
 
+  test("a real-mouse drag on the grip reorders the definition", async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await loginAsSeeded(page);
+    const categoryID = await createCategoryViaUi(page, unique("Drag request"));
+    await openWorkflowBuilder(page, categoryID);
+    const first = await addWorkflowStep(page, "form");
+    await setStepInstructions(first, "First step");
+    const second = await addWorkflowStep(page, "form");
+    await setStepInstructions(second, "Second step");
+    await saveWorkflow(page);
+
+    // The grip is scrolled to the middle of the viewport FIRST: the save bar is
+    // sticky over the bottom edge, and a press that lands under it hits the bar
+    // instead of the card.
+    const grip = workflowCards(page).nth(0).locator("[data-workflow-drag]");
+    await grip.evaluate((el: Element) => el.scrollIntoView({ block: "center" }));
+    const from = await grip.boundingBox();
+    const target = workflowCards(page).nth(1);
+    const to = await target.boundingBox();
+    expect(from, "the drag grip must be on screen").not.toBeNull();
+    expect(to, "the card below must be on screen").not.toBeNull();
+
+    // A REAL pointer drag, not a dispatched DragEvent: press the grip, travel in
+    // steps to the lower half of the next card, release. The lower half is what
+    // places the dragged card AFTER that one.
+    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to!.x + to!.width / 2, to!.y + to!.height * 0.75, { steps: 12 });
+    await page.mouse.up();
+
+    // The DOM order IS the definition order, and the reorder is an unsaved edit.
+    await expect(workflowCards(page).nth(0).locator("[data-workflow-summary]")).toContainText(
+      "Second step",
+    );
+    await expect(workflowCards(page).nth(1).locator("[data-workflow-summary]")).toContainText(
+      "First step",
+    );
+    await expect(workflowCards(page).nth(1).locator("[data-workflow-position]")).toHaveText("2");
+    await expect(page.locator("[data-workflow-live]")).toHaveText("Step moved to position 2.");
+    await expect(workflowSaveButton(page)).toBeEnabled();
+
+    // The save publishes that order, and the reload proves it was stored.
+    await saveWorkflow(page);
+    await page.reload();
+    await expect(workflowCards(page).nth(0).locator("[data-workflow-summary]")).toContainText(
+      "Second step",
+    );
+    await expect(workflowCards(page).nth(1).locator("[data-workflow-summary]")).toContainText(
+      "First step",
+    );
+  });
+
   test("the ending setting is a closing card outside the step list", async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 900 });

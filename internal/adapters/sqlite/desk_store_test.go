@@ -98,3 +98,43 @@ func TestDeskStoreRejectsDuplicateNameAndUserMember(t *testing.T) {
 		t.Fatalf("rejected user member must not persist, got %+v", members)
 	}
 }
+
+// TestDeskStoreListActiveMemberCountsUsesTheSaveGateEligibility pins the picker's
+// count to the save gate's own predicate: an active agent or admin counts, a
+// deactivated member never does, and a desk with none is ABSENT from the map so
+// the caller can render it as unstaffed.
+func TestDeskStoreListActiveMemberCountsUsesTheSaveGateEligibility(t *testing.T) {
+	s := newTestDB(t)
+	ctx := context.Background()
+	store := newDeskStore(s.db)
+
+	staffed := &domain.Desk{Name: "Support", CreatedAt: testClock}
+	empty := &domain.Desk{Name: "Facilities", CreatedAt: testClock}
+	for _, desk := range []*domain.Desk{staffed, empty} {
+		if err := store.Create(ctx, desk); err != nil {
+			t.Fatalf("create desk %s: %v", desk.Name, err)
+		}
+	}
+	agent := seedUserRaw(t, s, "Ana Agent", "ana@example.com", "agent")
+	admin := seedUserRaw(t, s, "Ada Admin", "ada@example.com", "admin")
+	gone := seedUserRaw(t, s, "Gabe Gone", "gabe@example.com", "agent")
+	for _, userID := range []int64{agent, admin, gone} {
+		if err := store.AddMember(ctx, staffed.ID, userID, testClock); err != nil {
+			t.Fatalf("add member %d: %v", userID, err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET active = 0 WHERE id = ?`, gone); err != nil {
+		t.Fatalf("deactivate member: %v", err)
+	}
+
+	counts, err := store.ListActiveMemberCounts(ctx)
+	if err != nil {
+		t.Fatalf("list active member counts: %v", err)
+	}
+	if counts[staffed.ID] != 2 {
+		t.Errorf("staffed desk count = %d, want 2 (a deactivated agent never counts)", counts[staffed.ID])
+	}
+	if _, ok := counts[empty.ID]; ok {
+		t.Errorf("a desk with no takeable member must be absent from the map, got %+v", counts)
+	}
+}

@@ -92,8 +92,11 @@ export async function addStepField(
 export async function setStepDesk(card: Locator, deskName: string): Promise<void> {
   await openWorkflowStep(card);
   const select = card.locator("[data-workflow-desk]");
-  await expect(select.locator(`option:has-text("${deskName}")`)).toBeAttached();
-  await select.selectOption({ label: deskName });
+  // The option's visible text also states the desk's member count, so the desk
+  // is found by the name it carries as data and selected by its value.
+  const option = select.locator(`option[data-desk-name="${deskName}"]`);
+  await expect(option).toBeAttached();
+  await select.selectOption((await option.getAttribute("value")) ?? "");
 }
 
 export async function setStepStrategy(

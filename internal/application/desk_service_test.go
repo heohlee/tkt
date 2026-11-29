@@ -78,6 +78,39 @@ func TestDeskServiceRejectsUserMembersBeforeStoreMutation(t *testing.T) {
 	}
 }
 
+// TestDeskServiceActiveMemberCountsIsAuthorizedManagementOnly pins the two facts
+// the builder's desk picker relies on: the counts are readable only by whoever
+// may manage desks, and the service reads them from the store instead of
+// inventing them here.
+func TestDeskServiceActiveMemberCountsIsAuthorizedManagementOnly(t *testing.T) {
+	store := newFakeDeskStore()
+	svc := application.NewDeskService(store, newFakeUserStore(), fixedClock())
+	ctx := context.Background()
+	desk, err := svc.Create(ctx, adminActorForDeskTest(), "Support")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddMember(ctx, desk.ID, 9, fixedClock().Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	counts, err := svc.ActiveMemberCounts(ctx, adminActorForDeskTest())
+	if err != nil {
+		t.Fatalf("ActiveMemberCounts: %v", err)
+	}
+	if counts[desk.ID] != 1 {
+		t.Fatalf("counts = %+v, want the store's 1 member for desk %d", counts, desk.ID)
+	}
+
+	for _, role := range []domain.Role{domain.RoleUser, domain.RoleAgent} {
+		_, err := svc.ActiveMemberCounts(ctx, domain.User{ID: 4, Role: role})
+		var forbidden *domain.ForbiddenError
+		if !errors.As(err, &forbidden) {
+			t.Errorf("%s ActiveMemberCounts = %v, want a forbidden error", role, err)
+		}
+	}
+}
+
 type fakeDeskStore struct {
 	desks     map[int64]*domain.Desk
 	members   map[int64]map[int64]bool
@@ -131,4 +164,18 @@ func (s *fakeDeskStore) RemoveMember(_ context.Context, deskID, userID int64) er
 }
 func (s *fakeDeskStore) ListMembers(_ context.Context, _ int64) ([]domain.User, error) {
 	return nil, nil
+}
+
+// ListActiveMemberCounts counts every recorded membership and ignores the
+// member's role and active state: this fake never models users, so it cannot
+// re-derive the save gate's eligibility. That predicate is SQL and is proven in
+// internal/adapters/sqlite (the store) and internal/adapters/http (the picker).
+func (s *fakeDeskStore) ListActiveMemberCounts(_ context.Context) (map[int64]int, error) {
+	counts := map[int64]int{}
+	for deskID, members := range s.members {
+		if len(members) > 0 {
+			counts[deskID] = len(members)
+		}
+	}
+	return counts, nil
 }

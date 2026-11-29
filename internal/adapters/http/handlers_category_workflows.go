@@ -97,13 +97,26 @@ type workflowBuilderCopy struct {
 	BlockedOther       string            `json:"blockedOther"`
 }
 
+// deskOption is one desk where the builder offers it: the desk itself plus how
+// many of its members could actually take a step routed to it — active agent,
+// admin or root, the eligibility the save gate applies (S7). OptionText states
+// that count beside the name, so an unstaffed desk is visible BEFORE the save is
+// refused; Name also travels alone (data-desk-name) because a collapsed card's
+// summary states the desk, never its staff. OptionText is the bare name when the
+// count could not be read, which keeps the picker usable instead of inventing a
+// zero.
+type deskOption struct {
+	domain.Desk
+	OptionText string
+}
+
 // workflowBuilderData is what the builder page renders.
 type workflowBuilderData struct {
 	pageData
 	CategoryID   int64
 	CategoryName string
 	Steps        []workflowStepView
-	Desks        []domain.Desk
+	Desks        []deskOption
 	OnFinish     domain.OnFinish
 
 	// DefinitionJSON is the whole definition as the page loaded it: the browser
@@ -365,12 +378,41 @@ func (h *CategoryWorkflowHandlers) renderSubmitted(w http.ResponseWriter, r *htt
 	h.renderBuilderWithExpected(w, r, stored, expected, builderShowsRefused, issues, "", "", http.StatusUnprocessableEntity)
 }
 
-func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []domain.Desk {
-	desks, err := h.desks.List(r.Context(), *userFromContext(r.Context()))
+// deskOptions is the routing picker's option list: every desk with how many
+// members could take a ticket routed to it. The counts come from the store's own
+// eligibility predicate, so they agree with the save gate. A count that cannot be
+// read is not invented: the options keep the bare name.
+func (h *CategoryWorkflowHandlers) deskOptions(r *http.Request) []deskOption {
+	actor := userFromContext(r.Context())
+	desks, err := h.desks.List(r.Context(), *actor)
 	if err != nil {
 		return nil
 	}
-	return desks
+	counts, countsErr := h.desks.ActiveMemberCounts(r.Context(), *actor)
+	translator := i18n.New(requestLocale(r))
+	out := make([]deskOption, 0, len(desks))
+	for _, d := range desks {
+		option := deskOption{Desk: d, OptionText: d.Name}
+		if countsErr == nil {
+			option.OptionText = translator.Tf("workflow.editor.desk_option", d.Name, deskMembersLabel(translator, counts[d.ID]))
+		}
+		out = append(out, option)
+	}
+	return out
+}
+
+// deskMembersLabel states a desk's takeable members in the instance language.
+// Zero has its own wording: it is the case the picker must make visible, because
+// the save gate refuses a step routed to that desk.
+func deskMembersLabel(translator i18n.Translator, members int) string {
+	switch members {
+	case 1:
+		return translator.T("workflow.editor.desk_members_one")
+	case 0:
+		return translator.T("workflow.editor.desk_members_none")
+	default:
+		return translator.Tf("workflow.editor.desk_members_other", strconv.Itoa(members))
+	}
 }
 
 // renderBuilder is the single render entry point: it resolves the category, the
@@ -546,7 +588,7 @@ func workflowPath(categoryID int64) string {
 // <template> when the operator adds one. The desk is unset and a form asks the
 // requester with nothing collected, which is exactly what the save-time
 // validation refuses until the operator fills the step in.
-func blankStepView(translator i18n.Translator, kind domain.StepType, desks []domain.Desk) workflowStepView {
+func blankStepView(translator i18n.Translator, kind domain.StepType, desks []deskOption) workflowStepView {
 	step := domain.WorkflowStep{
 		Type:         domain.StepAssignToDesk,
 		AssignToDesk: &domain.AssignToDeskStep{Strategy: domain.StrategyClaim},
@@ -565,7 +607,7 @@ func blankStepView(translator i18n.Translator, kind domain.StepType, desks []dom
 	}
 }
 
-func workflowStepViews(translator i18n.Translator, definition domain.WorkflowDefinition, selected int, desks []domain.Desk) []workflowStepView {
+func workflowStepViews(translator i18n.Translator, definition domain.WorkflowDefinition, selected int, desks []deskOption) []workflowStepView {
 	views := make([]workflowStepView, 0, len(definition))
 	for i, step := range definition {
 		views = append(views, workflowStepView{
@@ -587,7 +629,7 @@ func workflowStepViews(translator i18n.Translator, definition domain.WorkflowDef
 // answers and what it collects. Every word is a catalogue message and every
 // admin-authored value travels as data, so the line follows the instance
 // language.
-func workflowStepSummary(translator i18n.Translator, step domain.WorkflowStep, desks []domain.Desk) string {
+func workflowStepSummary(translator i18n.Translator, step domain.WorkflowStep, desks []deskOption) string {
 	switch step.Type {
 	case domain.StepAssignToDesk:
 		if step.AssignToDesk == nil || step.AssignToDesk.DeskID <= 0 {
@@ -636,7 +678,7 @@ func workflowStepSummary(translator i18n.Translator, step domain.WorkflowStep, d
 
 // deskName resolves a referenced desk to its display name, falling back to the
 // raw id when the desk is not in the option set.
-func deskName(id int64, desks []domain.Desk) string {
+func deskName(id int64, desks []deskOption) string {
 	for _, d := range desks {
 		if d.ID == id {
 			return d.Name

@@ -121,7 +121,10 @@
       if (!desk || !desk.value) return copy.chooseDesk || "";
       const strategy = card.querySelector("[data-workflow-strategy]:checked");
       const strategyName = copy.strategyNames?.[strategy?.value] || "";
-      const deskName = desk.selectedOptions[0]?.textContent.trim() || "";
+      // The option's visible text also states the desk's member count, so the
+      // summary reads the desk name the option carries as data.
+      const chosen = desk.selectedOptions[0];
+      const deskName = (chosen?.dataset.deskName || chosen?.textContent || "").trim();
       return [deskName, strategyName].filter(Boolean).join(" · ");
     }
     const actor = card.querySelector("[data-workflow-actor]:checked");

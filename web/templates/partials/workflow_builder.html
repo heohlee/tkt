@@ -71,7 +71,7 @@
             <label for="{{$view.ID}}-desk">{{t "workflow.editor.desk"}}</label>
             <select class="workflow-select" id="{{$view.ID}}-desk" data-workflow-desk>
               <option value="">{{t "workflow.step.choose_desk"}}</option>
-{{range $root.Desks}}              <option value="{{.ID}}"{{if and $view.Step.AssignToDesk (eq $view.Step.AssignToDesk.DeskID .ID)}} selected{{end}}>{{.Name}}</option>
+{{range $root.Desks}}              <option value="{{.ID}}"{{if and $view.Step.AssignToDesk (eq $view.Step.AssignToDesk.DeskID .ID)}} selected{{end}} data-desk-name="{{.Name}}">{{.OptionText}}</option>
 {{end}}            </select>
             <p class="help">{{t "workflow.editor.desk_help"}}</p>
           </div>

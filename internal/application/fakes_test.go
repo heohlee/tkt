@@ -2098,6 +2098,19 @@ func (f *fakeCannedReplyDesks) ListMembers(_ context.Context, deskID int64) ([]d
 	return users, nil
 }
 
+// ListActiveMemberCounts counts every recorded membership, like fakeDeskStore and
+// for the same documented reason: this double never models users, so the save
+// gate's eligibility predicate is proven where it lives, in SQL.
+func (f *fakeCannedReplyDesks) ListActiveMemberCounts(_ context.Context) (map[int64]int, error) {
+	counts := map[int64]int{}
+	for deskID, members := range f.members {
+		if len(members) > 0 {
+			counts[deskID] = len(members)
+		}
+	}
+	return counts, nil
+}
+
 // fakeCannedReplyStore implements CannedReplyStore over one map (issue #418).
 // Documented simplification: the real port answers ListUsable with
 // a join against desk_members, so the fake asks the desk double instead and

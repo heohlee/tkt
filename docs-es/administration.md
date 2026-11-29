@@ -74,8 +74,10 @@ publicado y las categorías cuyo flujo publicado no puede ejecutarse.
 
 **Mesas** tiene su propia pantalla: lista cada mesa con sus agentes, las categorías cuyo flujo le
 envía tickets y sus tickets abiertos, y su panel crea, renombra y asigna miembros a una mesa. Los
-miembros de una mesa necesitan rol Agente o superior. No se puede eliminar una mesa que todavía
-usa un flujo o el historial de asignaciones.
+miembros de una mesa necesitan rol Agente o superior, así que el panel solo lista agentes y
+administradores activos y nunca ofrece a un solicitante. Para sumar a alguien que todavía no lo
+es, cambiá su rol en **Usuarios**; la pantalla de la mesa nunca lo cambia por vos. No se puede
+eliminar una mesa que todavía usa un flujo o el historial de asignaciones.
 
 Quien reporta solo ve las carpetas que llevan a una categoría que acepta tickets. Una carpeta que
 solo contiene otra carpeta se saltea y se muestra la ruta completa.
@@ -111,6 +113,9 @@ publica el flujo con el que corren los tickets nuevos.
   ninguno, como un flujo sin ningún paso, en la página: un paso de persona sin instrucciones ni
   campos, un paso de mesa sin mesa, una mesa sin miembros activos, dos campos con la misma clave y
   una selección única con menos de dos opciones.
+- Un paso **Enviar a una mesa** muestra en su selector cuántos miembros activos tiene cada mesa y
+  marca con **sin miembros** la que no tiene ninguno, así una mesa sin personal se ve antes de que
+  el guardado la rechace.
 - Reordená arrastrando una tarjeta por su manija (⋮⋮), apretando Alt+Flecha arriba o
   Alt+Flecha abajo sobre un paso enfocado, o con los botones **Mover el paso N arriba** y
   **Mover el paso N abajo** de la tarjeta.

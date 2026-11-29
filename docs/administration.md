@@ -75,8 +75,10 @@ workflow and categories whose published workflow can't run.
 
 **Desks** has its own screen: it lists every desk with its agents, the categories whose workflow
 sends tickets to it and its open tickets, and its drawer creates, renames and staffs a desk.
-Desk members need the agent role or higher. A desk still referenced by a workflow or assignment
-history cannot be deleted.
+Desk members need the agent role or higher, so the drawer lists only active agents and admins and
+never offers a requester. To staff a desk with someone who is not one yet, change their role in
+**Users**; the desk screen never changes it for you. A desk still referenced by a workflow or
+assignment history cannot be deleted.
 
 Requesters only see folders that lead to a category that accepts tickets. A folder that holds a
 single folder and nothing else is skipped, and the full path is shown instead.
@@ -111,6 +113,9 @@ the workflow new tickets run on.
   belong to one step, such as a workflow with no steps: a person step with neither instructions
   nor a field, a send-to-desk step with no desk, a desk with no active members, two fields with
   the same key, and a single select with fewer than two options.
+- A **Send to a desk** step states each desk's active member count in its picker, and marks a
+  desk with none as **no members**, so an unstaffed desk is visible before a save is refused for
+  routing to it.
 - Reorder steps by dragging a card by its handle (⋮⋮), by pressing Alt+ArrowUp or
   Alt+ArrowDown on a focused step, or with the card's **Move step N up** and **Move step N down**
   buttons.

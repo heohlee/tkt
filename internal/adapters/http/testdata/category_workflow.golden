@@ -136,7 +136,7 @@
             <label for="workflow-step-1-desk">Desk</label>
             <select class="workflow-select" id="workflow-step-1-desk" data-workflow-desk>
               <option value="">Choose a desk</option>
-              <option value="1" selected>Support</option>
+              <option value="1" selected data-desk-name="Support">Support · 1 member</option>
             </select>
             <p class="help">Only a desk with active members can take the ticket.</p>
           </div>
@@ -354,7 +354,7 @@
             <label for="workflow-step-__uid__-desk">Desk</label>
             <select class="workflow-select" id="workflow-step-__uid__-desk" data-workflow-desk>
               <option value="">Choose a desk</option>
-              <option value="1">Support</option>
+              <option value="1" data-desk-name="Support">Support · 1 member</option>
             </select>
             <p class="help">Only a desk with active members can take the ticket.</p>
           </div>

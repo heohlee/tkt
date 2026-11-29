@@ -798,7 +798,9 @@ func controlTag(t *testing.T, body, name string) string {
 // TestWorkflowStepSummaryLines pins the one-line summary a collapsed card shows
 // for each of the two step kinds the model still has (S4, S5).
 func TestWorkflowStepSummaryLines(t *testing.T) {
-	desks := []domain.Desk{{ID: 7, Name: "Billing"}}
+	// The summary states the desk, never its staff: the option text (which carries
+	// the member count) must not leak into the collapsed card.
+	desks := []deskOption{{Desk: domain.Desk{ID: 7, Name: "Billing"}, OptionText: "Billing · no members"}}
 	tr := i18n.New(i18n.English)
 	cs := []struct {
 		name string
@@ -1375,5 +1377,75 @@ func TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409(t *testing.T) {
 	}
 	if int(distinct) != applied || minNo != 1 || maxNo != distinct {
 		t.Errorf("version ledger distinct=%d min=%d max=%d, want %d contiguous from 1", distinct, minNo, maxNo, applied)
+	}
+}
+
+// TestCategoryWorkflowBuilder_DeskPickerShowsActiveMemberCounts (T7, S8): the
+// routing picker states, per desk, how many members could actually take the
+// step — the SAME eligibility the save gate applies (active agent, admin or
+// root) — so an administrator sees an unstaffed desk BEFORE saving instead of
+// meeting the refusal afterwards. The count travels beside the option's name,
+// never inside it: the collapsed card's summary still reads the desk's name.
+func TestCategoryWorkflowBuilder_DeskPickerShowsActiveMemberCounts(t *testing.T) {
+	h := newHarness(t)
+	empty, err := h.desks.Create(t.Context(), *h.admin, "Facilities")
+	if err != nil {
+		t.Fatalf("create empty desk: %v", err)
+	}
+	staffed, err := h.desks.Create(t.Context(), *h.admin, "General Support")
+	if err != nil {
+		t.Fatalf("create staffed desk: %v", err)
+	}
+	// The acting administrator is the only member who can take a step.
+	h.staff(t, staffed.ID)
+	// A membership the gate does not count: the member was deactivated after
+	// joining, so the desk has one takeable member and one row in its list. The
+	// picker must count the same way the save gate does. (A member cannot be
+	// demoted to the user role — SQLite refuses it — but deactivation is real.)
+	gone := h.createUser(t, "Gabe Gone", "gabe@tkt.test", "gabe-password")
+	if err := h.desks.AddMember(t.Context(), *h.admin, staffed.ID, gone.ID); err != nil {
+		t.Fatalf("add deactivated member: %v", err)
+	}
+	gone.Active = false
+	if err := h.store.UserStore().Update(t.Context(), gone); err != nil {
+		t.Fatalf("deactivate member: %v", err)
+	}
+	category, err := h.categories.Create(t.Context(), "Router request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+
+	rec := h.get(t, builderPath(category.ID), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("builder status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`data-desk-name="General Support">General Support · 1 member</option>`,
+		`data-desk-name="Facilities">Facilities · no members</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the desk picker must state each desk's takeable members, missing %q in: %.2000s", want, body)
+		}
+	}
+	if strings.Contains(body, "General Support · 2 members") {
+		t.Errorf("a deactivated member must not be counted: %.2000s", body)
+	}
+
+	// The count is information, not a change of the save contract: routing to the
+	// unstaffed desk is still refused exactly as before, and writes nothing.
+	definition := domain.WorkflowDefinition{{
+		Type:         domain.StepAssignToDesk,
+		AssignToDesk: &domain.AssignToDeskStep{DeskID: empty.ID, Strategy: domain.StrategyClaim},
+	}}
+	refused := h.postForm(t, builderPath(category.ID), builderSaveForm(t, definition, domain.OnFinishLeaveOpen, 0), false)
+	if refused.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("save to an unstaffed desk = %d, want 422 (body %.400s)", refused.Code, refused.Body.String())
+	}
+	if !strings.Contains(refused.Body.String(), "Facilities has no active members") {
+		t.Errorf("the refusal must name the unstaffed desk, got: %.800s", refused.Body.String())
+	}
+	if versions := workflowVersionCount(t, h, category.ID); versions != 0 {
+		t.Errorf("a refused save wrote %d versions, want 0", versions)
 	}
 }
