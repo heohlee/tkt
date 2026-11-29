@@ -48,7 +48,7 @@
 {{end}}
 
 {{define "workflow_step_card"}}{{$view := .View}}{{$root := .Root}}<li class="workflow-step-card{{if $view.Selected}} is-open{{end}}{{if $view.IssueCount}} has-error{{end}}" id="{{$view.ID}}" data-workflow-card data-step-type="{{$view.Kind}}">
-      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <span class="workflow-card-drag" data-workflow-drag draggable="true" aria-hidden="true">⋮⋮</span>
       <div class="workflow-card-head">
         <span class="workflow-step-position" data-workflow-position>{{$view.Position}}</span>
         <button class="workflow-card-toggle" type="button" aria-expanded="{{if $view.Selected}}true{{else}}false{{end}}" aria-controls="{{$view.ID}}-body"{{if $view.IssueCount}} aria-describedby="{{$view.ID}}-error"{{end}} data-workflow-toggle>

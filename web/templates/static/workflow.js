@@ -460,6 +460,8 @@
     card.classList.add("is-dragging");
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", "workflow-step");
+    // The grip is the draggable element; show the whole card under the pointer.
+    event.dataTransfer.setDragImage(card, 16, 16);
   });
   document.addEventListener("dragover", (event) => {
     if (!dragging) return;

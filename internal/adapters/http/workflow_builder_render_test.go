@@ -266,8 +266,9 @@ func TestWorkflowBuilderCardsSummarizeAndControlEachStep(t *testing.T) {
 		"Support · Least loaded",
 		"Assignee · Verify connectivity",
 		"Requester · 3 fields, 2 required",
-		// One drag grip per card.
-		`data-workflow-drag`,
+		// One drag grip per card. A span is not draggable by default, so without
+		// draggable="true" a real mouse never fires dragstart.
+		`data-workflow-drag draggable="true"`,
 		// Positional labels, so a screen reader hears which card each control moves.
 		`data-workflow-move="up" aria-label="Move step 1 up" disabled`,
 		`data-workflow-move="down" aria-label="Move step 1 down"`,
