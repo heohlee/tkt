@@ -2,10 +2,11 @@
  * Workflow builder: the canonical journeys for the single-column card editor.
  *
  * The screen edits the whole workflow definition in the browser and saves it in
- * ONE native POST; saving creates the next immutable version (S3). These journeys
- * prove what only a browser shows: the client-side definition serialization, the
- * one-open-card editing model, keyboard reordering, the ending setting, the
- * refusal states and reuse (S3, S4, S5, S8).
+ * ONE native POST; saving publishes the next immutable version underneath (S3),
+ * and the operator never reads a version number (S9). These journeys prove what
+ * only a browser shows: the client-side definition serialization, the one-open-card
+ * editing model, keyboard reordering, the ending setting, the refusal states and
+ * reuse (S3, S4, S5, S8).
  *
  * Exhaustive validation, version conflicts on the wire and authorization stay in
  * Go (internal/adapters/http/handlers_category_workflows_test.go).
@@ -23,6 +24,7 @@ import {
   addStepField,
   addWorkflowStep,
   configureInstructionWorkflow,
+  expectNoVersionCopy,
   openWorkflowBuilder,
   saveWorkflow,
   setOnFinish,
@@ -32,6 +34,7 @@ import {
   setStepStrategy,
   workflowCards,
   workflowSaveButton,
+  workflowSavedLine,
 } from "./helpers/workflow.js";
 
 function unique(prefix: string): string {
@@ -90,27 +93,27 @@ test.describe("Workflow builder", () => {
     await setOnFinish(page, "resolve");
 
     // The cards summarize themselves while editing, and the save bar states the
-    // version a press will create.
+    // unsaved edit without naming the version a press publishes.
     await expect(workflowCards(page).nth(0).locator("[data-workflow-summary]")).toHaveText(
       "Assignee · 3 fields, 1 required",
     );
     await expect(workflowCards(page).nth(1).locator("[data-workflow-summary]")).toHaveText(
       "General Support · Claim",
     );
-    await expect(page.locator("[data-workflow-save-state]")).toContainText(
-      "Unsaved changes · saving creates version 1",
-    );
+    await expect(page.locator("[data-workflow-save-state]")).toContainText("Unsaved changes");
 
     await saveWorkflow(page);
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
-    await expect(page.locator("[data-workflow-saved-by]")).toContainText("saved by Alice Admin");
-    // The save bar names the outcome only; the header already states the version.
+    await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
+    // The save bar names the outcome only; the header already states who saved it
+    // and when, and both stay free of version numbers (S9).
     await expect(page.locator("[data-workflow-save-state]")).toContainText("Saved");
-    await expect(workflowSaveButton(page)).toHaveText("Save version 2");
+    await expect(workflowSaveButton(page)).toHaveText("Save");
+    await expectNoVersionCopy(page);
 
-    // Reload proves the version is stored, not just rendered.
+    // Reload proves the workflow is stored, not just rendered.
     await page.reload();
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+    await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
+    await expectNoVersionCopy(page);
     await expect(workflowCards(page)).toHaveCount(2);
     await expect(workflowCards(page).nth(0).locator("[data-workflow-summary]")).toHaveText(
       "Assignee · 3 fields, 1 required",
@@ -159,11 +162,11 @@ test.describe("Workflow builder", () => {
     await expect(workflowCards(page).nth(0).getByLabel("Instructions")).toHaveValue(
       "Keep this instruction",
     );
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
-    await expect(workflowSaveButton(page)).toHaveText("Save version 2");
+    await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
+    await expect(workflowSaveButton(page)).toHaveText("Save");
   });
 
-  test("a stale editor is refused and shown the current version", async ({ context, page }) => {
+  test("a stale editor is refused and shown the current workflow", async ({ context, page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 900 });
     await loginAsSeeded(page);
@@ -177,16 +180,24 @@ test.describe("Workflow builder", () => {
     await openWorkflowBuilder(page, categoryID);
     await setStepInstructions(page, workflowCards(page).nth(0), "Newer instruction");
     await saveWorkflow(page);
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 2");
+    await expect(page.locator("[data-workflow-saved-by]")).toContainText("Saved by Alice Admin");
+    await expect(workflowCards(page).nth(0).getByLabel("Instructions")).toHaveValue(
+      "Newer instruction",
+    );
 
     await setStepInstructions(stale, workflowCards(stale).nth(0), "Stale instruction");
     const status = await submitWorkflow(stale, path);
     expect(status).toBe(409);
-    await expect(stale.locator(".error-banner")).toContainText(
-      "Another session saved this workflow while you were editing.",
+    await expect(stale.locator("[data-workflow-conflict]")).toContainText(
+      "Someone else saved this workflow while you were editing.",
     );
-    // The refused page shows the CURRENT version, not the stale edit.
-    await expect(stale.locator("[data-workflow-version]")).toHaveText("Version 2");
+    await expect(stale.locator("[data-workflow-conflict]")).toContainText(
+      "Your change was not saved; the latest workflow is shown below.",
+    );
+    // The refused page shows the CURRENT workflow, not the stale edit, and the
+    // conflict notice names no version either (S9).
+    await expect(stale.locator("[data-workflow-saved-by]")).toContainText("Saved by Alice Admin");
+    await expectNoVersionCopy(stale);
     await expect(workflowCards(stale).nth(0).getByLabel("Instructions")).toHaveValue(
       "Newer instruction",
     );
@@ -255,7 +266,7 @@ test.describe("Workflow builder", () => {
     await expect(page.locator('input[name="on_finish"][value="close"]')).toBeChecked();
   });
 
-  test("reuse copies another category's workflow into a new version", async ({ page }) => {
+  test("reuse copies another category's workflow here", async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 900 });
     await loginAsSeeded(page);
@@ -270,7 +281,7 @@ test.describe("Workflow builder", () => {
     await expect(cloneForm).toBeVisible();
     // Choosing a source is not a workflow edit: the bar keeps its previous
     // state, and a never-saved builder with no steps states no status text at
-    // all, because the header already says no version is saved.
+    // all, because the header already says nothing is saved.
     await cloneForm.locator("#clone-source").selectOption({ label: sourceName });
     await expect(page.locator("[data-workflow-save-text]")).toHaveText("");
 
@@ -279,13 +290,13 @@ test.describe("Workflow builder", () => {
       cloneForm.getByRole("button", { name: "Copy and save" }).click(),
     ]);
     await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Saved");
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+    await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
     await expect(workflowCards(page).nth(0).locator("[data-workflow-summary]")).toContainText(
       "Follow the source instructions",
     );
   });
 
-  test("unsaved edits guard navigation, and Discard restores the saved version", async ({
+  test("unsaved edits guard navigation, and Discard restores the saved workflow", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -297,9 +308,7 @@ test.describe("Workflow builder", () => {
     await openWorkflowBuilder(page, categoryID);
 
     await setStepInstructions(page, workflowCards(page).nth(0), "Unsaved edit");
-    await expect(page.locator("[data-workflow-save-state]")).toContainText(
-      "Unsaved changes · saving creates version 2",
-    );
+    await expect(page.locator("[data-workflow-save-state]")).toContainText("Unsaved changes");
 
     // A same-tab link asks first; Stay keeps the edit and the page.
     await page.locator(".page-breadcrumb a").click();
@@ -330,7 +339,7 @@ test.describe("Workflow builder", () => {
       "Saved instruction",
     );
     await expect(page.locator("[data-workflow-save-state]")).toHaveText("Saved");
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+    await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
   });
 
   test("the card list stacks and stays inside a phone viewport", async ({ page }) => {

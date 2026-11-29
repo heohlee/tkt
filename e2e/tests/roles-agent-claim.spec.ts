@@ -78,7 +78,7 @@ async function prepareFixtures(page: Page): Promise<void> {
   await setStepActor(task, "assignee");
   await setStepInstructions(task, "Continue");
   await saveWorkflow(page);
-  await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+  await expect(page.locator("[data-workflow-saved-by]")).toContainText("Saved by");
   await page.reload();
   await expect(workflowCards(page)).toHaveCount(2);
 

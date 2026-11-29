@@ -63,7 +63,6 @@ func builderPageData(locale string) workflowBuilderData {
 		DefinitionJSON:  string(defJSON),
 		ExpectedVersion: 7,
 		VersionNo:       7,
-		NextVersionNo:   8,
 		SavedBy:         "Ana Ruiz",
 		SavedAt:         formatDisplayTime(goldenT0),
 		CopyJSON:        templateHTML(copyJSON),
@@ -85,6 +84,14 @@ func mobileBuilderPageData() workflowBuilderData { return builderPageData(i18n.E
 func builderPageWithConflict() workflowBuilderData {
 	data := builderPageData(i18n.English)
 	data.Notice = versionConflictMessage
+	return data
+}
+
+// builderPageWithConflictSpanish is the same 409 page on a Spanish instance: the
+// notice follows the instance language, and it still never names a version.
+func builderPageWithConflictSpanish() workflowBuilderData {
+	data := builderPageData(i18n.Spanish)
+	data.Notice = i18n.T(i18n.Spanish, versionConflictKey)
 	return data
 }
 
@@ -159,25 +166,111 @@ func TestWorkflowBuilderCardListLayout(t *testing.T) {
 	}
 }
 
-// TestWorkflowBuilderVersionFacts proves the page header states the saved
-// version and its author, and the save control names the version it will
-// create, because saving IS publishing (S3).
-func TestWorkflowBuilderVersionFacts(t *testing.T) {
+// TestWorkflowBuilderSavedFacts proves the page header states who saved the
+// workflow and when, in ONE line (S9): the admin never reads a version number,
+// while the save still carries the version it was based on underneath.
+func TestWorkflowBuilderSavedFacts(t *testing.T) {
 	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
 	for _, want := range []string{
-		`data-workflow-version>Version 7<`,
-		`data-workflow-saved-by>saved by Ana Ruiz, `,
-		`>Save version 8</button>`,
+		`data-workflow-saved-by>Saved by Ana Ruiz · 10:00 · 06-08-2026</span>`,
+		`data-workflow-save disabled>Save</button>`,
+		// The versioned save contract is untouched: the page still carries the
+		// version the save must be based on.
 		`name="expected_version" value="7"`,
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the version facts must contain %q, got: %.1600s", want, body)
+			t.Errorf("the saved facts must contain %q, got: %.1600s", want, body)
 		}
 	}
-	// The header states the version, not the editing state: the save bar already
+	// The header states who saved it, not the editing state: the save bar already
 	// carries the dirty/blocked/saved state, so a second badge would repeat it.
 	if strings.Contains(body, "data-workflow-dirty") {
 		t.Errorf("the header must not repeat the save bar's dirty state, got: %.1600s", body)
+	}
+}
+
+// TestWorkflowBuilderShowsNoVersionNumbers is S9: no version number reaches the
+// operator anywhere on the builder, in either language and in every state the
+// page renders, while the versioned save contract stays exactly as it was. The
+// check reads the page as a reader does — the markup with its elements, and
+// therefore every attribute and inline stylesheet, removed — so the internal
+// version identifiers (expected_version, data-workflow-version) stay invisible
+// to it, exactly as they are to the operator.
+func TestWorkflowBuilderShowsNoVersionNumbers(t *testing.T) {
+	empty := func(locale string) workflowBuilderData {
+		data := builderPageData(locale)
+		data.Steps = nil
+		data.VersionNo = 0
+		data.SavedBy = ""
+		data.SavedAt = ""
+		data.ExpectedVersion = 0
+		data.DefinitionJSON = "[]"
+		return data
+	}
+	for _, tc := range []struct {
+		name   string
+		locale string
+		data   workflowBuilderData
+		want   []string
+	}{
+		{
+			name:   "saved builder",
+			locale: i18n.English,
+			data:   mobileBuilderPageData(),
+			want:   []string{"Saved by Ana Ruiz · 10:00 · 06-08-2026", "Save", "Saved"},
+		},
+		{
+			name:   "conflict page",
+			locale: i18n.English,
+			data:   builderPageWithConflict(),
+			want: []string{
+				"Someone else saved this workflow while you were editing.",
+				"Your change was not saved; the latest workflow is shown below.",
+			},
+		},
+		{
+			name:   "never-saved category",
+			locale: i18n.English,
+			data:   empty(i18n.English),
+			want:   []string{"Not saved yet", "Save"},
+		},
+		{
+			name:   "Spanish saved builder",
+			locale: i18n.Spanish,
+			data:   builderPageData(i18n.Spanish),
+			want:   []string{"Guardado por Ana Ruiz", "Guardar", "Guardado", "Reemplaza este flujo."},
+		},
+		{
+			name:   "Spanish conflict page",
+			locale: i18n.Spanish,
+			data:   builderPageWithConflictSpanish(),
+			want:   []string{"Otra sesión guardó este flujo mientras lo editabas.", "abajo se muestra el flujo actual."},
+		},
+		{
+			name:   "Spanish never-saved category",
+			locale: i18n.Spanish,
+			data:   empty(i18n.Spanish),
+			want:   []string{"Todavía no se guardó", "Guardar"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := renderLocalized(t, tc.locale, "category_workflow", "", tc.data)
+			visible := stripTags(body)
+			for _, want := range tc.want {
+				if !strings.Contains(visible, want) {
+					t.Errorf("the page must show %q, got: %.2000s", want, visible)
+				}
+			}
+			// "version" (English) and "versión" (Spanish) name the same thing a
+			// reader would see; neither may survive anywhere on the page.
+			lower := strings.ToLower(visible)
+			if strings.Contains(lower, "version") {
+				t.Errorf("the page must not name a version, got: %.2000s", visible)
+			}
+			if strings.Contains(lower, "versión") {
+				t.Errorf("the page must not name a versión, got: %.2000s", visible)
+			}
+		})
 	}
 }
 
@@ -228,8 +321,8 @@ func TestWorkflowBuilderCopyStaysTerse(t *testing.T) {
 	}
 	for _, want := range []string{
 		// The reuse control says what choosing a source does, without restating
-		// that the steps come from another category.
-		`Replaces this workflow with a new version.`,
+		// that the steps come from another category (S9: no version either).
+		`Replaces this workflow.`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the trimmed builder must render %q, got: %.4000s", want, page)
@@ -239,6 +332,7 @@ func TestWorkflowBuilderCopyStaysTerse(t *testing.T) {
 		"The ticket waits until this person answers.",
 		"A step with no fields is a task: the person just marks it done.",
 		"Copies its steps here and saves them as a new version. This workflow is replaced.",
+		"with a new version.",
 		// The header pill's sentence is gone; the popover subtitle is asserted
 		// below, since it survives only as an accessible name.
 		"Unsaved changes</span>",
@@ -382,14 +476,15 @@ func TestWorkflowBuilderVerticalReorderCopyLocalized(t *testing.T) {
 		"Eliminar el paso 3",
 		"Configurar flujo",
 		"Cuando termina el flujo",
-		"Guardar versión 8",
+		"Guardar",
 		"Reutilizar un flujo",
+		"Guardado por Ana Ruiz",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the Spanish builder must render %q, got: %.2000s", want, body)
 		}
 	}
-	for _, gone := range []string{"Move step 1 up", "Remove step 3", "Save version 8", "Configure workflow", "When the workflow ends"} {
+	for _, gone := range []string{"Move step 1 up", "Remove step 3", "Save version 8", "Configure workflow", "When the workflow ends", "Versión 7", "guardada por"} {
 		if strings.Contains(body, gone) {
 			t.Errorf("the Spanish builder must not render the English %q", gone)
 		}
@@ -465,7 +560,7 @@ func TestWorkflowBuilderFieldsHelperOnlyWhileTheStepHasNoFields(t *testing.T) {
 // holding a definition the server did NOT store must.
 func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
 	clean := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
-	if !strings.Contains(clean, `data-workflow-save disabled>Save version 8</button>`) {
+	if !strings.Contains(clean, `data-workflow-save disabled>Save</button>`) {
 		t.Errorf("a clean builder must not offer a save nothing asked for, got: %.2000s", clean)
 	}
 	if !strings.Contains(clean, `data-workflow-unsaved="0"`) {
@@ -504,8 +599,8 @@ func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
 	if strings.Contains(refused, `data-workflow-save disabled`) {
 		t.Errorf("a 422 page holds the operator's unsaved submission and must keep Save reachable, got: %.2000s", refused)
 	}
-	if !strings.Contains(refused, `data-workflow-save>Save version 8</button>`) {
-		t.Errorf("the reachable save must name version 8, got: %.2000s", refused)
+	if !strings.Contains(refused, `data-workflow-save>Save</button>`) {
+		t.Errorf("the reachable save must be offered, got: %.2000s", refused)
 	}
 	if !strings.Contains(refused, `data-workflow-unsaved="1"`) {
 		t.Errorf("a 422 page must state that its definition is the refused submission, got: %.2000s", refused)
@@ -515,7 +610,6 @@ func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
 	// steps came from the operator's own refused submission, so they stay savable.
 	neverSaved := builderPageData(i18n.English)
 	neverSaved.VersionNo = 0
-	neverSaved.NextVersionNo = 1
 	neverSaved.SavedBy = ""
 	neverSaved.SavedAt = ""
 	neverSaved.ExpectedVersion = 0
@@ -528,8 +622,8 @@ func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
 	if strings.Contains(body, `data-workflow-save disabled`) {
 		t.Errorf("a category with no saved version must keep Save reachable, got: %.2000s", body)
 	}
-	if !strings.Contains(body, `data-workflow-save>Save version 1</button>`) {
-		t.Errorf("the reachable save must name version 1, got: %.2000s", body)
+	if !strings.Contains(body, `data-workflow-save>Save</button>`) {
+		t.Errorf("the reachable save must be offered, got: %.2000s", body)
 	}
 }
 
@@ -583,7 +677,6 @@ func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
 	data := builderPageData(i18n.English)
 	data.Steps = nil
 	data.VersionNo = 0
-	data.NextVersionNo = 1
 	data.SavedBy = ""
 	data.SavedAt = ""
 	data.ExpectedVersion = 0
@@ -592,10 +685,10 @@ func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
 	for _, want := range []string{
 		`Not saved yet`,
 		`data-workflow-empty>No steps yet. Add a step to begin.</p>`,
-		`data-workflow-save disabled>Save version 1</button>`,
+		`data-workflow-save disabled>Save</button>`,
 		`name="expected_version" value="0"`,
-		// The bar states NOTHING here: the header already says no version is
-		// saved, so a clean bar claiming "Saved" would contradict it.
+		// The bar states NOTHING here: the header already says nothing is saved,
+		// so a clean bar claiming "Saved" would contradict it.
 		`data-workflow-save-text></span>`,
 		// Nothing is stored and nothing is pending, so the bar is in the EMPTY
 		// state: it has no version to call saved, and therefore no saved dot
@@ -631,14 +724,13 @@ func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
 func TestWorkflowBuilderNeverSavedWithAStepIsDirty(t *testing.T) {
 	data := builderPageData(i18n.English)
 	data.VersionNo = 0
-	data.NextVersionNo = 1
 	data.SavedBy = ""
 	data.SavedAt = ""
 	data.ExpectedVersion = 0
 	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", data, false)))
 	for _, want := range []string{
-		`data-workflow-save>Save version 1</button>`,
-		`data-workflow-save-text>Unsaved changes · saving creates version 1</span>`,
+		`data-workflow-save>Save</button>`,
+		`data-workflow-save-text>Unsaved changes</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a never-saved builder holding a step must offer its save: missing %q, got: %.2000s", want, body)

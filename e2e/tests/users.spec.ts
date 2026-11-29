@@ -551,7 +551,8 @@ test.describe("Users", () => {
 
   // A workflow whose only step routes the ticket to the desk, least loaded. The
   // builder edits the whole definition in place and saves it in ONE native POST
-  // (S8): adding the step is local, and Save creates version 1.
+  // (S8): adding the step is local, and Save publishes it. The operator reads no
+  // version number (S9).
   async function configureLeastLoadedWorkflow(
     page: import("@playwright/test").Page,
     categoryId: string,
@@ -563,7 +564,7 @@ test.describe("Users", () => {
     await setStepStrategy(card, "least_loaded");
     await saveWorkflow(page);
     await expect(page.locator(".error-banner, [role='alert']")).toHaveCount(0);
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+    await expect(page.locator("[data-workflow-saved-by]")).toContainText("Saved by");
   }
 
   // The assignee picker shows the ticket's current assignee on its button

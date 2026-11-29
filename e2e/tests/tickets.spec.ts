@@ -119,8 +119,8 @@ async function createPublishedHierarchyFixture(
   const categoryID = fixture.categoryID;
 
   // The fixture's workflow is the smallest publishable one: a person step for
-  // the assignee. Saving creates version 1, which is what makes the category an
-  // offer (S3).
+  // the assignee. Saving publishes it, which is what makes the category an offer
+  // (S3).
   await openWorkflowBuilder(page, categoryID);
   const card = await addWorkflowStep(page, "form");
   await setStepActor(card, "assignee");

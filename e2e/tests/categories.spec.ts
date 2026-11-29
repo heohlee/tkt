@@ -3,8 +3,9 @@
  *
  * The workflow builder has its own canonical journeys in workflow-builder.spec.ts
  * (S3/S8). This file still reads a workflow's effect where a category owns it: a
- * saved version decides the row's badge and which desk answers a ticket, and the
- * ticket detail's step checklist (#workflow-pending) shows the run.
+ * saved workflow decides the row's badge and which desk answers a ticket, and the
+ * ticket detail's step checklist (#workflow-pending) shows the run. The row badge
+ * states the saved state, never a version number (S9).
  */
 
 import {
@@ -211,7 +212,7 @@ test.describe("Categories", () => {
       const general = catalogCategoryRow(page, "General");
       await expect(general).toHaveCount(1);
       await expect(general.locator(".catalog-desk-chip")).toHaveCount(0);
-      await expect(general.locator(".catalog-badge").first()).toContainText("Workflow v1");
+      await expect(general.locator(".catalog-badge").first()).toContainText("Workflow ready");
       await expect(page.locator(".catalog-folder-tree")).toBeVisible();
       await assertCanonicalScreen(page, {
         viewport: width,

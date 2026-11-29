@@ -3,9 +3,10 @@
  *
  * The builder edits the WHOLE definition in the browser and saves it in one
  * native POST: the page serializes the cards into a hidden `definition` field and
- * saving creates the next immutable version (save = publish). A journey therefore
- * edits cards and presses Save; there is no per-step request to drive, and no
- * draft/publish pair to distinguish.
+ * saving publishes the next immutable version underneath (save = publish). The
+ * operator never reads a version number (S9). A journey therefore edits cards
+ * and presses Save; there is no per-step request to drive, and no draft/publish
+ * pair to distinguish.
  *
  * Selectors come from `web/templates/partials/workflow_builder.html`; the
  * exhaustive validation and authorization matrix stays in Go
@@ -108,9 +109,33 @@ export async function setOnFinish(page: Page, value: OnFinish): Promise<void> {
   await page.locator(`input[name="on_finish"][value="${value}"]`).check();
 }
 
-/** The save control names the version a press will create. */
+/**
+ * The save control reads Save. It never names a version: S9 takes version
+ * numbers out of the operator's view while the page keeps carrying the version
+ * the save is based on underneath.
+ */
 export function workflowSaveButton(page: Page): Locator {
-  return page.getByRole("button", { name: /^Save version \d+$/ });
+  return page.getByRole("button", { name: "Save", exact: true });
+}
+
+/**
+ * The header line naming who saved the workflow and when, in one place. S9: it
+ * replaces the version badge and the saved-by line with a single sentence.
+ */
+export function workflowSavedLine(page: Page): Locator {
+  return page.locator("[data-workflow-saved-by]");
+}
+
+/**
+ * S9: no version number reaches the operator anywhere on the builder, in either
+ * language. The check reads the page's TEXT, so the identifiers the save
+ * contract needs (`expected_version`, `data-workflow-version`) stay out of it,
+ * exactly as they stay out of the operator's view.
+ */
+export async function expectNoVersionCopy(page: Page): Promise<void> {
+  const visible = (await page.locator("body").innerText()).toLowerCase();
+  expect(visible, `visible builder copy names a version: ${visible}`).not.toContain("version");
+  expect(visible, `visible builder copy names a versión: ${visible}`).not.toContain("versión");
 }
 
 /**

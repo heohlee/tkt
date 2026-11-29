@@ -327,7 +327,7 @@ test.describe("The bell's polling never drives the page behind it", () => {
     await expect(page.locator("#workflow-leave-dialog")).not.toBeVisible();
     await saveWorkflow(page);
     await expect(workflowCards(page)).toHaveCount(2);
-    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+    await expect(page.locator("[data-workflow-saved-by]")).toContainText("Saved by");
   });
 
   test("a poll keeps focus where it is in the users drawer", async ({ page }) => {

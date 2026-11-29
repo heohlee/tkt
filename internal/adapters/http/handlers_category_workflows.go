@@ -113,14 +113,13 @@ type workflowBuilderData struct {
 	// ExpectedVersion is the version number the save must carry back. A
 	// submission without it is refused rather than applied unguarded.
 	ExpectedVersion int64
-	// VersionNo and the two saved facts are the stored facts of the current
-	// version: saving creates VersionNo+1 and the page shows who saved it.
+	// VersionNo is the version the page edits, which is what the browser needs to
+	// decide whether the page is dirty; it is never printed (S9). SavedBy/SavedAt
+	// are the stored facts of that version, and the header states them in ONE line
+	// without a version number.
 	VersionNo int64
-	// NextVersionNo is the version a successful save creates, so the save
-	// control can name exactly what pressing it does.
-	NextVersionNo int64
-	SavedBy       string
-	SavedAt       string
+	SavedBy   string
+	SavedAt   string
 
 	// Issues are the findings a refused save returned, and PageIssues are the
 	// ones that belong to no single step (the ending setting, the document
@@ -289,9 +288,10 @@ func (h *CategoryWorkflowHandlers) post(w http.ResponseWriter, r *http.Request) 
 
 // versionConflictMessage is the user-facing refusal (S3). It says what happened
 // (someone else saved the workflow), that the submitted change was NOT saved, and
-// what the page now shows (the current version), so the operator can reapply
-// their edit instead of wondering where it went.
-const versionConflictMessage = "Another session saved this workflow while you were editing. Your change was not saved; the current version is shown below."
+// what the page now shows (the latest workflow), so the operator can reapply
+// their edit instead of wondering where it went. The admin never reads a version
+// number (S9): the conflict is detected by the version underneath, never named.
+const versionConflictMessage = "Someone else saved this workflow while you were editing. Your change was not saved; the latest workflow is shown below."
 
 // versionConflictKey is the catalogue entry for versionConflictMessage: the
 // English constant is the source of the wording the builder renders for a stale
@@ -437,7 +437,6 @@ func (h *CategoryWorkflowHandlers) renderBuilderWithExpected(w http.ResponseWrit
 		DefinitionJSON:  string(definitionJSON),
 		ExpectedVersion: expectedVersion,
 		VersionNo:       builder.VersionNo,
-		NextVersionNo:   builder.VersionNo + 1,
 		SavedBy:         builder.SavedBy,
 		SavedAt:         formatDisplayTime(builder.SavedAt),
 		Issues:          issues,

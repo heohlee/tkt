@@ -1245,7 +1245,7 @@ func fixtureCategoriesIndexData() categoriesIndexData {
 			Places:     map[int64]*int64{1: &itID, 2: &itID},
 			Categories: []domain.Category{bugs, access},
 			States: map[int64]catalogCategoryState{
-				1: {Badge: application.MsgRef("categories.badge.published", application.Text("1")), Tone: "ok", Published: true},
+				1: {Badge: application.MsgRef("categories.badge.published"), Tone: "ok", Published: true},
 				// A category nobody saved has no version: "no workflow", never a draft.
 				2: {Badge: application.MsgRef("categories.badge.not_configured"), Tone: "none"},
 			},

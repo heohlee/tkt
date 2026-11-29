@@ -33,10 +33,10 @@
       </fieldset>
     </section>
     {{/* Clean page, nothing to publish (S3): a refused submission (422) holds work the server did not store, and a never-saved category is dirty as soon as it holds a step, so Save stays enabled there. An untouched empty builder and a conflict page (which renders the stored version plus a notice) hold nothing to publish, so Save is disabled and the bar states the clean state. An untouched never-saved builder has no version to call saved, so its bar is the EMPTY state: no status text and, by the stylesheet's empty rule, no saved dot (workflow.js follows the same rule live). */}}<div class="workflow-save-bar" data-workflow-save-bar{{if and (not .IssueCount) (not .DirtyOnLoad) (not .VersionNo)}} data-state="empty"{{end}}>
-      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .DirtyOnLoad}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{end}}</span></p>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .DirtyOnLoad}}{{t "workflow.save.dirty"}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{end}}</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
-        <button class="btn primary" type="submit" data-workflow-save{{if not .DirtyOnLoad}} disabled{{end}}>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
+        <button class="btn primary" type="submit" data-workflow-save{{if not .DirtyOnLoad}} disabled{{end}}>{{t "common.save"}}</button>
       </div>
     </div>
     <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>

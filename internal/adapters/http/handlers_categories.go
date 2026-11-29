@@ -141,7 +141,9 @@ type categoryDrawerData struct {
 // competing vocabulary.
 //
 // There is no draft to report (S3: saving IS publishing), so a category has a
-// saved version or none, and the saved version can be unable to run.
+// saved workflow or none, and the saved workflow can be unable to run. The saved
+// state never prints a version number (S9): the admin only reads that it is
+// ready.
 func categoryBadge(s application.WorkflowSummary) application.Msg {
 	switch {
 	case s.Version == 0:
@@ -153,7 +155,7 @@ func categoryBadge(s application.WorkflowSummary) application.Msg {
 		// sentence so it follows the instance language.
 		return application.MsgRef("categories.badge.cannot_run", application.Nested(s.CannotRun))
 	default:
-		return application.MsgRef("categories.badge.published", application.Text(strconv.Itoa(s.Version)))
+		return application.MsgRef("categories.badge.published")
 	}
 }
 
