@@ -262,6 +262,15 @@
     control?.focus({ preventScroll: false });
   }
 
+  // The chevron is the disclosure control of its own card, so it has to fold it:
+  // pressing the head of the open card closes that card, and opening another one
+  // closes the card that was open. One card is open at a time, and no head is a
+  // control that ignores its own press.
+  function toggleCard(card) {
+    if (card.classList.contains("is-open")) setOpen(card, false);
+    else openCard(card, { focus: false });
+  }
+
   // A refused save renders its findings beside the step that owns them. The
   // first edit of that step clears its line: the next save re-validates the
   // whole definition, so a stale finding must not keep blocking the bar.
@@ -386,7 +395,7 @@
     const toggle = target.closest("[data-workflow-toggle]");
     if (toggle) {
       const card = toggle.closest("[data-workflow-card]");
-      if (card) openCard(card, { focus: false });
+      if (card) toggleCard(card);
       return;
     }
     const move = target.closest("[data-workflow-move]");
@@ -494,15 +503,18 @@
   document.addEventListener("dragend", finishDrag);
 
   // ==== Discard ====
-  // Discard is a reload: the server render IS the saved definition, so going
-  // back to it needs no client-side copy of the baseline markup.
+  // Discard loads the stored definition again, and the server render IS it, so
+  // going back to it needs no client-side copy of the baseline markup. It is a
+  // GET of this page and never a reload: a refused save (422, and the 409
+  // conflict) renders ON the POST response, and reloading that document
+  // resubmits the POST and answers with the same page it was already showing.
   document.addEventListener("click", (event) => {
     const discard =
       event.target instanceof Element ? event.target.closest("[data-workflow-discard]") : null;
     if (!discard) return;
     event.preventDefault();
     bypassBeforeUnload = true;
-    window.location.reload();
+    window.location.replace(window.location.pathname + window.location.search);
   });
 
   // ==== Exit guards for unsaved workflow edits ====
