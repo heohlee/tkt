@@ -530,6 +530,71 @@ func TestSpanishTimelineNarrative(t *testing.T) {
 	}
 }
 
+// TestSpanishTimelineSpeaksToTheViewerWhoActed is S3: the reader's own events
+// address the reader as "tú", so the verb agrees with that subject — "Tú
+// creaste el ticket", never the third-person "Tú creó el ticket" that used to
+// ship. A colleague's event keeps the third person every other actor uses, and
+// the two lines stay in one grammar (actor in ink, verb in muted copy).
+func TestSpanishTimelineSpeaksToTheViewerWhoActed(t *testing.T) {
+	data := fixtureDetailData()
+	// The reader is the fixture's current user (Ana). Stamp her id on the events
+	// she caused, exactly as the stored audit rows carry it, and leave the
+	// colleague's event attributed to somebody else.
+	reader := data.CurrentUser.ID
+	colleague := domain.User{ID: 2, Name: "Beto Ruiz", Email: "beto@example.com", Active: true, Role: domain.RoleAgent, CreatedAt: goldenT0}
+	data.View.AuditEvents = append(data.View.AuditEvents, domain.AuditEvent{
+		TicketID: 1, Actor: colleague.Name, ActorUserID: &colleague.ID, Action: domain.ActionCreated, CreatedAt: goldenT1,
+	})
+	for i := range data.View.AuditEvents {
+		if i != len(data.View.AuditEvents)-1 {
+			data.View.AuditEvents[i].ActorUserID = &reader
+		}
+	}
+	data.View.Timeline = []application.TimelineItem{
+		{
+			Event:        &data.View.AuditEvents[0],
+			ActorLabel:   data.CurrentUser.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.created"),
+		},
+		{
+			Event:        &data.View.AuditEvents[1],
+			ActorLabel:   data.CurrentUser.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.moved_to", application.Copy("tickets.timeline.state.in_progress")),
+		},
+		{
+			Event:        &data.View.AuditEvents[2],
+			ActorLabel:   data.CurrentUser.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.assigned_to", application.Text("Ana Torres")),
+		},
+		{
+			Event:        &data.View.AuditEvents[len(data.View.AuditEvents)-1],
+			ActorLabel:   colleague.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.created"),
+		},
+	}
+
+	body := renderLocalized(t, "es", "tickets_show", "timeline", data)
+	for _, want := range []string{
+		`<strong class="timeline-actor">Tú</strong> <span class="timeline-action">creaste el ticket</span>`,
+		`<strong class="timeline-actor">Tú</strong> <span class="timeline-action">moviste el ticket a en curso</span>`,
+		`<strong class="timeline-actor">Tú</strong> <span class="timeline-action">asignaste el ticket a Ana Torres</span>`,
+		`<strong class="timeline-actor">Beto Ruiz</strong> <span class="timeline-action">creó el ticket</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Spanish timeline must render %q, got: %.2000s", want, body)
+		}
+	}
+	for _, unwanted := range []string{
+		`Tú</strong> <span class="timeline-action">creó`,
+		`Tú</strong> <span class="timeline-action">movió`,
+		`Tú</strong> <span class="timeline-action">asignó`,
+	} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("the viewer's own line must not pair Tú with a third-person verb: %q", unwanted)
+		}
+	}
+}
+
 // TestSpanishWorkflowBuilder renders the workflow builder page in Spanish: the
 // page chrome, the step-kind labels resolved from the catalogue, the editor and
 // dialog copy all follow the instance language. The disabled add options carry

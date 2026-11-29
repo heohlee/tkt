@@ -1,0 +1,26 @@
+{{/*
+  The app's not-found page (S2). A page request for something the viewer cannot
+  read — a ticket outside their scope, which must stay indistinguishable from a
+  missing one — answers this instead of a bare sentence: the ordinary shell, one
+  localized sentence, and one way back to the tickets list. It names nothing
+  about the resource, because the refusal is the same for "does not exist" and
+  "is not yours".
+
+  It follows the app's other full-page refusal (pages/oauth_error.html), so an
+  error keeps the same anatomy everywhere: the command header, a note instead of
+  a form, and one quiet action.
+*/}}
+{{define "title"}}{{tf "base.title.screen" (t "not_found.title") (brandHelpDesk .Brand)}}{{end}}
+{{define "content"}}
+<div class="preferences-screen">
+  <div class="command-header">
+    <div>
+      <h1 class="command-title">{{t "not_found.title"}}</h1>
+    </div>
+  </div>
+  <p class="preferences-note">{{t "not_found.body"}}</p>
+  <div class="preferences-actions">
+    <a class="btn" href="/tickets">{{t "not_found.back"}}</a>
+  </div>
+</div>
+{{end}}

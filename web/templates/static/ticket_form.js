@@ -25,8 +25,14 @@
  * explained and confirmed before it is dropped.
  *
  * Submitting clears the draft: a committed ticket must not seed the next
- * creation. A 422 re-render carries the submitted values and re-seeds the
- * draft, so a rejected submit does not lose the operator's text.
+ * creation. That means EVERY draft this script could restore, not just the
+ * form's current scope: the text is saved under each scope it is typed or
+ * carried into (the picker copies it onto every category it switches to, and
+ * typing before the category is chosen saves it under the empty scope), so
+ * clearing only the scope being submitted would leave a sibling key able to
+ * resurrect the very text that was just committed. A 422 re-render carries the
+ * submitted values and re-seeds the draft, so a rejected submit does not lose
+ * the operator's text.
  *
  * Loaded only where the create form renders (the ticket_form partial).
  */
@@ -107,6 +113,23 @@
     } catch {
       /* storage unavailable: nothing to clear */
     }
+  }
+
+  // A committed ticket leaves no draft behind, in any scope. The stored keys are
+  // collected before the first removal because sessionStorage re-indexes on
+  // every write.
+  function clearAllDrafts() {
+    try {
+      const keys = [];
+      for (let i = 0; i < window.sessionStorage.length; i += 1) {
+        const key = window.sessionStorage.key(i);
+        if (key && key.startsWith(KEY_PREFIX)) keys.push(key);
+      }
+      for (const key of keys) window.sessionStorage.removeItem(key);
+    } catch {
+      /* storage unavailable: nothing to clear */
+    }
+    clearHandoff();
   }
 
   // The picker handoff is untrusted too: the source id must be a plain numeric
@@ -285,5 +308,5 @@
 
   form.addEventListener("input", () => save(form));
   form.addEventListener("change", () => save(form));
-  form.addEventListener("submit", () => clearDraft(scopeOf(form)));
+  form.addEventListener("submit", clearAllDrafts);
 })();

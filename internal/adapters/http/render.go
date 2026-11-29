@@ -165,6 +165,26 @@ func resolveMsg(tr i18n.Translator, m application.Msg) string {
 	return msgtext.Resolve(tr, m)
 }
 
+// resolveMsgFor renders one application message reference in the READER's own
+// voice when the event is theirs (S3): the timeline's actor slot says "Tú" for
+// the reader, so the verb beside it has to agree with that subject — "Tú creaste
+// el ticket", where a colleague's event keeps the third-person "creó el ticket".
+//
+// The convention is the catalogue's, next to Tp's one/other plural forms: a
+// locale that inflects the verb for the reader ships `<key>_you` beside the
+// third-person sentence, and a locale that reads the same either way (English)
+// ships it identical to the base, so its bytes never move. A narrative no reader
+// can cause (the automatic hold close) has no reader form and keeps the base.
+func resolveMsgFor(tr i18n.Translator, m application.Msg, own bool) string {
+	if !own || m.Key == "" {
+		return resolveMsg(tr, m)
+	}
+	if _, ok := tr.Lookup(m.Key + "_you"); !ok {
+		return resolveMsg(tr, m)
+	}
+	return resolveMsg(tr, application.Msg{Key: m.Key + "_you", Args: m.Args, Raw: m.Raw})
+}
+
 // resolveIssueArg resolves one interpolation value of a domain message. A
 // lifecycle state or a priority is chrome the catalogue labels (label.state.*,
 // label.priority.*), so it follows the instance language; every other value is
@@ -886,6 +906,10 @@ func templateFuncsFor(locale string) template.FuncMap {
 	// msg renders one application message reference (key + args) in the active
 	// catalogue: the timeline narrative is decided in Go and translated here.
 	funcs["msg"] = func(m application.Msg) string { return resolveMsg(translator, m) }
+	// msgFor does the same in the timeline's READER voice when the event is the
+	// reader's own (S3): "Tú creaste el ticket" agrees, where the third-person
+	// sentence a colleague's event keeps would read "Tú creó el ticket".
+	funcs["msgFor"] = func(m application.Msg, own bool) string { return resolveMsgFor(translator, m, own) }
 	// The label helpers resolve a domain identifier through the catalogue and
 	// keep humanize only for an identifier no catalogue names.
 	funcs["stateLabel"] = func(value any) string { return labeledValue(translator, "state", value) }
