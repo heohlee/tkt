@@ -118,6 +118,8 @@ open tickets.
 **Ask a person** waits for the requester or the assignee. Whoever it waits for sees the
 **Your turn** badge, or **Your desk** for a claim, and completes the step on that card:
 
+- The step's instructions appear above the fields it asks for, and the **Steps** card names the
+  step after them, so the person who has to act reads what is wanted before answering.
 - The fields the step asks for appear there: short text, long text, a checkbox, or one choice
   from a list. A required field cannot be left empty. Fill them and choose **Complete**.
 - A step with instructions and no fields is a task: read what to do, do it, and choose

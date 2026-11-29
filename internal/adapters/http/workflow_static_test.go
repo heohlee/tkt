@@ -169,10 +169,19 @@ func TestWorkflowAssetFollowsTheFieldsAndTheSaveState(t *testing.T) {
 		// field drops it and removing the last one brings it back with no reload.
 		`const fieldsHelp = card.querySelector("[data-workflow-fields-help]")`,
 		`fieldsHelp.hidden = card.querySelectorAll("[data-workflow-field]").length > 0`,
-		// Save is the one control the dirty rule disables: clean means the page was
-		// rendered from a saved version and nothing changed since.
+		// Save is gated by the dirty rule and the blocking findings the page already
+		// shows (L48): clean means nothing to publish, and a shown finding means the
+		// same save only re-renders the same page. The first edit clears a finding
+		// and re-enables Save, so the operator can always retry after fixing it.
 		`const saveButton = form.querySelector("[data-workflow-save]")`,
-		`saveButton.disabled = !dirty`,
+		`saveButton.disabled = !dirty || blocked`,
+		// A card may carry several findings, and the bar counts findings, not steps.
+		`const cleared = error.children.length || 1`,
+		`issueCount = Math.max(0, issueCount - cleared)`,
+		// A finding that belongs to no single step sits in the page banner and is
+		// released by the same first edit.
+		`function clearPageIssues()`,
+		`clearPageIssues();`,
 		// A refused save (422) re-renders the operator's own submission, which the
 		// server did not store: the page is dirty from the first paint, so Save is
 		// offered and the leave guard arms until a save or a Discard.

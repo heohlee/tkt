@@ -90,8 +90,8 @@ func TestAgentQueueContextBatchesPageIDsAndResolvesFacts(t *testing.T) {
 	if c.Position == nil || *c.Position != 1 {
 		t.Fatalf("claim position = %v, want 1 (1-based current step)", c.Position)
 	}
-	if c.CurrentTask != "Waiting for claim" {
-		t.Fatalf("claim current task = %q, want %q", c.CurrentTask, "Waiting for claim")
+	if c.CurrentTask != "" {
+		t.Fatalf("claim current task = %q, want empty: a claim step's task is its desk, stated by the row's own desk", c.CurrentTask)
 	}
 }
 
@@ -157,6 +157,48 @@ func TestAgentQueueContextInactiveRunsHaveNoTask(t *testing.T) {
 		if got[tc.ticket].Position != nil {
 			t.Fatalf("%s: position = %d, want none", tc.name, *got[tc.ticket].Position)
 		}
+	}
+}
+
+// TestAgentQueueContextTaskIsThePersonsOwnWords proves the read model states
+// the current person step in the person's own words and nothing else: the first
+// line of the instructions when there are any, else the first field's label, so
+// the HTTP layer can render a localized sentence around it. A claim step has no
+// person words and keeps its desk on the row instead (L48 item 2).
+func TestAgentQueueContextTaskIsThePersonsOwnWords(t *testing.T) {
+	s := newTestDB(t)
+	agent := seedUser(t, s, "Ava", "ava@example.com", true)
+	desk := seedDeskWithMemberNamed(t, s, agent, "Desk A")
+
+	instructed := seedAgentQueueRunTicket(t, s, 1, "Instructed", seedCategory(t, s, "Words instructed"), domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{
+			Actor:        domain.FormActorAssignee,
+			Instructions: "Rack the switch\nthen label it",
+			Fields:       []domain.FormField{{Key: "rack", Label: "Rack", Kind: domain.FieldShortText}},
+		},
+	}}, 0, "active", &agent)
+	labelled := seedAgentQueueRunTicket(t, s, 2, "Labelled", seedCategory(t, s, "Words labelled"), domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{
+			Actor:  domain.FormActorAssignee,
+			Fields: []domain.FormField{{Key: "asset", Label: "Asset tag", Kind: domain.FieldShortText}},
+		},
+	}}, 0, "active", &agent)
+	claim := seedAgentQueueClaimTicket(t, s, 3, "Claim words", desk, domain.StrategyClaim, 0, 0, "active", nil)
+
+	got, err := newTicketStore(s.db).AgentQueueContext(context.Background(), []int64{instructed, labelled, claim})
+	if err != nil {
+		t.Fatalf("AgentQueueContext: %v", err)
+	}
+	if task := got[instructed].CurrentTask; task != "Rack the switch" {
+		t.Fatalf("instructed task = %q, want the instructions' first line", task)
+	}
+	if task := got[labelled].CurrentTask; task != "Asset tag" {
+		t.Fatalf("labelled task = %q, want the first field's label", task)
+	}
+	if task := got[claim].CurrentTask; task != "" {
+		t.Fatalf("claim task = %q, want empty (the desk states it)", task)
 	}
 }
 

@@ -109,7 +109,10 @@ publica el flujo con el que corren los tickets nuevos.
   rechaza el guardado, mantiene la edición en pantalla y muestra **Otra sesión guardó este flujo
   mientras lo editabas.** con el flujo más reciente en lugar de pisarlo.
 - Todo hallazgo de validación impide guardar, y la barra de guardado los cuenta (**1 problema
-  impide guardar**). Cada hallazgo se muestra en el paso al que pertenece o, cuando no pertenece a
+  impide guardar**). Mientras un hallazgo está en la página, **Guardar** queda inhabilitado: la
+  respuesta repetiría la misma página. Editar el paso al que pertenece el hallazgo lo borra y
+  habilita **Guardar** otra vez, así un guardado rechazado siempre queda a una edición de poder
+  reintentarse. Cada hallazgo se muestra en el paso al que pertenece o, cuando no pertenece a
   ninguno, como un flujo sin ningún paso, en la página: un paso de persona sin instrucciones ni
   campos, un paso de mesa sin mesa, una mesa sin miembros activos, dos campos con la misma clave y
   una selección única con menos de dos opciones.

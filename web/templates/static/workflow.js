@@ -163,11 +163,15 @@
     const bare = !dirty && version === 0;
     if (saveBar)
       saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
-    // Save is the one control the dirty rule gates: a clean editor has nothing to
-    // publish, so pressing it there would create a version identical to the live
-    // one. The two pages that are unsaved on load (a refused save, and a
-    // never-saved category holding a step) keep it reachable.
-    if (saveButton) saveButton.disabled = !dirty;
+    // Save is gated by two rules, in this order (L48). A clean editor has nothing
+    // to publish, so pressing it there would create a version identical to the
+    // live one. And while blocking findings the page ALREADY shows are on it
+    // (the findings a refused save re-rendered), pressing Save only re-renders
+    // the same page. The operator's first edit of the offending step clears that
+    // step's line, and the bar re-enables Save on the same keystroke, so fixing
+    // what the server named is always enough to retry. The refused page stays
+    // DIRTY either way, so the leave guard still protects it.
+    if (saveButton) saveButton.disabled = !dirty || blocked;
     if (saveText) {
       if (blocked) {
         saveText.textContent =
@@ -197,10 +201,10 @@
       caption.htmlFor = `${card.id}-field-${index}-label`;
       caption.textContent = fill(copy.fieldLabelIndex, index);
     }
-    if (kindCaption) {
-      kindCaption.htmlFor = `${card.id}-field-${index}-kind`;
-      kindCaption.textContent = fill(copy.fieldKindIndex, index);
-    }
+    if (kindCaption) kindCaption.htmlFor = `${card.id}-field-${index}-kind`;
+    // The caption reads "Type" for every row; the index stays in the control's
+    // accessible name so a screen reader can still tell the rows apart.
+    if (kind) kind.setAttribute("aria-label", fill(copy.fieldKindIndex, index));
     if (optionsCaption) optionsCaption.htmlFor = `${card.id}-field-${index}-options`;
     if (remove) remove.setAttribute("aria-label", fill(copy.fieldRemoveIndex, index));
   }
@@ -281,11 +285,25 @@
   function clearIssues(card) {
     const error = card.querySelector("[data-workflow-card-error]");
     if (!error) return;
+    // The bar counts FINDINGS, not steps: a card may carry several of them, and
+    // the count drops by every line this card was showing.
+    const cleared = error.children.length || 1;
     error.remove();
     card.classList.remove("has-error");
     card.dataset.issueState = "cleared";
-    issueCount = Math.max(0, issueCount - 1);
+    issueCount = Math.max(0, issueCount - cleared);
     card.querySelector("[data-workflow-toggle]")?.removeAttribute("aria-describedby");
+  }
+
+  // A finding that belongs to no single step (the ending setting, the document
+  // itself) sits in the page banner, and it clears the same way: the browser can
+  // only re-validate on the next save, so the first edit must release the block
+  // instead of pinning Save on a finding the operator is already changing.
+  function clearPageIssues() {
+    if (pageIssues === 0) return;
+    form.querySelector("[data-workflow-page-issues]")?.remove();
+    issueCount = Math.max(0, issueCount - pageIssues);
+    pageIssues = 0;
   }
 
   function cloneFrom(template, replacements = {}) {
@@ -435,6 +453,7 @@
   const onEdit = (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest("[data-workflow-discard]")) return;
+    clearPageIssues();
     const card = target.closest("[data-workflow-card]");
     if (card) clearIssues(card);
     const row = target.closest("[data-workflow-field]");

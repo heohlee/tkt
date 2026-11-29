@@ -389,9 +389,12 @@ func TestCategoryWorkflowBuilder_IssuesWriteNothingAndKeepThePostedDefinition(t 
 		`name="on_finish" value="close" checked`,
 		// The page holds the operator's own refused submission, which the server did
 		// NOT store: it is an unsaved edit from the first paint, so the page says so
-		// and Save stays reachable instead of looking like a clean page.
+		// instead of looking like a clean page. Save is offered but DISABLED while
+		// the finding the page already shows is on it (L48): pressing it there only
+		// re-renders this same page. The browser re-enables it on the first edit of
+		// the offending step.
 		`data-workflow-unsaved="1"`,
-		`data-workflow-save>Save</button>`,
+		`data-workflow-save disabled>Save</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("422 response must contain %q, got: %.3000s", want, body)

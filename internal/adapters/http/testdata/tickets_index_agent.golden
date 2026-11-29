@@ -101,7 +101,7 @@
           </tr>
           <tr class="queue-row" data-href="/tickets/1">
             <td class="num" data-label="ID">TKT-1</td>
-            <td class="cell-title" data-label="Ticket"><a class="queue-title" href="/tickets/1">Login page down</a><span class="queue-requester">Ana Torres</span><span class="agent-task"><span class="agent-task-label">Current task:</span> Restart the printer spooler</span></td>
+            <td class="cell-title" data-label="Ticket"><a class="queue-title" href="/tickets/1">Login page down</a><span class="queue-requester">Ana Torres</span><span class="agent-task">Your step: Restart the printer spooler</span></td>
             <td class="cell-muted agent-desk" data-label="Desk">No desk assigned</td>
             <td class="priority critical" data-label="Priority"><span class="ticket-priority-value">Critical</span></td>
             <td data-label="State"><span class="badge new">New</span></td>
@@ -143,7 +143,7 @@
         <tbody>
           <tr class="queue-row" data-href="/tickets/3">
             <td class="num" data-label="ID">TKT-3</td>
-            <td class="cell-title" data-label="Ticket"><a class="queue-title" href="/tickets/3">Email bounce</a><span class="queue-requester">Ana Torres</span></td>
+            <td class="cell-title" data-label="Ticket"><a class="queue-title" href="/tickets/3">Email bounce</a><span class="queue-requester">Ana Torres</span><span class="agent-task">Waiting for someone in Service desk to take it</span></td>
             <td class="cell-muted agent-desk" data-label="Desk">Service desk</td>
             <td class="priority medium" data-label="Priority"><span class="ticket-priority-value">Medium</span></td>
             <td data-label="State"><span class="badge new">New</span></td>

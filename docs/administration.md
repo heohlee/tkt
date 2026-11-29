@@ -109,10 +109,13 @@ the workflow new tickets run on.
   refuses the save, keeps the edit on screen and shows **Someone else saved this workflow while
   you were editing.** with the latest workflow instead of overwriting it.
 - Every validation finding blocks saving, and the save bar counts them (**1 problem blocks
-  saving**). Each finding is shown on the step it belongs to, or on the page when it does not
-  belong to one step, such as a workflow with no steps: a person step with neither instructions
-  nor a field, a send-to-desk step with no desk, a desk with no active members, two fields with
-  the same key, and a single select with fewer than two options.
+  saving**). While a finding is on the page, **Save** stays unavailable: the answer would repeat
+  the same page. Editing the step that owns the finding clears it and enables **Save** again, so a
+  refused save is always one edit away from being retried. Each finding is shown on the step it
+  belongs to, or on the page when it does not belong to one step, such as a workflow with no
+  steps: a person step with neither instructions nor a field, a send-to-desk step with no desk, a
+  desk with no active members, two fields with the same key, and a single select with fewer than
+  two options.
 - A **Send to a desk** step states each desk's active member count in its picker, and marks a
   desk with none as **no members**, so an unstaffed desk is visible before a save is refused for
   routing to it.

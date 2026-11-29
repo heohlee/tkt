@@ -23,7 +23,8 @@
               hx-target="#ticket-detail"
               hx-swap="outerHTML"
         >
-{{if eq .Kind "form"}}{{range $i, $f := .Fields}}          <div class="field workflow-pending-field">
+{{if eq .Kind "form"}}{{if .Instructions}}          <p class="workflow-pending-instructions">{{.Instructions}}</p>
+{{end}}{{range $i, $f := .Fields}}          <div class="field workflow-pending-field">
             <label for="answer_{{$i}}">{{$f.Label}}</label>
             {{if eq (printf "%s" $f.Kind) "short_text"}}<input
               type="text"

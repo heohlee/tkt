@@ -39,10 +39,13 @@ import {
 } from "./helpers/navigation.js";
 import { applyAssignee, currentAssignee, pickerButton } from "./helpers/ticket.js";
 import {
+  addStepField,
   addWorkflowStep,
   openWorkflowBuilder,
   saveWorkflow,
+  setStepActor,
   setStepDesk,
+  setStepInstructions,
   setStepStrategy,
 } from "./helpers/workflow.js";
 
@@ -1174,6 +1177,86 @@ test.describe("Categories", () => {
     await assertCanonicalScreen(page, {
       viewport: 1280,
       label: "claim from the Steps card",
+      url: page.url(),
+      role: "root",
+      consoleErrors: obs.consoleErrors,
+      pageErrors: obs.pageErrors,
+      failedRequests: obs.failedRequests,
+      failedResponses: obs.failedResponses,
+    });
+  });
+
+  test("a person step's instructions name the step and appear above its fields", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const obs = collectObservability(page);
+    await loginAsSeeded(page);
+    const uniq = Date.now().toString(36).slice(2, 8);
+    const catName = `Instructions ticket ${uniq}`;
+    const catId = await createCategoryInFolder(page, { name: catName });
+
+    // One person step that both instructs and asks for a field: the case where
+    // the card used to hide the instructions behind its canned label (L48). The
+    // requester answers it, and the reader seeds the ticket, so the form is the
+    // reader's own to fill in.
+    await openWorkflowBuilder(page, catId);
+    const step = await addWorkflowStep(page, "form");
+    await setStepActor(step, "requester");
+    await setStepInstructions(step, "Ship the replacement\nKeep the old one for parts");
+    await addStepField(step, { label: "Serial number", required: true });
+    await saveWorkflow(page);
+
+    const ticketId = await createTicketViaUi(page, {
+      title: `Instructions in Steps ${uniq}`,
+      description: "instructions above the fields",
+      category: catName,
+      priority: "medium",
+    });
+    await page.goto(base() + `/tickets/${ticketId}`);
+    const pending = page.locator("#workflow-pending");
+    const current = pending.locator(".workflow-checklist-step.is-current");
+    // The step is named by the FIRST line of its instructions, not by the
+    // canned "answers the form" label.
+    await expect(current.locator(".workflow-checklist-name")).toHaveText("Ship the replacement");
+    await expect(pending).not.toContainText("The requester answers the form");
+    // The whole instruction is the requester's to read, above the field it asks for.
+    const instructions = current.locator(".workflow-pending-instructions");
+    await expect(instructions).toHaveText("Ship the replacement\nKeep the old one for parts");
+    await expect(current.getByLabel("Serial number")).toBeVisible();
+    const order = await current.evaluate((el) => {
+      const text = el.querySelector(".workflow-pending-instructions");
+      const field = el.querySelector(".workflow-pending-field");
+      if (!text || !field) throw new Error("instructions or field missing from the Steps card");
+      return Boolean(text.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(order, "the instructions must come before the fields they introduce").toBe(true);
+
+    // Answering the step ends the run: the finished summary keeps the same name.
+    await assertHtmxSwap(
+      page,
+      async () => {
+        await current.getByLabel("Serial number").fill(`SN-${uniq}`);
+        await current.getByRole("button", { name: "Complete" }).click();
+      },
+      {
+        endpoint: `/tickets/${ticketId}/workflow/steps/1/complete`,
+        method: "POST",
+        expectedStatus: 200,
+        hxTarget: "#ticket-detail",
+      },
+    );
+    const finished = page.locator("#workflow-pending");
+    await expect(finished).toHaveClass(/workflow-pending-finished/);
+    await expect(
+      finished.locator(".workflow-checklist-step.is-done .workflow-checklist-name"),
+    ).toHaveText("Ship the replacement");
+    await expect(finished.locator(".workflow-pending-instructions")).toHaveCount(0);
+
+    await assertCanonicalScreen(page, {
+      viewport: 1280,
+      label: "person step instructions on the ticket",
       url: page.url(),
       role: "root",
       consoleErrors: obs.consoleErrors,

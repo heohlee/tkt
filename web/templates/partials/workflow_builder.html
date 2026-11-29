@@ -32,11 +32,11 @@
         </div>
       </fieldset>
     </section>
-    {{/* Clean page, nothing to publish (S3): a refused submission (422) holds work the server did not store, and a never-saved category is dirty as soon as it holds a step, so Save stays enabled there. An untouched empty builder and a conflict page (which renders the stored version plus a notice) hold nothing to publish, so Save is disabled and the bar states the clean state. An untouched never-saved builder has no version to call saved, so its bar is the EMPTY state: no status text and, by the stylesheet's empty rule, no saved dot (workflow.js follows the same rule live). */}}<div class="workflow-save-bar" data-workflow-save-bar{{if and (not .IssueCount) (not .DirtyOnLoad) (not .VersionNo)}} data-state="empty"{{end}}>
+    {{/* Save is gated by two rules, in this order: nothing to publish (S3), and blocking findings the page already shows (L48). An untouched empty builder and a conflict page (which renders the stored version plus a notice) hold nothing to publish. A refused submission (422) and a never-saved category holding a step are dirty from the first paint -- the work is not stored and the leave guard protects it -- but the findings that refused them are on the page, and pressing Save there only re-renders it. The browser clears a finding with the first edit of the step that owns it and re-enables Save, so the gate never traps the operator. An untouched never-saved builder has no version to call saved, so its bar is the EMPTY state: no status text and, by the stylesheet's empty rule, no saved dot (workflow.js follows the same rule live). */}}<div class="workflow-save-bar" data-workflow-save-bar{{if and (not .IssueCount) (not .DirtyOnLoad) (not .VersionNo)}} data-state="empty"{{end}}>
       <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .DirtyOnLoad}}{{t "workflow.save.dirty"}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{end}}</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
-        <button class="btn primary" type="submit" data-workflow-save{{if not .DirtyOnLoad}} disabled{{end}}>{{t "common.save"}}</button>
+        <button class="btn primary" type="submit" data-workflow-save{{if or (not .DirtyOnLoad) .IssueCount}} disabled{{end}}>{{t "common.save"}}</button>
       </div>
     </div>
     <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
@@ -111,11 +111,11 @@
 {{define "workflow_field_row"}}          <li class="workflow-field-row" data-workflow-field data-field-key="{{.Field.Key}}">
             <div class="workflow-field-cell">
               <label class="visually-hidden" for="{{.ID}}-field-{{.Index}}-label" data-workflow-field-label-caption>{{tf "workflow.editor.field_label_index" (print .Index)}}</label>
-              <input id="{{.ID}}-field-{{.Index}}-label" type="text" value="{{.Field.Label}}" data-workflow-field-label autocomplete="off">
+              <input id="{{.ID}}-field-{{.Index}}-label" type="text" value="{{.Field.Label}}" data-workflow-field-label autocomplete="off" placeholder="{{t "workflow.editor.field_label"}}">
             </div>
             <div class="workflow-field-cell">
-              <label class="visually-hidden" for="{{.ID}}-field-{{.Index}}-kind" data-workflow-field-kind-caption>{{tf "workflow.editor.field_kind_index" (print .Index)}}</label>
-              <select id="{{.ID}}-field-{{.Index}}-kind" data-workflow-field-kind>
+              <label class="workflow-field-caption" for="{{.ID}}-field-{{.Index}}-kind" data-workflow-field-kind-caption aria-hidden="true">{{t "workflow.editor.field_kind"}}</label>
+              <select id="{{.ID}}-field-{{.Index}}-kind" data-workflow-field-kind aria-label="{{tf "workflow.editor.field_kind_index" (print .Index)}}">
                 <option value="short_text"{{if eq .Field.Kind "short_text"}} selected{{end}}>{{t "workflow.editor.kind.short_text"}}</option>
                 <option value="long_text"{{if eq .Field.Kind "long_text"}} selected{{end}}>{{t "workflow.editor.kind.long_text"}}</option>
                 <option value="checkbox"{{if eq .Field.Kind "checkbox"}} selected{{end}}>{{t "workflow.editor.kind.checkbox"}}</option>

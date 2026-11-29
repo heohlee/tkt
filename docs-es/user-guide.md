@@ -120,6 +120,8 @@ con menos tickets abiertos.
 **Pedir a una persona** espera al solicitante o al responsable. Quien tiene que responder ve la
 etiqueta **Es tu turno**, o **Tu mesa** cuando es una toma, y completa el paso en esa tarjeta:
 
+- Las instrucciones del paso aparecen arriba de los campos que pide, y la tarjeta **Pasos** nombra
+  el paso por ellas, así quien tiene que actuar lee qué se espera antes de responder.
 - Ahí aparecen los campos que pide el paso: texto corto, texto largo, una casilla o una opción de
   una lista. Un campo obligatorio no puede quedar vacío. Completalos y elegí **Completar**.
 - Un paso con instrucciones y sin campos es una tarea: leé qué hay que hacer, hacelo y elegí

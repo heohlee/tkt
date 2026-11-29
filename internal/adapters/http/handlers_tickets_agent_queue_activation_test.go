@@ -63,7 +63,9 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 		`<tr class="queue-row" data-href="/tickets/` + strconv.FormatInt(mine.ID, 10) + `">`,
 		`class="queue-title queue-title-changed" href="/tickets/` + strconv.FormatInt(mine.ID, 10) + `">Assigned to Ava</a>`,
 		"Claim me now",
-		`>Current task:</span> handle<`,
+		// The current task reads as the person's own step, in the reader's language
+		// (L48): the internal step kind never reaches the queue.
+		`class="agent-task">Your step: handle</span>`,
 		"No desk assigned",
 		`class="queue-requester">Admin</span>`,
 		`class="badge new"`,

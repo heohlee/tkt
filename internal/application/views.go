@@ -793,3 +793,46 @@ func (t TimelineItem) at() time.Time {
 	}
 	return t.Event.CreatedAt
 }
+
+// PersonStepInstructions answers a person step's own instructions, trimmed, or
+// "" for a step that is not a person step and for one that carries none.
+func PersonStepInstructions(step domain.WorkflowStep) string {
+	if step.Type != domain.StepForm || step.Form == nil {
+		return ""
+	}
+	return strings.TrimSpace(step.Form.Instructions)
+}
+
+// PersonStepHeading answers how a list row names a person step (S4): the first
+// line of its instructions, trimmed. It is "" when the step has no
+// instructions, and the row then states its own canned label instead.
+func PersonStepHeading(step domain.WorkflowStep) string {
+	return FirstLine(PersonStepInstructions(step))
+}
+
+// PersonStepTask answers the current person step in the person's OWN words
+// (L48): the first line of the instructions, or — when the step collects
+// fields without instructions — the first field's label. The queue row renders
+// it inside one catalogue sentence, so nothing here is copy, and a step that
+// asks for nothing yields "".
+func PersonStepTask(step domain.WorkflowStep) string {
+	if heading := PersonStepHeading(step); heading != "" {
+		return heading
+	}
+	if step.Type != domain.StepForm || step.Form == nil || len(step.Form.Fields) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(step.Form.Fields[0].Label)
+}
+
+// FirstLine answers the first non-empty line of s, trimmed, so one authored
+// paragraph can name a step in a row without carrying its whole body. Both
+// surfaces that cut instructions to a heading use it, so they cut identically.
+func FirstLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

@@ -187,6 +187,95 @@ test.describe("Workflow builder", () => {
     );
     await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
     await expect(workflowSaveButton(page)).toHaveText("Save");
+
+    // The gate (L48): the refused page says what blocks it and keeps Save out of
+    // reach, because pressing it would only re-render this same page. The page is
+    // still dirty -- leaving it still asks -- and the first edit of the offending
+    // step clears its finding and hands Save back.
+    await expect(page.locator("[data-workflow-save-state]")).toContainText(
+      "1 problem blocks saving",
+    );
+    await expect(workflowSaveButton(page)).toBeDisabled();
+    await expect(page.locator("[data-workflow-unsaved]")).toHaveAttribute(
+      "data-workflow-unsaved",
+      "1",
+    );
+    await workflowCards(page).nth(1).locator("[data-workflow-remove]").click();
+    await expect(page.locator("[data-workflow-card-error]")).toHaveCount(0);
+    await expect(workflowSaveButton(page)).toBeEnabled();
+
+    // The retry now publishes the repaired definition instead of repeating the page.
+    const retried = await submitWorkflow(page, path);
+    expect(retried).toBe(303);
+    await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Saved");
+  });
+
+  test("the sticky save bar never covers Add step or the last card", async ({ page }) => {
+    test.setTimeout(90_000);
+    // 1280x800 is the short laptop viewport where the bar floats over the tail of
+    // the list, and 390x844 the phone one where it wraps to two lines.
+    await loginAsSeeded(page);
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const categoryID = await createCategoryViaUi(page, unique(`Reserved ${viewport.width}`));
+      await openWorkflowBuilder(page, categoryID);
+      // Enough cards to push the tail below the fold.
+      for (let added = 0; added < 6; added += 1) await addWorkflowStep(page, "form");
+      await expect(workflowCards(page)).toHaveCount(6);
+
+      // The reservation the page owes the bar: the add row and the last card can
+      // always be scrolled clear of it, so a click there is never intercepted.
+      const overlap = await page.evaluate(() => {
+        const bar = document.querySelector(".workflow-save-bar");
+        if (!bar) throw new Error("no save bar at " + window.location.pathname);
+        const barBox = bar.getBoundingClientRect();
+        const targets = [
+          document.querySelector('[data-workflow-add="form"]'),
+          document.querySelector("[data-workflow-steps] > :last-child"),
+        ];
+        return targets.map((target) => {
+          if (!target) throw new Error("missing tail target in the builder");
+          target.scrollIntoView({ block: "end" });
+          const box = target.getBoundingClientRect();
+          const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return {
+            clearsBar: box.bottom <= barBox.top,
+            hitInside: Boolean(at && target.contains(at)),
+          };
+        });
+      });
+      expect(overlap, `tail targets must clear the save bar at ${viewport.width}px`).toEqual([
+        { clearsBar: true, hitInside: true },
+        { clearsBar: true, hitInside: true },
+      ]);
+
+      // Reaching the tail with the KEYBOARD clears the bar too: focusing Add step
+      // scrolls it above the bar, where before the reservation the browser left
+      // it underneath.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator('[data-workflow-add="form"]').focus();
+      const focused = await page.evaluate(() => {
+        const target = document.querySelector('[data-workflow-add="form"]');
+        const bar = document.querySelector(".workflow-save-bar");
+        if (!target || !bar) throw new Error("add step or save bar missing");
+        const box = target.getBoundingClientRect();
+        const barBox = bar.getBoundingClientRect();
+        return { clearsBar: box.bottom <= barBox.top, focused: document.activeElement === target };
+      });
+      expect(focused, `a focused Add step must clear the bar at ${viewport.width}px`).toEqual({
+        clearsBar: true,
+        focused: true,
+      });
+
+      // A real click on Add step appends a card from the TOP of the page too:
+      // the click scrolls it clear of the bar instead of landing on the bar.
+      const addButton = page.locator('[data-workflow-add="form"]');
+      await addButton.click();
+      await expect(workflowCards(page)).toHaveCount(7);
+    }
   });
 
   test("a stale editor is refused and shown the current workflow", async ({ context, page }) => {
@@ -430,6 +519,26 @@ test.describe("Workflow builder", () => {
     const routing = await addWorkflowStep(page, "assign_to_desk");
     await setStepDesk(routing, deskName);
     await saveWorkflow(page);
+
+    // A field row says what each control wants in plain sight (L48): the label
+    // input carries the placeholder, and the kind select a visible caption above
+    // it, both readable on a phone.
+    const fieldRow = workflowCards(page).nth(0).locator("[data-workflow-field]").nth(0);
+    await expect(fieldRow.locator("[data-workflow-field-label]")).toHaveAttribute(
+      "placeholder",
+      "Field label",
+    );
+    const kindCaption = fieldRow.locator("[data-workflow-field-kind-caption]");
+    await expect(kindCaption).toBeVisible();
+    await expect(kindCaption).toHaveText("Type");
+    const captionBox = await kindCaption.boundingBox();
+    expect(captionBox, "the Type caption must occupy its own line").not.toBeNull();
+    expect(captionBox!.height).toBeGreaterThan(8);
+    // The caption is sighted chrome: the control keeps its indexed accessible name.
+    await expect(fieldRow.locator("[data-workflow-field-kind]")).toHaveAttribute(
+      "aria-label",
+      "Field 1 type",
+    );
 
     // One column: the open card's fields stack and the page never scrolls sideways.
     const row = workflowCards(page).nth(0).locator(".workflow-card-row");
