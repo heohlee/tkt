@@ -131,7 +131,10 @@ El resto ve a quién espera el paso: **Pendiente de <nombre>**, **Pendiente de q
 tiene lo dice, en lugar de dejar el ticket trabado en silencio.
 
 Cuando se completa el último paso, el flujo termina como esté configurada su categoría: el ticket
-queda abierto, se marca como **Resuelto** o se **Cierra**.
+queda abierto, se marca como **Resuelto** o se **Cierra**. La tarjeta **Pasos** queda en el ticket
+como un resumen corto de solo lectura de la ejecución — qué era cada paso, quién lo completó y
+cuándo — sin los controles para completar; las respuestas siguen en la actividad. La propiedad
+**Mesa** conserva la última mesa que tomó el ticket.
 
 ## Notificaciones y preferencias
 

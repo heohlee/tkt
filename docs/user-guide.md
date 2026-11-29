@@ -129,7 +129,10 @@ and **Waiting on you** for the person who can act. A step that needs an agent on
 holds says so instead of leaving the ticket stuck silently.
 
 When the last step is done, the workflow ends as its category was set to: the ticket stays open,
-is marked **Resolved**, or is **Closed**.
+is marked **Resolved**, or is **Closed**. The **Steps** card stays on the ticket as a short
+read-only record of the run — what each step was, who completed it and when — with no controls;
+the answers themselves stay in the activity. The **Desk** property keeps the desk that last handled
+the ticket.
 
 ## Notifications and preferences
 

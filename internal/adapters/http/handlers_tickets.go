@@ -2090,6 +2090,12 @@ type detailData struct {
 	// technical cursor.
 	Pending workflowChecklist
 	Claim   workflowClaim
+	// Desk is the Desk property's value (T7, S8): the desk that handled this
+	// ticket — the pending claim's desk, or else the desk of the last routing
+	// step the pinned definition already reached, correlated from its
+	// contextual workflow_assignment audit row. Empty renders the em dash,
+	// which is the honest answer for a ticket no desk ever took.
+	Desk string
 	// SLA is the pre-formatted milestones panel (issue #211), present ONLY for
 	// a non-`user` actor on a ticket with a frozen commitment. A nil panel
 	// hides the section entirely: a requester never receives the projection,
@@ -2325,13 +2331,17 @@ type workflowClaim struct {
 // (issue #438, S4/S7): empty except for the one reader who can complete the
 // current step.
 type workflowChecklist struct {
-	Active  bool
-	Done    int
-	Total   int
-	Percent int
-	CanAct  bool
-	Badge   string
-	Rows    []workflowChecklistRow
+	Active bool
+	// Finished marks the run's own end: the same card renders the pinned
+	// steps as a read-only record, so a completed workflow leaves a summary on
+	// the ticket instead of disappearing with the run (T7, S8).
+	Finished bool
+	Done     int
+	Total    int
+	Percent  int
+	CanAct   bool
+	Badge    string
+	Rows     []workflowChecklistRow
 }
 
 // workflowChecklistRow is one step row. State is done | current | next and
@@ -2421,6 +2431,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	deskNames := map[int64]string{}
 	claim := h.claimFor(r, run, actor, deskNames)
 	pending := h.checklistFor(r, run, actor, view.Ticket, view.AuditEvents, view.AssignedUser, claim, deskNames)
+	desk := h.handledDeskFor(r, view.AuditEvents, claim, deskNames)
 	// Requester-confirmation presentation flags (D7): identity mirror + the
 	// resolved carve-out on the comment form; the services stay the
 	// enforcement points for both.
@@ -2574,6 +2585,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 		CanComment:    canComment,
 		Pending:       pending,
 		Claim:         claim,
+		Desk:          desk,
 		SLA:           slaPanel,
 		RequesterView: actor.Role == domain.RoleUser,
 		BackHref:      listReturnHref(queueOrigin, r.Host),
@@ -2593,9 +2605,13 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 // one row per pinned step, reader-facing names, the completed rows attributed
 // from the append-only audit trail by the sealed step index, the current row
 // with its control, and the pending rows labelled honestly. It returns
-// Active=false (no checklist) for legacy unpinned tickets and
-// non-active/completed runs, so the Timeline omits it exactly as before. The
-// persisted actor predicate decides CanAct: manual_task/form[assignee] require
+// Active=false (no checklist) for legacy unpinned tickets and absent runs, so
+// the Timeline omits it exactly as before. A COMPLETED run
+// keeps the same card as a read-only summary instead (T7, S8): Finished=true,
+// every authored step done with the actor and instant its completion audit
+// sealed, and no control at all — the answers they left already live in the
+// timeline, so the summary only says what happened. The
+// persisted actor predicate decides CanAct: form[assignee] requires
 // the current assignee, form[requester] the ticket requester, and a claim is
 // server-enforced on submit (membership is rechecked by the unit of work).
 // Automatic steps (least_loaded and the resolve/close terminal steps) render
@@ -2603,11 +2619,15 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 // caller's shared per-render desk cache, so a desk is named once for the whole
 // detail, and claim is the SAME projection the Assignment panel renders.
 func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.WorkflowExecutionSnapshot, actor domain.User, t *domain.Ticket, events []domain.AuditEvent, assignee *domain.User, claim workflowClaim, deskNames map[int64]string) workflowChecklist {
-	if snap == nil || snap.Run == nil || snap.Run.Status != "active" {
+	if snap == nil || snap.Run == nil {
 		return workflowChecklist{}
 	}
+	finished := snap.Run.Status == "completed"
 	cur := snap.Run.CurrentStepIndex
-	if cur < 0 || cur >= len(snap.Workflow) {
+	if !finished && (snap.Run.Status != "active" || cur < 0 || cur >= len(snap.Workflow)) {
+		return workflowChecklist{}
+	}
+	if len(snap.Workflow) == 0 {
 		return workflowChecklist{}
 	}
 	tr := i18n.New(requestLocale(r))
@@ -2621,7 +2641,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		}
 		row.Name = checklistStepName(tr, step, desk)
 		switch {
-		case i < cur:
+		case finished || i < cur:
 			row.State, row.Glyph = "done", "✓"
 			if ev, ok := completions[i]; ok {
 				row.Completed = true
@@ -2644,9 +2664,19 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		rows = append(rows, row)
 	}
 	total := len(snap.Workflow)
-	percent := 0
-	if total > 0 {
-		percent = (100*cur + total/2) / total
+	progress := cur
+	if finished {
+		progress = total
+	}
+	percent := (100*progress + total/2) / total
+	if finished {
+		return workflowChecklist{
+			Finished: true,
+			Done:     total,
+			Total:    total,
+			Percent:  percent,
+			Rows:     rows,
+		}
 	}
 	// S4/S7: the card is badged only for the actor who can complete the
 	// current step, and the badge names what the step asks of them — a claim is
@@ -2822,10 +2852,21 @@ func (h *TicketHandlers) fillChecklistCurrent(tr i18n.Translator, row *workflowC
 // caller: a Steps row says "the desk" while the Assignment panel says
 // "Unknown desk", exactly as each did before they shared this read.
 func (h *TicketHandlers) deskNameFor(r *http.Request, step domain.WorkflowStep, cache map[int64]string) (string, bool) {
-	if step.AssignToDesk == nil || h.desks == nil {
+	if step.AssignToDesk == nil {
 		return "", false
 	}
-	id := step.AssignToDesk.DeskID
+	return h.deskNameByID(r, step.AssignToDesk.DeskID, cache)
+}
+
+// deskNameByID is the single desk read behind every desk label of one detail
+// render: the Steps rows, the claim projection and the Desk property all name a
+// desk through the caller's shared cache, so a desk is read at most once per
+// page and the three can never disagree. ok is false for a nil desk service and
+// for a missing or unreadable desk.
+func (h *TicketHandlers) deskNameByID(r *http.Request, id int64, cache map[int64]string) (string, bool) {
+	if h.desks == nil {
+		return "", false
+	}
 	if name, seen := cache[id]; seen {
 		return name, name != ""
 	}
@@ -2835,6 +2876,37 @@ func (h *TicketHandlers) deskNameFor(r *http.Request, step domain.WorkflowStep, 
 	}
 	cache[id] = name
 	return name, name != ""
+}
+
+// handledDeskFor names the desk that handled this ticket for the Desk property
+// (T7, S8): the desk of the pending claim, else the desk of the last routing
+// step the pinned definition reached, read from its contextual
+// workflow_assignment audit row — the one row that carries the desk
+// (domain/audit.go), written by both a claim and the automatic least-loaded
+// route. It answers "" when no desk fact exists, so the property keeps its em
+// dash instead of inventing one, and it derives every fact from data the detail
+// already read. A desk the session can no longer read degrades to the shared
+// "unknown desk" wording, exactly like the claim projection.
+func (h *TicketHandlers) handledDeskFor(r *http.Request, events []domain.AuditEvent, claim workflowClaim, deskNames map[int64]string) string {
+	if claim.Active {
+		return claim.DeskName
+	}
+	var deskID int64
+	found := false
+	// The trail is created_at ASC, so the last contextual assignment it carries
+	// is the latest desk this ticket was routed through.
+	for _, ev := range events {
+		if ev.Action == domain.ActionWorkflowAssignment && ev.DeskID != nil {
+			deskID, found = *ev.DeskID, true
+		}
+	}
+	if !found {
+		return ""
+	}
+	if name, ok := h.deskNameByID(r, deskID, deskNames); ok {
+		return name
+	}
+	return i18n.T(requestLocale(r), "tickets.degrade.unknown_desk")
 }
 
 // deskLabel names a routing step's desk for the reader, degrading to "the desk"

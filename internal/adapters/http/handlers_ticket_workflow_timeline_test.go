@@ -511,8 +511,13 @@ func TestWorkflowStepsClaimRouteKeepsOutcomeAndRejectsInput(t *testing.T) {
 		t.Errorf("a claimed ticket must leave the claimable set, got %d", claimable)
 	}
 	claimedBody := claimed.Body.String()
-	if strings.Contains(claimedBody, `id="workflow-pending"`) {
-		t.Errorf("the completed claim must drop the Steps card, got: %.600s", claimedBody)
+	// T7, S8: the finished run keeps its steps as a read-only summary, and the
+	// claim control goes with the run.
+	if !strings.Contains(claimedBody, `id="workflow-pending"`) || !strings.Contains(claimedBody, "workflow-pending-finished") {
+		t.Errorf("the completed claim must keep the steps as a finished summary, got: %.600s", claimedBody)
+	}
+	if strings.Contains(claimedBody, `action="`+path+`"`) || strings.Contains(claimedBody, `hx-post="`+path+`"`) {
+		t.Errorf("the completed claim must drop its claim control, got: %.600s", claimedBody)
 	}
 	if !strings.Contains(claimedBody, "assigned the ticket to <strong>Admin</strong> at <strong>Network</strong>") {
 		t.Errorf("the claim must keep its exact assignment line, got: %.600s", claimedBody)

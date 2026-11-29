@@ -258,12 +258,19 @@ func TestCompleteWorkflow_CarriesNoSaveFeedback(t *testing.T) {
 }
 
 // assertCompletedInPlace proves the completed step is visible in the
-// re-rendered detail: the pending checklist is gone and the timeline carries
-// the completion entry.
+// re-rendered detail: the checklist stays in place as the read-only summary of
+// the finished run (T7, S8) with no control left on it, and the timeline
+// carries the completion entry.
 func assertCompletedInPlace(t *testing.T, body string) {
 	t.Helper()
-	if strings.Contains(body, `id="workflow-pending"`) {
-		t.Errorf("completed response must drop the pending checklist in place, got: %.500s", body)
+	if !strings.Contains(body, `id="workflow-pending"`) {
+		t.Errorf("completed response must keep the steps summary in place, got: %.500s", body)
+	}
+	if !strings.Contains(body, "workflow-pending-finished") {
+		t.Errorf("completed response must render the finished steps summary, got: %.500s", body)
+	}
+	if strings.Contains(body, `/workflow/steps/`) {
+		t.Errorf("the finished summary must carry no completion control, got: %.700s", body)
 	}
 	if !strings.Contains(body, "submitted work details") {
 		t.Errorf("completed response must show the completion entry in place, got: %.500s", body)
@@ -783,5 +790,125 @@ func TestTicketWorkflow_RequiredAnswerErrorNamesTheLabel(t *testing.T) {
 		if strings.Contains(body, gone) {
 			t.Errorf("the 422 must not render %q, got: %.1200s", gone, body)
 		}
+	}
+}
+
+// TestTicketWorkflow_CompletedRunKeepsStepSummaryAndLastDesk (T7, S8): when the
+// run ends, the Steps card must not vanish with it. The ticket keeps a compact,
+// read-only record of the steps that ran — what each step was, who completed it
+// and when, with the answers already in the timeline — and the Desk property
+// keeps the desk that handled the ticket instead of falling back to "—".
+func TestTicketWorkflow_CompletedRunKeepsStepSummaryAndLastDesk(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Completed summary")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}},
+		personStep("Rack the switch"),
+	}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "completed summary", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	path := "/tickets/" + itoa(tkt.ID) + "/workflow/steps/"
+
+	// The claim moves the ticket to the acting administrator, who then completes
+	// the person step: the last authored step ends the run and resolves it.
+	if rec := h.postForm(t, path+"1/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("claim completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if rec := h.postForm(t, path+"2/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("person completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	rec := h.get(t, "/tickets/"+itoa(tkt.ID), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// The summary renders as its own compact, read-only state of the same card.
+	if !strings.Contains(body, `class="timeline-entry workflow-pending workflow-pending-finished"`) {
+		t.Errorf("the completed run must keep a read-only steps summary, got: %.2000s", body)
+	}
+	for _, want := range []string{
+		`workflow-checklist-count">2 of 2 done</span>`,
+		`<span class="workflow-checklist-name">A member of Network takes it</span>`,
+		`<span class="workflow-checklist-name">Rack the switch</span>`,
+		// Who completed each step, from the sealed audit trail.
+		`<span class="workflow-checklist-meta">Admin · <time datetime=`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the completed summary must contain %q, got: %.3000s", want, body)
+		}
+	}
+	// Read-only: no completion control survives the end of the run.
+	if strings.Contains(body, `action="`+path) || strings.Contains(body, `hx-post="`+path) {
+		t.Errorf("the completed summary must carry no completion control: %.3000s", body)
+	}
+
+	// The Desk property keeps the desk that handled the ticket.
+	if !strings.Contains(body, `<span class="prop-value">Network</span>`) {
+		t.Errorf("the Desk property must keep the last handling desk, got: %.1200s", body)
+	}
+	if strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a ticket that reached a desk must not render the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketWorkflow_CompletedRunWithoutRoutingKeepsEmptyDesk (T7, S8): a
+// workflow that never routes to a desk leaves no desk fact behind, and the Desk
+// property keeps saying "—" rather than inventing one.
+func TestTicketWorkflow_CompletedRunWithoutRoutingKeepsEmptyDesk(t *testing.T) {
+	h := newHarness(t)
+	cat, err := h.categories.Create(t.Context(), "No routing")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep("Sort the paperwork")}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "no routing", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	// The person step belongs to the assignee, so the ticket needs one.
+	h.assignTicket(t, tkt.ID, h.admin.ID)
+	if rec := h.postForm(t, "/tickets/"+itoa(tkt.ID)+"/workflow/steps/1/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("person completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	body := h.get(t, "/tickets/"+itoa(tkt.ID), false).Body.String()
+	if !strings.Contains(body, `workflow-checklist-count">1 of 1 done</span>`) {
+		t.Errorf("the completed summary must state the finished count, got: %.2000s", body)
+	}
+	if !strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a workflow with no routing step must keep the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketWorkflow_PendingClaimKeepsDeskProperty pins the Desk property the
+// change must preserve: while a claim is still pending, every reader keeps
+// seeing the desk that is holding the ticket, with no empty value anywhere.
+func TestTicketWorkflow_PendingClaimKeepsDeskProperty(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Pending claim")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}},
+		personStep("Rack the switch"),
+	}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "pending claim desk", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+
+	body := h.get(t, "/tickets/"+itoa(tkt.ID), false).Body.String()
+	if !strings.Contains(body, `<span class="prop-value">Network</span>`) {
+		t.Errorf("a pending claim must keep the Desk property on its desk, got: %.1200s", body)
+	}
+	if strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a ticket held by a desk must not render the empty Desk value: %.1200s", body)
 	}
 }
