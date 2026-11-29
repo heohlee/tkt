@@ -1284,6 +1284,7 @@
   "tickets.list.user_no_match": "No requests match your search",
   "tickets.new.back": "Back to queue",
   "tickets.new.title": "New ticket",
+  "tickets.pending.choose": "Choose…",
   "tickets.pending.complete": "Complete",
   "tickets.pending.done_of": "%d of %d done",
   "tickets.pending.done_of_one": "%d of %d done",

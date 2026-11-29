@@ -9,6 +9,7 @@ import (
 
 	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
+	"github.com/heohlee/tkt/internal/i18n"
 )
 
 func wf(s ...domain.WorkflowStep) domain.WorkflowDefinition { return s }
@@ -270,4 +271,50 @@ func TestWorkflowRunner_FormDecoding(t *testing.T) {
 			t.Fatalf("pinned")
 		}
 	})
+}
+
+// TestWorkflowRunner_RequiredAnswerNamesTheLabelAndTheStep pins the message the
+// operator reads when a required answer is missing (L24): it names the field by
+// its label and the step the operator is standing on, never the field's
+// zero-based position inside that step or its internal key. The summary of the
+// error is the English wording the API returns, and the catalogue key plus its
+// args are what a localized surface renders.
+func TestWorkflowRunner_RequiredAnswerNamesTheLabelAndTheStep(t *testing.T) {
+	r := application.NewWorkflowRunner(fixedClock())
+	// The field sits at position 0 INSIDE a step that is the SECOND step, so a
+	// field-indexed message and a step-indexed one cannot be confused.
+	for _, tc := range []struct {
+		name  string
+		field domain.FormField
+	}{
+		{"short text", domain.FormField{Key: "field_0", Label: "Short summary", Kind: domain.FieldShortText, Required: true}},
+		{"single select", domain.FormField{Key: "field_0", Label: "Region", Kind: domain.FieldSingleSelect, Required: true, Options: []string{"EU", "US"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := wf(claim(1), fm(domain.FormActorRequester, tc.field))
+			_, err := r.PlanComplete(context.Background(), snap(domain.StateNew, 1, def), application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 2})
+			var v *domain.ValidationError
+			if !errors.As(err, &v) {
+				t.Fatalf("a missing required answer must reject, got %#v", err)
+			}
+			want := "Step 2: " + tc.field.Label + " is required"
+			if v.Key != "error.answers.required" {
+				t.Errorf("required answer key = %q, want error.answers.required", v.Key)
+			}
+			if v.Message != want {
+				t.Errorf("required answer message = %q, want %q", v.Message, want)
+			}
+			if len(v.Args) != 2 || v.Args[0] != 2 || v.Args[1] != tc.field.Label {
+				t.Errorf("required answer args = %#v, want the step number 2 and the label %q", v.Args, tc.field.Label)
+			}
+			// The field key stays the anchoring identity for anything that needs to
+			// point at the control; it is simply never the sentence.
+			if v.Field != tc.field.Key {
+				t.Errorf("required answer field = %q, want the anchoring key %q", v.Field, tc.field.Key)
+			}
+			if got := i18n.New(i18n.Spanish).Tf(v.Key, v.Args...); got != "Paso 2: "+tc.field.Label+" es obligatorio" {
+				t.Errorf("localized required answer = %q, want the label in the Spanish sentence", got)
+			}
+		})
+	}
 }

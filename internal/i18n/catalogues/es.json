@@ -1284,6 +1284,7 @@
   "tickets.list.user_no_match": "Ningún ticket coincide con tu búsqueda",
   "tickets.new.back": "Volver a la cola",
   "tickets.new.title": "Nuevo ticket",
+  "tickets.pending.choose": "Elige…",
   "tickets.pending.complete": "Completar",
   "tickets.pending.done_of": "%d de %d completados",
   "tickets.pending.done_of_one": "%d de %d completado",

@@ -733,3 +733,55 @@ func auditCount(t *testing.T, h *harness, ticketID int64) int64 {
 	t.Helper()
 	return scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM audit_events WHERE ticket_id=?", ticketID)
 }
+
+// TestTicketWorkflow_RequiredAnswerErrorNamesTheLabel proves the 422 body of a
+// completion that leaves a required answer empty names the operator's field by
+// its LABEL and the STEP they are on (L24). The field sits at position 0 inside
+// the SECOND step, so the old field-indexed sentence ("Step 1: field_0 is
+// required") is not confusable with the expected one, and the internal key never
+// reaches the operator.
+func TestTicketWorkflow_RequiredAnswerErrorNamesTheLabel(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Required label detail")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:  domain.FormActorRequester,
+			Fields: []domain.FormField{{Key: "topic", Label: "Topic", Kind: domain.FieldShortText}},
+		}},
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:  domain.FormActorRequester,
+			Fields: []domain.FormField{{Key: "field_0", Label: "Short summary", Kind: domain.FieldShortText, Required: true}},
+		}},
+	})
+	requester := seedUserRole(t, h.store, "Requester Lía", "lia@tkt.test", domain.RoleUser)
+	ticket, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
+		Title: "required label", Description: "d", CategoryID: category.ID, Priority: domain.PriorityMedium,
+	})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+	id := strconv.FormatInt(ticket.ID, 10)
+	session := h.sessionFor(t, requester.ID)
+
+	first := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{"answer_0": {"printer"}}, session)
+	if first.Code != http.StatusOK {
+		t.Fatalf("step 1 completion = %d, want 200 (body %.300s)", first.Code, first.Body.String())
+	}
+
+	rec := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/2/complete", url.Values{}, session)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("missing required answer = %d, want 422 (body %.300s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Step 2: Short summary is required") {
+		t.Errorf("the 422 must name the field label and the step, got: %.1200s", body)
+	}
+	for _, gone := range []string{"field_0 is required", "Step 1: Short summary"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the 422 must not render %q, got: %.1200s", gone, body)
+		}
+	}
+}

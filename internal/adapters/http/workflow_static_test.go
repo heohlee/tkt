@@ -118,7 +118,8 @@ func TestWorkflowAssetGuardsUnsavedEdits(t *testing.T) {
 		"const guardActive = () => isDirty()",
 		// Clean and never saved is the EMPTY builder: it has no version to call
 		// saved, so the bar carries no status text at all.
-		`saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : version > 0 ? copy.saved : ""`,
+		`saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved`,
+		`const bare = !dirty && version === 0`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the unsaved-edit guard must keep %q", want)
@@ -157,7 +158,10 @@ func TestWorkflowAssetFollowsTheFieldsAndTheSaveState(t *testing.T) {
 		// Clean and never saved is the EMPTY builder: it has no version to call
 		// saved, so the bar carries no status text at all. Removing the last step
 		// of a never-saved builder lands back here with no reload.
-		`saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : version > 0 ? copy.saved : ""`,
+		`saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved`,
+		// The bar's state follows the same rule: the empty state has no saved dot
+		// to show, and no reload is needed to reach it.
+		`saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the live builder state must keep %q, got: %.2000s", want, body)

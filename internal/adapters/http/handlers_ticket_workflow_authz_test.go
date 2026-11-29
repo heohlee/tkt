@@ -284,8 +284,9 @@ func TestTicketWorkflow_Authz_XSSAnswerStoredTypedRenderedEscaped(t *testing.T) 
 }
 
 // TestTicketWorkflow_Authz_PlainEnglishPerStepError proves a required-field
-// omission surfaces as plain per-step English ('Step 1: host is required'),
-// not a technical/internal message.
+// omission surfaces as plain per-step English ('Step 1: Host is required') that
+// names the field by its label, not a technical/internal message and not the
+// field's key.
 func TestTicketWorkflow_Authz_PlainEnglishPerStepError(t *testing.T) {
 	h := newHarness(t)
 	cat, err := h.categories.Create(t.Context(), "PlainMsg")
@@ -309,8 +310,11 @@ func TestTicketWorkflow_Authz_PlainEnglishPerStepError(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422 (body %.200s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Step 1: host is required") {
-		t.Errorf("422 must carry plain per-step English 'Step 1: host is required', body: %.300s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "Step 1: Host is required") {
+		t.Errorf("422 must carry plain per-step English 'Step 1: Host is required', body: %.300s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "host is required") {
+		t.Errorf("422 must not name the internal field key, body: %.300s", rec.Body.String())
 	}
 }
 

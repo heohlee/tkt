@@ -902,6 +902,7 @@
   .workflow-save-bar{position:sticky;bottom:16px;z-index:30;display:flex;align-items:center;gap:16px;padding:10px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--card);box-shadow:var(--elevation-raised)}
   .workflow-save-state{display:flex;align-items:center;gap:8px;flex:1;min-width:0;margin:0;color:var(--green);font-size:12px;font-weight:500;overflow-wrap:anywhere}
   .workflow-save-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--green)}
+  .workflow-save-bar[data-state=empty] .workflow-save-dot{display:none}
   .workflow-save-bar[data-state=dirty] .workflow-save-state{color:var(--amber)}
   .workflow-save-bar[data-state=dirty] .workflow-save-dot{background:var(--amber)}
   .workflow-save-bar[data-state=blocked] .workflow-save-state{color:var(--red)}

@@ -154,7 +154,11 @@
     definitionInput.value = definition;
     const dirty = isDirty();
     const blocked = issueCount > 0;
-    if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : "saved";
+    // Clean and never saved is the EMPTY builder: nothing is stored and nothing
+    // is pending, so the bar has no version to call saved — no status text and no
+    // saved dot. Removing the last step of a never-saved builder lands back here.
+    const bare = !dirty && version === 0;
+    if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
     // Save is the one control the dirty rule gates: a clean editor has nothing to
     // publish, so pressing it there would create a version identical to the live
     // one. The two pages that are unsaved on load (a refused save, and a
@@ -166,11 +170,8 @@
           issueCount === 1 ? copy.blockedOne || "" : fill(copy.blockedOther, issueCount);
       } else {
         // The clean state names the outcome only: the header already states the
-        // live version, so the save bar never repeats the number. A never-saved
-        // builder with no steps states nothing at all: the header already says no
-        // version is saved, so a bar claiming "Saved" would contradict it. That is
-        // also where removing the last step of a never-saved builder lands.
-        saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : version > 0 ? copy.saved : "";
+        // live version, so the save bar never repeats the number.
+        saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved;
       }
     }
     if (emptyNote) emptyNote.hidden = cards().length > 0;

@@ -842,6 +842,9 @@ func TestCategoryWorkflowBuilder_DragAndKeyboardControlsCSS(t *testing.T) {
 		{"the open card is marked", ".workflow-step-card.is-open{", "box-shadow:0 0 0 3px var(--accent-soft)"},
 		{"the summary wraps rather than clips", ".workflow-step-summary{", "overflow-wrap:anywhere"},
 		{"the save bar stays in reach", ".workflow-save-bar{", "position:sticky"},
+		// The empty (clean, never saved) bar has no version to call saved, so it
+		// shows no saved dot beside its empty status text.
+		{"the empty save bar shows no dot", ".workflow-save-bar[data-state=empty] .workflow-save-dot{", "display:none"},
 	} {
 		if !cssRuleDeclares(style, tc.sel, tc.decl) {
 			t.Errorf("%s: %s must declare %s", tc.name, tc.sel, tc.decl)

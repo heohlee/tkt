@@ -41,7 +41,7 @@
               value="on"{{if $f.Required}} required{{end}}
             />
             {{else}}<select id="answer_{{$i}}" name="answer_{{$i}}"{{if $f.Required}} required{{end}}>
-              <option value=""></option>
+              <option value="" selected hidden{{if $f.Required}} disabled{{end}}>{{t "tickets.pending.choose"}}</option>
               {{range $f.Options}}
               <option value="{{.}}">{{.}}</option>
               {{end}}</select

@@ -596,9 +596,21 @@ func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
 		// The bar states NOTHING here: the header already says no version is
 		// saved, so a clean bar claiming "Saved" would contradict it.
 		`data-workflow-save-text></span>`,
+		// Nothing is stored and nothing is pending, so the bar is in the EMPTY
+		// state: it has no version to call saved, and therefore no saved dot
+		// either (the stateful dot is styled away by the stylesheet).
+		`data-workflow-save-bar data-state="empty">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the empty builder must contain %q, got: %.2000s", want, body)
+		}
+	}
+	// A saved builder states the clean SAVED state instead, so the empty state is
+	// only ever the never-saved one.
+	saved := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	for _, gone := range []string{`data-state="empty"`} {
+		if strings.Contains(saved, gone) {
+			t.Errorf("a saved builder is not the empty state, found %q, got: %.2000s", gone, saved)
 		}
 	}
 	// An empty never-saved builder holds no edit, so the save bar must not claim
