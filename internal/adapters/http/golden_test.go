@@ -441,7 +441,7 @@ func TestGoldenTicketsIndexAgent(t *testing.T) {
 	data.Tickets[1].RequesterName = "Ana Torres"
 	data.Assigned = ticketListData{Tickets: []ticketRow{
 		{Ticket: data.Tickets[0].Ticket, Context: application.AgentTicketRowContext{DeskName: "Service desk"}, SLA: data.Tickets[0].SLA},
-		{Ticket: data.Tickets[1].Ticket, Context: application.AgentTicketRowContext{CurrentTask: "Restart the printer spooler"}, SLA: data.Tickets[1].SLA},
+		{Ticket: data.Tickets[1].Ticket, Context: application.AgentTicketRowContext{CurrentStepKind: application.AgentStepPerson, CurrentTask: "Restart the printer spooler"}, SLA: data.Tickets[1].SLA},
 	}, Total: 2, Page: 1, Pages: 1, Now: goldenT1.Add(2 * time.Hour)}
 	// The finished half of the personal queue (issue #410, S4): its own count,
 	// its own rows, collapsed until asked for.
@@ -451,7 +451,7 @@ func TestGoldenTicketsIndexAgent(t *testing.T) {
 	}}, Total: 1, Page: 1, Pages: 1, Now: goldenT1.Add(2 * time.Hour)}
 	data.Claimable = ticketListData{Tickets: []ticketRow{{
 		Ticket:  domain.Ticket{ID: 3, Number: 3, Title: "Email bounce", RequesterName: "Ana Torres", State: domain.StateNew, Priority: domain.PriorityMedium, CreatedAt: goldenT1, UpdatedAt: goldenT1},
-		Context: application.AgentTicketRowContext{DeskName: "Service desk", Position: intPtr(1)},
+		Context: application.AgentTicketRowContext{DeskName: "Service desk", CurrentStepKind: application.AgentStepClaim, Position: intPtr(1)},
 		SLA:     &slaRow{State: domain.SLAOnTrack},
 	}}, Total: 1, Page: 1, Pages: 1, Now: goldenT1.Add(2 * time.Hour)}
 	data.Total = 4

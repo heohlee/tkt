@@ -82,8 +82,10 @@ func agentQueueContext(ctx context.Context, db *sql.DB, ticketIDs []int64) (map[
 
 // resolveAgentQueueRow applies the read-model rules to one row's gathered
 // facts:
-//   - CurrentTask only for an ACTIVE run with a valid cursor and a resolvable
+//   - CurrentStepKind for an ACTIVE run with a valid cursor and a resolvable
 //     pinned step (parse failures fail closed, matching the run store);
+//   - CurrentTask only for that step being a person step; a claim step's task
+//     belongs to its desk, so the row states the kind instead;
 //   - Position only when that exact current step is assign_to_desk[claim] on
 //     a currently unassigned ticket;
 //   - DeskName for an assigned ticket from the latest surviving desk-bearing
@@ -100,6 +102,7 @@ func resolveAgentQueueRow(userID sql.NullInt64, status sql.NullString, cursor sq
 		i := int(cursor.Int64)
 		if i >= 0 && i < len(definition) {
 			step := definition[i]
+			row.CurrentStepKind = application.AgentStepKindOf(step)
 			row.CurrentTask = agentTaskText(step)
 			if !assigned && step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil && step.AssignToDesk.Strategy == domain.StrategyClaim {
 				if claimDesk.Valid {

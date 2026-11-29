@@ -810,6 +810,21 @@ func PersonStepHeading(step domain.WorkflowStep) string {
 	return FirstLine(PersonStepInstructions(step))
 }
 
+// AgentStepKindOf answers which kind of step an active run's current pinned
+// step is, for the queue row's task line: a person step (stated in its own
+// words), a claim step (waiting for someone in a desk to take the ticket), or
+// none (an automatic step, an ending step, or a step of unknown type).
+func AgentStepKindOf(step domain.WorkflowStep) AgentStepKind {
+	switch {
+	case step.Type == domain.StepForm:
+		return AgentStepPerson
+	case step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil && step.AssignToDesk.Strategy == domain.StrategyClaim:
+		return AgentStepClaim
+	default:
+		return AgentStepNone
+	}
+}
+
 // PersonStepTask answers the current person step in the person's OWN words
 // (L48): the first line of the instructions, or — when the step collects
 // fields without instructions — the first field's label. The queue row renders

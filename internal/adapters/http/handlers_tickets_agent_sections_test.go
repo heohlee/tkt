@@ -53,6 +53,15 @@ func between(t *testing.T, body, from, to string) string {
 	return rest[:end]
 }
 
+// assignedRow returns one row of the "Assigned to me" section, from its title
+// link up to its closing </tr>, so a test asserts what that row ALONE states
+// without matching another section's row. A missing row fails the test.
+func assignedRow(t *testing.T, body string, id int, title string) string {
+	t.Helper()
+	section := between(t, body, `id="assigned-tickets-title"`, `id="claimable-tickets-title"`)
+	return between(t, section, `href="/tickets/`+strconv.Itoa(id)+`">`+title+`</a>`, "</tr>")
+}
+
 func TestTicketsIndexAgentSplitsOpenFromDoneSections(t *testing.T) {
 	h := newHarness(t)
 	agent := seedUserRole(t, h.store, "Ava", "ava-sections@example.com", domain.RoleAgent)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
 )
 
@@ -118,6 +119,59 @@ func TestAgentQueueContextAssignedWithoutDeskAuditEmpty(t *testing.T) {
 	}
 	if row.Position != nil {
 		t.Fatalf("assigned row must carry no claim position, got %d", *row.Position)
+	}
+}
+
+// TestAgentQueueContextStatesTheClaimStepKind locks T11b (L49, S4/S8): a ticket
+// whose active run waits on a claim step is waiting for someone in that desk to
+// take it, so the row states the current step's KIND and the queue can say so
+// even for an ASSIGNED ticket — which carries no person words and, by design,
+// no claim position. A person step states "person"; an automatic step and every
+// run that is not active state "none".
+func TestAgentQueueContextStatesTheClaimStepKind(t *testing.T) {
+	s := newTestDB(t)
+	agent := seedUser(t, s, "Ava", "ava@example.com", true)
+	desk := seedDeskWithMemberNamed(t, s, agent, "Desk A")
+
+	// Assigned after a claim step: the run still waits on the claim.
+	assignedAtClaim := seedAgentQueueClaimTicket(t, s, 1, "Assigned at claim", desk, domain.StrategyClaim, 0, 0, "active", &agent)
+	seedAgentQueueDeskAudit(t, s, assignedAtClaim, desk)
+	unassignedClaim := seedAgentQueueClaimTicket(t, s, 2, "Unassigned claim", desk, domain.StrategyClaim, 0, 0, "active", nil)
+	person := seedAgentQueueRunTicket(t, s, 3, "Person step", seedCategory(t, s, "Kind person"), domain.WorkflowDefinition{personStep("do the thing")}, 0, "active", &agent)
+	automatic := seedAgentQueueClaimTicket(t, s, 4, "Least loaded", desk, domain.StrategyLeastLoaded, 0, 0, "active", nil)
+	completed := seedAgentQueueClaimTicket(t, s, 5, "Completed run", desk, domain.StrategyClaim, 0, 0, "active", nil)
+	if _, err := s.db.ExecContext(context.Background(), `UPDATE ticket_workflow_runs SET status = 'completed', completed_at = ? WHERE ticket_id = ?`, formatTime(testClock), completed); err != nil {
+		t.Fatalf("complete run: %v", err)
+	}
+	noRun := seedAgentQueueClaimTicket(t, s, 6, "No run", desk, domain.StrategyClaim, 0, 0, "active", nil)
+	if _, err := s.db.ExecContext(context.Background(), `DELETE FROM ticket_workflow_runs WHERE ticket_id = ?`, noRun); err != nil {
+		t.Fatalf("delete run: %v", err)
+	}
+
+	got, err := newTicketStore(s.db).AgentQueueContext(context.Background(), []int64{assignedAtClaim, unassignedClaim, person, automatic, completed, noRun})
+	if err != nil {
+		t.Fatalf("AgentQueueContext: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		ticket int64
+		want   application.AgentStepKind
+	}{
+		{"assigned at a claim step", assignedAtClaim, application.AgentStepClaim},
+		{"unassigned at a claim step", unassignedClaim, application.AgentStepClaim},
+		{"person step", person, application.AgentStepPerson},
+		{"automatic step", automatic, application.AgentStepNone},
+		{"completed run", completed, application.AgentStepNone},
+		{"missing run", noRun, application.AgentStepNone},
+	} {
+		if kind := got[tc.ticket].CurrentStepKind; kind != tc.want {
+			t.Errorf("%s: current step kind = %q, want %q", tc.name, kind, tc.want)
+		}
+	}
+	// The assigned claim row states the desk, and still no person words and no
+	// claim position: the sentence around the kind comes from the catalogue.
+	if row := got[assignedAtClaim]; row.DeskName != "Desk A" || row.CurrentTask != "" || row.Position != nil {
+		t.Fatalf("assigned claim row = %+v, want the audit desk, no task text and no claim position", row)
 	}
 }
 

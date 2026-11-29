@@ -320,12 +320,30 @@ type SearchStore interface {
 	SearchCount(ctx context.Context, q TicketQuery) (int, error)
 }
 
+// AgentStepKind names the KIND of the pinned step an active run currently
+// waits on, so a queue row can state what the ticket waits for without
+// inventing task text. It is language-neutral: every sentence around it comes
+// from the catalogue.
+type AgentStepKind string
+
+const (
+	// AgentStepNone is a run that is not active or whose current step asks no
+	// person (an automatic step) — the row states no task line.
+	AgentStepNone AgentStepKind = ""
+	// AgentStepPerson is a person step: the row states it in the person's own
+	// words (CurrentTask).
+	AgentStepPerson AgentStepKind = "person"
+	// AgentStepClaim is a claim step: the ticket waits for someone in a desk to
+	// take it, whether it is unassigned or already assigned.
+	AgentStepClaim AgentStepKind = "claim"
+)
+
 // AgentTicketRowContext is the batched per-row read model behind the agent
 // queue (issue #122): one entry per page ticket with the authoritative desk
-// display name, the current workflow task text, and the current claim step's
-// 1-based position. Absent facts stay zero/nil — callers render their own
-// empty states (e.g. "No desk assigned"); the read model never fabricates
-// placeholders.
+// display name, the current step's kind, the current workflow task text, and
+// the current claim step's 1-based position. Absent facts stay zero/nil —
+// callers render their own empty states (e.g. "No desk assigned"); the read
+// model never fabricates placeholders.
 type AgentTicketRowContext struct {
 	// DeskName is a surviving desk's current name. For a ticket assigned to a
 	// person it is the desk of the LATEST desk-bearing audit event (no
@@ -333,10 +351,18 @@ type AgentTicketRowContext struct {
 	// unassigned at an active claim step it is that claim step's pinned desk.
 	// A missing audit, a deleted desk, or a deleted claim desk yields "".
 	DeskName string
-	// CurrentTask is the resolved current pinned step's task text for an
-	// ACTIVE run (the manual-task instruction verbatim, the form's field
-	// labels, or the step's operational label). A completed or missing run,
-	// a legacy unpinned ticket, or an unresolvable step yields "".
+	// CurrentStepKind is the kind of the current pinned step for an ACTIVE run:
+	// a person step, a claim step, or none (an automatic step, an ending step,
+	// or no active run at all). A completed or missing run, a legacy unpinned
+	// ticket, and an unresolvable step all yield AgentStepNone.
+	CurrentStepKind AgentStepKind
+	// CurrentTask is the current pinned PERSON step's own words for an ACTIVE
+	// run: the first line of its instructions, or its first field's label when
+	// it collects fields without instructions. A claim or automatic step, a
+	// completed or missing run, a legacy unpinned ticket, and an unresolvable
+	// step all yield "": a claim's task belongs to its desk, which the row
+	// already carries as DeskName, and the sentence around it comes from the
+	// catalogue.
 	CurrentTask string
 	// Position is the 1-based position of the CURRENT pinned step, set ONLY
 	// when that exact active step is an assign_to_desk step with the claim
