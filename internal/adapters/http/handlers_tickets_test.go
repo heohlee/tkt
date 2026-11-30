@@ -819,6 +819,16 @@ func TestTicketShowUserDeniedOthersTicket(t *testing.T) {
 					t.Errorf("the not-found page leaks %q: %.1200s", leak, body)
 				}
 			}
+			// Indistinguishable from a ticket that does not exist (S2): the same
+			// page, byte for byte, or the refusal itself would tell the reader the
+			// ticket is there and theirs to open.
+			missing := doRequest(h.mux, h.mw, "GET", "/tickets/999", map[string]string{"Cookie": sessionCookie + "=" + sess.ID})
+			if missing.Code != http.StatusNotFound {
+				t.Fatalf("status for a missing ticket = %d, want 404", missing.Code)
+			}
+			if missingBody := missing.Body.String(); missingBody != body {
+				t.Errorf("the out-of-scope and the missing ticket must answer the same page, got: %.1200s != %.1200s", body, missingBody)
+			}
 		})
 	}
 }

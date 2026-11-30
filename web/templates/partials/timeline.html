@@ -29,7 +29,7 @@
 {{if .IsComment}}
   <article class="timeline-entry timeline-comment{{if eq .Comment.Visibility "internal"}} internal{{end}}{{if $.IsOwnComment .Comment}} mine{{end}}{{if $.CommentMentionsViewer .Comment}} mentioned{{end}}">
     <div class="timeline-entry-head">
-      <div class="narrative"><strong class="timeline-actor">{{.Comment.Author}}</strong>{{if $.IsOwnComment .Comment}} <span class="timeline-you">{{t "tickets.timeline.you"}}</span>{{end}} <span class="timeline-action">{{if eq .Comment.Visibility "internal"}}{{t "tickets.timeline.added_internal"}}{{else}}{{t "tickets.timeline.added_public"}}{{end}}</span>{{if $.CommentMentionsViewer .Comment}} <span class="timeline-mentions-you">{{t "tickets.timeline.mentions_you"}}</span>{{end}}</div>
+      <div class="narrative"><strong class="timeline-actor">{{.Comment.Author}}</strong>{{if $.IsOwnComment .Comment}} <span class="timeline-you">{{t "tickets.timeline.you"}}</span>{{end}} <span class="timeline-action">{{if eq .Comment.Visibility "internal"}}{{tFor "tickets.timeline.added_internal" ($.IsOwnComment .Comment)}}{{else}}{{tFor "tickets.timeline.added_public" ($.IsOwnComment .Comment)}}{{end}}</span>{{if $.CommentMentionsViewer .Comment}} <span class="timeline-mentions-you">{{t "tickets.timeline.mentions_you"}}</span>{{end}}</div>
       <div class="when"><time datetime="{{formatDatetime .Comment.CreatedAt}}" title="{{formatTime .Comment.CreatedAt}}">{{relativeTime .Comment.CreatedAt $.Now}}</time></div>
     </div>
     <div class="timeline-body">{{range $.CommentBodySpans .Comment}}{{if .Mention}}<span class="timeline-mention{{if eq .Name $.CurrentUser.Name}} me{{end}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}</div>

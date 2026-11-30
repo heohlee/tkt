@@ -185,6 +185,21 @@ func resolveMsgFor(tr i18n.Translator, m application.Msg, own bool) string {
 	return resolveMsg(tr, application.Msg{Key: m.Key + "_you", Args: m.Args, Raw: m.Raw})
 }
 
+// resolveTextFor renders a catalogue sentence the template names as a literal in
+// the reader's own voice when it describes the reader's action (S3), by the same
+// rule resolveMsgFor applies to an application message: `<key>_you` when the
+// catalogue ships it, the base sentence otherwise, so a locale that reads the
+// same either way never needs the pair and English bytes never move. It exists
+// for the timeline's comment head, whose sentence no application.Msg carries.
+func resolveTextFor(tr i18n.Translator, key string, own bool) string {
+	if own {
+		if message, ok := tr.Lookup(key + "_you"); ok {
+			return message
+		}
+	}
+	return tr.T(key)
+}
+
 // resolveIssueArg resolves one interpolation value of a domain message. A
 // lifecycle state or a priority is chrome the catalogue labels (label.state.*,
 // label.priority.*), so it follows the instance language; every other value is
@@ -910,6 +925,11 @@ func templateFuncsFor(locale string) template.FuncMap {
 	// reader's own (S3): "Tú creaste el ticket" agrees, where the third-person
 	// sentence a colleague's event keeps would read "Tú creó el ticket".
 	funcs["msgFor"] = func(m application.Msg, own bool) string { return resolveMsgFor(translator, m, own) }
+	// tFor resolves a catalogue sentence the template names as a literal in the
+	// reader's own voice (S3), under the same `_you`-with-fallback rule: the
+	// comment head's verb agrees with the "Tú" chip beside it, and a colleague's
+	// comment keeps the third person.
+	funcs["tFor"] = func(key string, own bool) string { return resolveTextFor(translator, key, own) }
 	// The label helpers resolve a domain identifier through the catalogue and
 	// keep humanize only for an identifier no catalogue names.
 	funcs["stateLabel"] = func(value any) string { return labeledValue(translator, "state", value) }

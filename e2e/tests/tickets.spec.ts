@@ -534,13 +534,29 @@ test.describe("Ticket Lifecycle", () => {
     // that was just created and can duplicate it. No mode switch is needed:
     // this is the shipped one-page form, where choosing the category is local.
     const title = "Draft before the category " + Date.now();
+    const description = "typed before choosing a category";
     await page.goto(base() + "/tickets/new");
     await page.getByLabel("Title").fill(title);
-    await page.getByLabel("Description").fill("typed before choosing a category");
+    await page.getByLabel("Description").fill(description);
     await pickCreationCategory(page, "General");
     const categoryID = await page.locator('select[name="category_id"]').inputValue();
     expect(categoryID, "the chosen category must be the scope the form submits").not.toBe("");
+
+    // A refused create keeps what the operator typed: the 422 re-renders the
+    // submitted values and re-seeds the draft, so the commit below still has
+    // every scope to clear.
+    await page.getByLabel("Title").fill("   ");
+    const refusal = waitForExactPost(page, "/tickets");
     await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+    expect((await refusal).status()).toBe(422);
+    await expect(page.getByRole("alert")).toContainText(/title is required/i);
+    await expect(page.getByLabel("Title")).toHaveValue("   ");
+    await expect(page.getByLabel("Description")).toHaveValue(description);
+
+    await page.getByLabel("Title").fill(title);
+    const commit = waitForExactPost(page, "/tickets");
+    await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+    expect((await commit).status()).toBe(303);
     await expect(page).toHaveURL(/\/tickets$/);
     await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(1);
 
