@@ -764,22 +764,72 @@ func TestTicketsIndexRootFullQueue(t *testing.T) {
 // TestTicketShowUserDeniedOthersTicket proves the detail route is scoped:
 // a user-role actor requesting another user's ticket gets 404 — the ticket
 // is indistinguishable from a missing one (ticket-access spec: direct
-// request for another's ticket is denied).
+// request for another's ticket is denied). The refusal is the app's own
+// not-found PAGE, not a bare sentence (S2): the reader keeps the shell,
+// reads the message in the instance language and is offered the way back to
+// their tickets, while nothing about the ticket appears in it.
 func TestTicketShowUserDeniedOthersTicket(t *testing.T) {
-	h := newHarness(t)
-	user := seedUserRole(t, h.store, "Ula", "ula@example.com", domain.RoleUser)
-	sess := seedSession(t, h.store, user.ID)
+	for _, tc := range []struct {
+		name     string
+		language string
+		title    string
+		back     string
+	}{
+		{name: "english", language: application.InterfaceLanguageEnglish, title: "Page not found", back: "Back to tickets"},
+		{name: "spanish", language: application.InterfaceLanguageSpanish, title: "Página no encontrada", back: "Volver a los tickets"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			if err := h.store.SettingsStore().SetInterfaceLanguage(t.Context(), tc.language); err != nil {
+				t.Fatalf("set interface language: %v", err)
+			}
+			user := seedUserRole(t, h.store, "Ula", "ula@example.com", domain.RoleUser)
+			sess := seedSession(t, h.store, user.ID)
 
-	// Admin creates the ticket; it is NOT Ula's.
-	if _, err := h.tickets.Create(t.Context(), *h.admin, application.CreateTicketInput{
-		Title: "Admin's private ticket", CategoryID: h.bugCategory.ID, Priority: domain.PriorityMedium,
-	}); err != nil {
-		t.Fatalf("create ticket: %v", err)
-	}
+			// Admin creates the ticket; it is NOT Ula's.
+			if _, err := h.tickets.Create(t.Context(), *h.admin, application.CreateTicketInput{
+				Title: "Admin's private ticket", CategoryID: h.bugCategory.ID, Priority: domain.PriorityMedium,
+			}); err != nil {
+				t.Fatalf("create ticket: %v", err)
+			}
 
-	rec := doRequest(h.mux, h.mw, "GET", "/tickets/1", map[string]string{"Cookie": sessionCookie + "=" + sess.ID})
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404 (out-of-scope detail must be denied)", rec.Code)
+			rec := doRequest(h.mux, h.mw, "GET", "/tickets/1", map[string]string{"Cookie": sessionCookie + "=" + sess.ID})
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("status = %d, want 404 (out-of-scope detail must be denied)", rec.Code)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+				t.Errorf("Content-Type = %q, want the not-found page", got)
+			}
+			body := rec.Body.String()
+			// The shell: the rail every page carries, in the instance language.
+			for _, want := range []string{
+				`<aside class="sidebar" id="sidebar"`,
+				`lang="` + tc.language + `"`,
+				`<h1 class="command-title">` + tc.title + `</h1>`,
+				`href="/tickets"`,
+				tc.back,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("the not-found page must render %q, got: %.1200s", want, body)
+				}
+			}
+			// Revealing nothing: the ticket's own facts stay out of the refusal.
+			for _, leak := range []string{"Admin's private ticket", "TKT-1"} {
+				if strings.Contains(body, leak) {
+					t.Errorf("the not-found page leaks %q: %.1200s", leak, body)
+				}
+			}
+			// Indistinguishable from a ticket that does not exist (S2): the same
+			// page, byte for byte, or the refusal itself would tell the reader the
+			// ticket is there and theirs to open.
+			missing := doRequest(h.mux, h.mw, "GET", "/tickets/999", map[string]string{"Cookie": sessionCookie + "=" + sess.ID})
+			if missing.Code != http.StatusNotFound {
+				t.Fatalf("status for a missing ticket = %d, want 404", missing.Code)
+			}
+			if missingBody := missing.Body.String(); missingBody != body {
+				t.Errorf("the out-of-scope and the missing ticket must answer the same page, got: %.1200s != %.1200s", body, missingBody)
+			}
+		})
 	}
 }
 

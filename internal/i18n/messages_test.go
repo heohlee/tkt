@@ -180,8 +180,9 @@ func TestDeskDeleteRefusalReferences(t *testing.T) {
 // --- Reference coverage (S10) ---
 
 // templateKeyRef matches a catalogue key referenced from a template:
-// {{t "area.component.element"}} (also tf/th, and tp for a plural form).
-var templateKeyRef = regexp.MustCompile(`\b(?:t|tf|th|tp)\s+"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"`)
+// {{t "area.component.element"}} (also tf/th, and tp for a plural form, and
+// tFor for the reader-voice form of a literal sentence).
+var templateKeyRef = regexp.MustCompile(`\b(?:t|tf|th|tp|tFor)\s+"([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)"`)
 
 // scriptKeyRef matches a catalogue key referenced from a browser script:
 // window.tktI18n.t("js.area.key") (the server ships the messages as the
@@ -254,6 +255,37 @@ var prefixKeySuffixes = map[string][]string{
 	"categories.drawer.name_help.": {"category", "desk", "folder"},
 	"ticket_metrics.group.":        {"agent", "desk"},
 	"ticket_metrics.group_by.":     {"priority", "category", "total"},
+}
+
+// readerVoiceKeys lists the catalogue sentences that carry a READER-voice form
+// (S3): the timeline asks for `<key>_you` when the line is the reader's own, so
+// the verb agrees with the "Tú" the actor slot renders. A narrative reaches the
+// template as DATA (the timeline item carries the message reference), so this
+// list stands in for the literal the scan cannot see; the comment head names its
+// sentence as a literal through tFor, which resolves the same `_you` form. Each
+// `_you` sentence is counted as referenced exactly when its third-person sibling
+// is, and therefore has to exist in every catalogue (Tp's one/other forms are
+// expanded the same way). An automatic-only narrative is absent on purpose: no
+// reader is ever its actor.
+var readerVoiceKeys = []string{
+	"tickets.timeline.added_internal",
+	"tickets.timeline.added_public",
+	"tickets.timeline.narrative.assigned",
+	"tickets.timeline.narrative.assigned_to",
+	"tickets.timeline.narrative.changed",
+	"tickets.timeline.narrative.changed_assignee",
+	"tickets.timeline.narrative.changed_state",
+	"tickets.timeline.narrative.changed_to",
+	"tickets.timeline.narrative.completed_step",
+	"tickets.timeline.narrative.completed_task",
+	"tickets.timeline.narrative.created",
+	"tickets.timeline.narrative.moved_to",
+	"tickets.timeline.narrative.on_hold",
+	"tickets.timeline.narrative.on_hold_no_reason",
+	"tickets.timeline.narrative.reopened",
+	"tickets.timeline.narrative.resumed",
+	"tickets.timeline.narrative.submitted_request",
+	"tickets.timeline.narrative.submitted_work",
 }
 
 // TestEveryCataloguedKeyIsReferencedAndEveryReferenceIsCatalogued is the
@@ -441,7 +473,19 @@ func referenceCoverage(root string, cats map[string]catalogue) []string {
 		}
 	}
 
+	// The reader-voice family (S3) is asked for by DATA, so its `_you` sentences
+	// are expanded from the third-person sentences the list names. A sentence
+	// the list names but nothing references is itself a coverage problem, and the
+	// suffixed form it implies must exist in every catalogue.
 	var problems []string
+	for _, base := range readerVoiceKeys {
+		places, ok := referenced[base]
+		if !ok || len(places) == 0 {
+			problems = append(problems, fmt.Sprintf("reader-voice sentence %q is named by no template and no Go call", base))
+			continue
+		}
+		referenced[base+"_you"] = append(referenced[base+"_you"], places...)
+	}
 	for _, locale := range locales {
 		for key := range cats[locale] {
 			// The label.* namespace is resolved at render time by the label
@@ -575,6 +619,57 @@ var voseoAccentedNeutral = map[string]bool{
 	"qué": true, "esté": true, "está": true, "será": true,
 	"podrá": true, "tendrá": true, "habrá": true, "hará": true, "estará": true,
 	"quitará": true, "envié": true,
+}
+
+// TestCatalogueCarriesTheReaderVoice pins the reader-voice family (S3): the
+// timeline narrates the reader's own event as "Tú creaste el ticket" while a
+// colleague's event keeps the third-person "creó el ticket" every other actor
+// uses, so each sentence a reader can cause ships a `<key>_you` form. The pair
+// must hold in both directions: Spanish agrees with "tú", and English answers
+// the same bytes in either voice, so an English page never moves.
+func TestCatalogueCarriesTheReaderVoice(t *testing.T) {
+	en := New(English)
+	es := New(Spanish)
+	for _, base := range readerVoiceKeys {
+		baseES, ok := es.Lookup(base)
+		if !ok {
+			t.Errorf("the Spanish catalogue is missing %q", base)
+			continue
+		}
+		readerES, ok := es.Lookup(base + "_you")
+		if !ok {
+			t.Errorf("the Spanish catalogue is missing the reader form %q_you", base)
+			continue
+		}
+		if readerES == baseES {
+			t.Errorf("es %q_you = %q, want the reader's own verb form, not the third person", base, readerES)
+		}
+		baseEN, _ := en.Lookup(base)
+		if readerEN, ok := en.Lookup(base + "_you"); !ok || readerEN != baseEN {
+			t.Errorf("en %q_you = %q (present %t), want the base %q so English bytes never move", base, readerEN, ok, baseEN)
+		}
+	}
+	// The reader's own created line reads exactly as the timeline composes it:
+	// the "Tú" actor slot followed by the second-person verb.
+	if reader, _ := es.Lookup("tickets.timeline.narrative.created_you"); reader != "creaste el ticket" {
+		t.Errorf("es reader-voice created = %q, want %q", reader, "creaste el ticket")
+	}
+	// The comment head agrees the same way: the "Tú" chip binds the verb that
+	// follows it, so the reader's own comment and internal note read the second
+	// person where a colleague's keeps the third.
+	for key, want := range map[string]string{
+		"tickets.timeline.added_public_you":   "agregaste un comentario",
+		"tickets.timeline.added_internal_you": "agregaste un comentario interno",
+	} {
+		if reader, _ := es.Lookup(key); reader != want {
+			t.Errorf("es %q = %q, want %q", key, reader, want)
+		}
+	}
+	// A narrative no reader can cause carries no reader form: the automatic hold
+	// close keeps the third-person sentence the timeline falls back to.
+	if _, ok := es.Lookup("tickets.timeline.narrative.closed_hold_expired_you"); ok {
+		t.Error("the automatic hold close must not ship a reader-voice sentence: no reader is ever its actor")
+	}
 }
 
 // TestTranslatorPluralForms pins the minimal one/other mechanism: Spanish reads

@@ -720,7 +720,7 @@ func TestTicketHoldSurfaceInSpanish(t *testing.T) {
 		"En espera desde",
 		"Reanudar",
 		`<span class="chip">En espera</span>`,
-		"puso el ticket en espera: envíanos una foto de la bandeja",
+		"pusiste el ticket en espera: envíanos una foto de la bandeja",
 	} {
 		if !strings.Contains(staffHeld, want) {
 			t.Errorf("es staff detail of a held ticket must contain %q, got: %s", want, staffHeld)

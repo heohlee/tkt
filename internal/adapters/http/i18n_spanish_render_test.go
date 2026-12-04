@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -529,6 +530,129 @@ func TestSpanishTimelineNarrative(t *testing.T) {
 		}
 	}
 }
+
+// thirdPersonTimelineSentences lists the Spanish third-person sentences the
+// timeline renders for somebody else's action, prefixed by the subject they
+// take there. A reader's own line must never compose one of them after "Tú":
+// that is the mixing S3 removed, and the list is what the text scan below
+// searches for, so a sentence added to the catalogue without its reader form
+// has to be named here too.
+var thirdPersonTimelineSentences = []string{
+	"agregó un comentario",
+	"agregó un comentario interno",
+	"creó el ticket",
+	"movió el ticket a",
+	"asignó el ticket a",
+	"cambió ",
+	"cambió el estado del ticket",
+	"completó el paso",
+	"completó la tarea",
+	"puso el ticket en espera",
+	"reabrió el ticket",
+	"envió los datos",
+	"cerró el ticket porque el solicitante no respondió",
+	"quitó el ticket de la espera",
+}
+
+// TestSpanishTimelineSpeaksToTheViewerWhoActed is S3: the reader's own events
+// and comments address the reader as "tú", so the verb agrees with that subject
+// — "Tú creaste el ticket" and "Tú agregaste un comentario", never the
+// third-person "Tú creó el ticket" / "Tú agregó un comentario" that used to
+// ship. A colleague's line keeps the third person every other actor uses, and
+// the two lines stay in one grammar (actor in ink, verb in muted copy).
+func TestSpanishTimelineSpeaksToTheViewerWhoActed(t *testing.T) {
+	data := fixtureDetailData()
+	// The reader is the fixture's current user (Ana). Stamp her id on the events
+	// and comments she caused, exactly as the stored rows carry it, and leave the
+	// colleague's lines attributed to somebody else.
+	reader := data.CurrentUser.ID
+	colleague := domain.User{ID: 2, Name: "Beto Ruiz", Email: "beto@example.com", Active: true, Role: domain.RoleAgent, CreatedAt: goldenT0}
+	data.View.AuditEvents = append(data.View.AuditEvents, domain.AuditEvent{
+		TicketID: 1, Actor: colleague.Name, ActorUserID: &colleague.ID, Action: domain.ActionCreated, CreatedAt: goldenT1,
+	})
+	for i := range data.View.AuditEvents {
+		if i != len(data.View.AuditEvents)-1 {
+			data.View.AuditEvents[i].ActorUserID = &reader
+		}
+	}
+	ownPublic := domain.Comment{ID: 1, TicketID: 1, Author: data.CurrentUser.Name, AuthorUserID: &reader, Body: "Checking now", CreatedAt: goldenT1}
+	ownInternal := domain.Comment{ID: 2, TicketID: 1, Author: data.CurrentUser.Name, AuthorUserID: &reader, Body: "Staff only", Visibility: domain.CommentInternal, CreatedAt: goldenT1}
+	colleagueComment := domain.Comment{ID: 3, TicketID: 1, Author: colleague.Name, AuthorUserID: &colleague.ID, Body: "Looking too", CreatedAt: goldenT1}
+	data.View.Timeline = []application.TimelineItem{
+		{IsComment: true, Comment: &ownPublic},
+		{IsComment: true, Comment: &ownInternal},
+		{IsComment: true, Comment: &colleagueComment},
+		{
+			Event:        &data.View.AuditEvents[0],
+			ActorLabel:   data.CurrentUser.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.created"),
+		},
+		{
+			Event:        &data.View.AuditEvents[1],
+			ActorLabel:   data.CurrentUser.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.moved_to", application.Copy("tickets.timeline.state.in_progress")),
+		},
+		{
+			Event:        &data.View.AuditEvents[2],
+			ActorLabel:   data.CurrentUser.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.assigned_to", application.Text("Ana Torres")),
+		},
+		{
+			Event:        &data.View.AuditEvents[len(data.View.AuditEvents)-1],
+			ActorLabel:   colleague.Name,
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.created"),
+		},
+	}
+
+	body := renderLocalized(t, "es", "tickets_show", "timeline", data)
+	for _, want := range []string{
+		// The comment head is the line that stayed in the third person longest
+		// (S3): its verb is the same reader-voice sentence the events use.
+		`<span class="timeline-you">Tú</span> <span class="timeline-action">agregaste un comentario</span>`,
+		`<span class="timeline-you">Tú</span> <span class="timeline-action">agregaste un comentario interno</span>`,
+		`<strong class="timeline-actor">Beto Ruiz</strong> <span class="timeline-action">agregó un comentario</span>`,
+		`<strong class="timeline-actor">Tú</strong> <span class="timeline-action">creaste el ticket</span>`,
+		`<strong class="timeline-actor">Tú</strong> <span class="timeline-action">moviste el ticket a en curso</span>`,
+		`<strong class="timeline-actor">Tú</strong> <span class="timeline-action">asignaste el ticket a Ana Torres</span>`,
+		`<strong class="timeline-actor">Beto Ruiz</strong> <span class="timeline-action">creó el ticket</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the Spanish timeline must render %q, got: %.2000s", want, body)
+		}
+	}
+	// The sentence a person reads, tags removed: the own comment head carried the
+	// third-person verb inside the same span the reader's "Tú" chip sits in, so
+	// the scan reads text and not markup.
+	plain := htmlTags.ReplaceAllString(body, "")
+	for _, want := range []string{"Tú agregaste un comentario", "Tú creaste el ticket"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("the Spanish timeline must read %q, got: %.2000s", want, plain)
+		}
+	}
+	for _, third := range thirdPersonTimelineSentences {
+		if strings.Contains(plain, "Tú "+third) {
+			t.Errorf("no timeline line may pair the reader's Tú with the third-person %q, got: %.2000s", third, plain)
+		}
+	}
+
+	// English moves no byte (S13): the reader's own line and a colleague's line
+	// differ only in the actor slot, so the same verb sentence follows both, and
+	// the comment head keeps the sentence it always shipped.
+	english := renderLocalized(t, "en", "tickets_show", "timeline", data)
+	for _, want := range []string{
+		`<strong class="timeline-actor">Ana Torres</strong> <span class="timeline-you">You</span> <span class="timeline-action">added a comment</span>`,
+		`<strong class="timeline-actor">Beto Ruiz</strong> <span class="timeline-action">added a comment</span>`,
+		`<strong class="timeline-actor">You</strong> <span class="timeline-action">created the ticket</span>`,
+		`<strong class="timeline-actor">Beto Ruiz</strong> <span class="timeline-action">created the ticket</span>`,
+	} {
+		if !strings.Contains(english, want) {
+			t.Errorf("the English timeline must render %q, got: %.2000s", want, english)
+		}
+	}
+}
+
+// htmlTags strips markup, leaving the sentence a reader reads.
+var htmlTags = regexp.MustCompile(`<[^>]*>`)
 
 // TestSpanishWorkflowBuilder renders the workflow builder page in Spanish: the
 // page chrome, the step-kind labels resolved from the catalogue, the ending card

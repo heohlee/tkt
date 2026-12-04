@@ -485,6 +485,59 @@ test.describe("Ticket Lifecycle", () => {
     }
   });
 
+  test("a committed ticket clears every draft the create form could restore", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+
+    // S1: the text is typed BEFORE the category is chosen, so the draft is
+    // stored against the form's empty scope; picking the category then stores
+    // it again under that category's key. A committed ticket must leave
+    // neither behind, or the next creation opens with the text of the ticket
+    // that was just created and can duplicate it. No mode switch is needed:
+    // this is the shipped one-page form, where choosing the category is local.
+    const title = "Draft before the category " + Date.now();
+    const description = "typed before choosing a category";
+    await page.goto(base() + "/tickets/new");
+    await page.getByLabel("Title").fill(title);
+    await page.getByLabel("Description").fill(description);
+    await pickCreationCategory(page, "General");
+    const categoryID = await page.locator('select[name="category_id"]').inputValue();
+    expect(categoryID, "the chosen category must be the scope the form submits").not.toBe("");
+
+    // A refused create keeps what the operator typed: the 422 re-renders the
+    // submitted values and re-seeds the draft, so the commit below still has
+    // every scope to clear.
+    await page.getByLabel("Title").fill("   ");
+    const refusal = waitForExactPost(page, "/tickets");
+    await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+    expect((await refusal).status()).toBe(422);
+    await expect(page.getByRole("alert")).toContainText(/title is required/i);
+    await expect(page.getByLabel("Title")).toHaveValue("   ");
+    await expect(page.getByLabel("Description")).toHaveValue(description);
+
+    await page.getByLabel("Title").fill(title);
+    const commit = waitForExactPost(page, "/tickets");
+    await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+    expect((await commit).status()).toBe(303);
+    await expect(page).toHaveURL(/\/tickets$/);
+    await expect(page.getByRole("link", { name: title, exact: true })).toHaveCount(1);
+
+    // The next creation starts empty on the plain form ...
+    await page.getByRole("link", { name: "New ticket", exact: true }).click();
+    await expect(page).toHaveURL(/\/tickets\/new$/);
+    await expect(page.getByLabel("Title")).toHaveValue("");
+    await expect(page.getByLabel("Description")).toHaveValue("");
+
+    // ... and on the category the committed ticket was created in, after a
+    // reload too: a stale tab must not restore it either.
+    await page.goto(base() + "/tickets/new?category_id=" + categoryID);
+    await expect(page.getByLabel("Title")).toHaveValue("");
+    await expect(page.getByLabel("Description")).toHaveValue("");
+    await page.reload();
+    await expect(page.getByLabel("Title")).toHaveValue("");
+    await expect(page.getByLabel("Description")).toHaveValue("");
+  });
+
   test("a draft value the target category cannot take is confirmed before it is dropped", async ({
     page,
   }) => {

@@ -108,6 +108,19 @@ func httpError(w http.ResponseWriter, r *http.Request, key string, status int) {
 	http.Error(w, i18n.T(requestLocale(r), key), status)
 }
 
+// renderNotFoundPage answers a page request whose resource the viewer cannot
+// read: the app's own not-found page (S2) — the ordinary shell, one sentence in
+// the instance language and one way back to the tickets list — instead of a
+// bare sentence in the browser's default document. It stays a 404 and names
+// nothing about the resource, so a ticket outside the viewer's scope remains
+// indistinguishable from a missing one. It is the shared place a page-level
+// refusal is built, so the next page route adopts this answer instead of a new
+// bare sentence; a route whose response is a fragment or a file keeps its plain
+// text, which is what those consumers read.
+func renderNotFoundPage(w http.ResponseWriter, r *http.Request, renderer *Renderer) {
+	renderer.Render(w, r, "not_found", "", pageDataFrom(r, "tickets"), http.StatusNotFound)
+}
+
 // errorKey maps a domain or application error's English message to the
 // catalogue key of its user-facing copy. The English strings stay the single
 // source of the wording (domain constants and application literals); this table

@@ -2974,6 +2974,13 @@ func (h *TicketHandlers) show(w http.ResponseWriter, r *http.Request) {
 	}
 	data, status, err := h.detailDataFor(r, id)
 	if err != nil {
+		// An unreadable ticket answers the app's own not-found page (S2): the
+		// viewer keeps the shell and a way back, still as a 404 and with nothing
+		// about the ticket in it.
+		if status == http.StatusNotFound {
+			renderNotFoundPage(w, r, h.renderer)
+			return
+		}
 		http.Error(w, mapErrorMsg(r, err), status)
 		return
 	}
