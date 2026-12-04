@@ -14,10 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  frontend-coverage:
-    name: E2E / frontend coverage
+  # The suite runs one worker per job (playwright.config.ts) and each spec file
+  # starts its own server, so it is split by file across runners instead of
+  # across workers in one runner. Each shard is a separate machine with its own
+  # state file, port and database.
+  shard:
+    name: E2E / shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@v7
@@ -41,6 +49,7 @@ jobs:
       # so an unformatted file should fail the job before the expensive steps run. This
       # mirrors quality.yml, which fails on `gofmt -l .` for the Go side.
       - name: Check formatting
+        if: matrix.shard == 1
         working-directory: e2e
         run: npm run format:check
 
@@ -50,7 +59,7 @@ jobs:
 
       - name: Run E2E tests
         working-directory: e2e
-        run: npm test
+        run: npm test -- --shard=${{ matrix.shard }}/3
         env:
           CI: "true"
 
@@ -58,7 +67,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report-${{ github.run_id }}-${{ github.run_attempt }}
+          name: playwright-report-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: playwright-report/
           retention-days: 7
 
@@ -66,10 +75,21 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-${{ github.run_id }}-${{ github.run_attempt }}
+          name: test-results-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/
           retention-days: 7
 
-      - name: Clean up tkt binary
-        if: always()
-        run: rm -f tkt-server
+  # Keeps the single check name "E2E / frontend coverage" the docs and skills
+  # refer to: red whenever a shard did not pass.
+  frontend-coverage:
+    name: E2E / frontend coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [shard]
+    if: always()
+
+    steps:
+      - name: Require every shard to pass
+        run: |
+          echo "shard=${{ needs.shard.result }}"
+          [ "${{ needs.shard.result }}" = "success" ]

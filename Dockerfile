@@ -19,11 +19,12 @@ ARG VERSION=dev
 ARG REVISION=unknown
 # OCI labels identify the built artifact. The defaults are development
 # values; the release workflow passes the real version and commit to both
-# the server binary and these labels as build args. No .licenses label: the repository has no LICENSE file.
+# the server binary and these labels as build args.
 LABEL org.opencontainers.image.title="tkt" \
       org.opencontainers.image.description="Single-binary ticket tracker on an embedded SQLite database" \
       org.opencontainers.image.source="https://github.com/heohlee/tkt" \
       org.opencontainers.image.url="https://github.com/heohlee/tkt" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version=$VERSION \
       org.opencontainers.image.revision=$REVISION
 COPY --from=build --chown=65532:65532 /out/server /server
