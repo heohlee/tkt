@@ -19,13 +19,13 @@ jobs:
   # across workers in one runner. Each shard is a separate machine with its own
   # state file, port and database.
   shard:
-    name: E2E / shard ${{ matrix.shard }}/2
+    name: E2E / shard ${{ matrix.shard }}/3
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
 
     steps:
       - uses: actions/checkout@v7
@@ -59,7 +59,7 @@ jobs:
 
       - name: Run E2E tests
         working-directory: e2e
-        run: npm test -- --shard=${{ matrix.shard }}/2
+        run: npm test -- --shard=${{ matrix.shard }}/3
         env:
           CI: "true"
 
