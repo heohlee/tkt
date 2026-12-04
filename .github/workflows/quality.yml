@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+# A pull request shares one group per branch and cancels superseded runs. Each
+# push to main gets its own group (keyed by commit), so a later merge neither
+# cancels nor queues behind an earlier one and every merge finishes race-full.
 concurrency:
-  group: go-quality-${{ github.ref }}
-  cancel-in-progress: true
+  group: go-quality-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -19,9 +22,9 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -61,9 +64,9 @@ jobs:
         shard: [http, sqlite, rest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -109,9 +112,9 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true

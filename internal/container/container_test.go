@@ -2,8 +2,10 @@ package container
 
 import (
 	"fmt"
+	goversion "go/version"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,26 +53,39 @@ func TestContractsParse(t *testing.T) {
 	img, comp, wf := mustReadAll(t, root)
 	rel := mustReadRelease(t, root)
 
-	// The security gate and the shipped binary must use the corrected Go patch.
+	// The security gate (go.mod) and the shipped binary (Dockerfile) must use
+	// the same Go patch. The version comes from go.mod, so a Go bump edits
+	// go.mod and the Dockerfile together and never this test.
 	t.Run("corrected build toolchain", func(t *testing.T) {
-		for _, pin := range []struct{ file, directive string }{
-			{"go.mod", "go 1.26.11"},
-			{"Dockerfile", "FROM golang:1.26.11 AS build"},
-		} {
-			data, err := os.ReadFile(filepath.Join(root, pin.file))
+		lines := func(file string) []string {
+			data, err := os.ReadFile(filepath.Join(root, file))
 			if err != nil {
-				t.Fatalf("read %s: %v", pin.file, err)
+				t.Fatalf("read %s: %v", file, err)
 			}
-			found := false
+			var out []string
 			for _, line := range strings.Split(string(data), "\n") {
-				if strings.Join(strings.Fields(line), " ") == pin.directive {
-					found = true
-					break
-				}
+				out = append(out, strings.Join(strings.Fields(line), " "))
 			}
-			if !found {
-				t.Errorf("%s is missing corrected toolchain pin %q", pin.file, pin.directive)
+			return out
+		}
+		version := ""
+		for _, line := range lines("go.mod") {
+			if v, ok := strings.CutPrefix(line, "go "); ok {
+				version = v
+				break
 			}
+		}
+		if strings.Count(version, ".") != 2 {
+			t.Fatalf("go.mod go directive = %q, want a full patch version such as 1.26.11", version)
+		}
+		// The floor is the first patch with the security fixes the gate needs;
+		// a coordinated downgrade of both files below it still fails here.
+		if goversion.Compare("go"+version, "go1.26.11") < 0 {
+			t.Errorf("go.mod go directive %s is below the corrected patch 1.26.11", version)
+		}
+		pin := "FROM golang:" + version + " AS build"
+		if !slices.Contains(lines("Dockerfile"), pin) {
+			t.Errorf("Dockerfile is missing toolchain pin %q matching go.mod", pin)
 		}
 	})
 
