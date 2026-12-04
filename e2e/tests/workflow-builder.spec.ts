@@ -11,15 +11,15 @@
  * Exhaustive validation, version conflicts on the wire and authorization stay in
  * Go (internal/adapters/http/handlers_category_workflows_test.go).
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { startServer, stopServer } from "../server-lifecycle.js";
-import { base, loginAsSeeded } from "./helpers/auth.js";
+import { base, loginAsSeeded, seededCredentials } from "./helpers/auth.js";
 import {
   assertCanonicalScreen,
   assertNoHorizontalOverflow,
   collectObservability,
 } from "./helpers/layout.js";
-import { createCategoryViaUi } from "./helpers/navigation.js";
+import { createCategoryViaUi, createDeskViaUi } from "./helpers/navigation.js";
 import {
   addStepField,
   addWorkflowStep,
@@ -39,6 +39,26 @@ import {
 
 function unique(prefix: string): string {
   return `${prefix} ${Date.now().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * A desk the builder can route to. The seed leaves its "General Support" desk
+ * without members, and the save gate refuses a routing step nobody can take
+ * (S7), so a journey that publishes one staffs a desk of its own with the
+ * reader first — the same arrangement the claim journey makes.
+ */
+async function staffedDesk(page: Page, prefix: string): Promise<string> {
+  const deskName = unique(prefix);
+  const deskID = await createDeskViaUi(page, deskName);
+  await page.goto(base() + `/desks/${deskID}/edit`);
+  const drawer = page.getByRole("dialog", { name: /Edit desk/i });
+  await expect(drawer).toBeVisible();
+  await drawer.locator("select#desk-member").selectOption({ label: seededCredentials.name });
+  await drawer.getByRole("button", { name: "Add member" }).click();
+  await expect(
+    drawer.getByRole("listitem").filter({ hasText: seededCredentials.name }),
+  ).toHaveCount(1);
+  return deskName;
 }
 
 /** Submit the builder without expecting the save to succeed. */
@@ -70,6 +90,9 @@ test.describe("Workflow builder", () => {
     const obs = collectObservability(page);
     await loginAsSeeded(page);
     const categoryID = await createCategoryViaUi(page, unique("Laptop request"));
+    // The desk is prepared before the builder opens: saving is one POST and
+    // leaving the builder with unsaved cards asks first.
+    const deskName = await staffedDesk(page, "Builder desk");
     const workflowPath = `/categories/${categoryID}/workflow`;
     await openWorkflowBuilder(page, categoryID);
 
@@ -78,15 +101,15 @@ test.describe("Workflow builder", () => {
     const person = await addWorkflowStep(page, "form");
     await setStepActor(person, "assignee");
     await setStepInstructions(person, "Check the model is in stock and record the asset tag.");
-    await addStepField(page, person, { label: "Asset tag", required: true });
-    await addStepField(page, person, { label: "Needs a dock", kind: "checkbox" });
-    const day = await addStepField(page, person, { label: "Preferred day", kind: "single_select" });
+    await addStepField(person, { label: "Asset tag", required: true });
+    await addStepField(person, { label: "Needs a dock", kind: "checkbox" });
+    const day = await addStepField(person, { label: "Preferred day", kind: "single_select" });
     await expect(day.locator("[data-workflow-field-options]")).toBeVisible();
     await day.locator("[data-workflow-field-options-input]").fill("Monday\nTuesday");
 
     // A routing step: the desk takes it first-come.
     const routing = await addWorkflowStep(page, "assign_to_desk");
-    await setStepDesk(routing, "General Support");
+    await setStepDesk(routing, deskName);
     await setStepStrategy(routing, "claim");
 
     // The ending is a workflow setting, not a step.
@@ -98,7 +121,7 @@ test.describe("Workflow builder", () => {
       "Assignee · 3 fields, 1 required",
     );
     await expect(workflowCards(page).nth(1).locator("[data-workflow-summary]")).toHaveText(
-      "General Support · Claim",
+      `${deskName} · Claim`,
     );
     await expect(page.locator("[data-workflow-save-state]")).toContainText("Unsaved changes");
 
@@ -164,6 +187,95 @@ test.describe("Workflow builder", () => {
     );
     await expect(workflowSavedLine(page)).toContainText("Saved by Alice Admin");
     await expect(workflowSaveButton(page)).toHaveText("Save");
+
+    // The gate (L48): the refused page says what blocks it and keeps Save out of
+    // reach, because pressing it would only re-render this same page. The page is
+    // still dirty -- leaving it still asks -- and the first edit of the offending
+    // step clears its finding and hands Save back.
+    await expect(page.locator("[data-workflow-save-state]")).toContainText(
+      "1 problem blocks saving",
+    );
+    await expect(workflowSaveButton(page)).toBeDisabled();
+    await expect(page.locator("[data-workflow-unsaved]")).toHaveAttribute(
+      "data-workflow-unsaved",
+      "1",
+    );
+    await workflowCards(page).nth(1).locator("[data-workflow-remove]").click();
+    await expect(page.locator("[data-workflow-card-error]")).toHaveCount(0);
+    await expect(workflowSaveButton(page)).toBeEnabled();
+
+    // The retry now publishes the repaired definition instead of repeating the page.
+    const retried = await submitWorkflow(page, path);
+    expect(retried).toBe(303);
+    await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Saved");
+  });
+
+  test("the sticky save bar never covers Add step or the last card", async ({ page }) => {
+    test.setTimeout(90_000);
+    // 1280x800 is the short laptop viewport where the bar floats over the tail of
+    // the list, and 390x844 the phone one where it wraps to two lines.
+    await loginAsSeeded(page);
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const categoryID = await createCategoryViaUi(page, unique(`Reserved ${viewport.width}`));
+      await openWorkflowBuilder(page, categoryID);
+      // Enough cards to push the tail below the fold.
+      for (let added = 0; added < 6; added += 1) await addWorkflowStep(page, "form");
+      await expect(workflowCards(page)).toHaveCount(6);
+
+      // The reservation the page owes the bar: the add row and the last card can
+      // always be scrolled clear of it, so a click there is never intercepted.
+      const overlap = await page.evaluate(() => {
+        const bar = document.querySelector(".workflow-save-bar");
+        if (!bar) throw new Error("no save bar at " + window.location.pathname);
+        const barBox = bar.getBoundingClientRect();
+        const targets = [
+          document.querySelector('[data-workflow-add="form"]'),
+          document.querySelector("[data-workflow-steps] > :last-child"),
+        ];
+        return targets.map((target) => {
+          if (!target) throw new Error("missing tail target in the builder");
+          target.scrollIntoView({ block: "end" });
+          const box = target.getBoundingClientRect();
+          const at = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return {
+            clearsBar: box.bottom <= barBox.top,
+            hitInside: Boolean(at && target.contains(at)),
+          };
+        });
+      });
+      expect(overlap, `tail targets must clear the save bar at ${viewport.width}px`).toEqual([
+        { clearsBar: true, hitInside: true },
+        { clearsBar: true, hitInside: true },
+      ]);
+
+      // Reaching the tail with the KEYBOARD clears the bar too: focusing Add step
+      // scrolls it above the bar, where before the reservation the browser left
+      // it underneath.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.locator('[data-workflow-add="form"]').focus();
+      const focused = await page.evaluate(() => {
+        const target = document.querySelector('[data-workflow-add="form"]');
+        const bar = document.querySelector(".workflow-save-bar");
+        if (!target || !bar) throw new Error("add step or save bar missing");
+        const box = target.getBoundingClientRect();
+        const barBox = bar.getBoundingClientRect();
+        return { clearsBar: box.bottom <= barBox.top, focused: document.activeElement === target };
+      });
+      expect(focused, `a focused Add step must clear the bar at ${viewport.width}px`).toEqual({
+        clearsBar: true,
+        focused: true,
+      });
+
+      // A real click on Add step appends a card from the TOP of the page too:
+      // the click scrolls it clear of the bar instead of landing on the bar.
+      const addButton = page.locator('[data-workflow-add="form"]');
+      await addButton.click();
+      await expect(workflowCards(page)).toHaveCount(7);
+    }
   });
 
   test("a stale editor is refused and shown the current workflow", async ({ context, page }) => {
@@ -178,14 +290,14 @@ test.describe("Workflow builder", () => {
     const stale = await context.newPage();
     await openWorkflowBuilder(stale, categoryID);
     await openWorkflowBuilder(page, categoryID);
-    await setStepInstructions(page, workflowCards(page).nth(0), "Newer instruction");
+    await setStepInstructions(workflowCards(page).nth(0), "Newer instruction");
     await saveWorkflow(page);
     await expect(page.locator("[data-workflow-saved-by]")).toContainText("Saved by Alice Admin");
     await expect(workflowCards(page).nth(0).getByLabel("Instructions")).toHaveValue(
       "Newer instruction",
     );
 
-    await setStepInstructions(stale, workflowCards(stale).nth(0), "Stale instruction");
+    await setStepInstructions(workflowCards(stale).nth(0), "Stale instruction");
     const status = await submitWorkflow(stale, path);
     expect(status).toBe(409);
     await expect(stale.locator("[data-workflow-conflict]")).toContainText(
@@ -211,9 +323,9 @@ test.describe("Workflow builder", () => {
     const categoryID = await createCategoryViaUi(page, unique("Reorder request"));
     await openWorkflowBuilder(page, categoryID);
     const first = await addWorkflowStep(page, "form");
-    await setStepInstructions(page, first, "First step");
+    await setStepInstructions(first, "First step");
     const second = await addWorkflowStep(page, "form");
-    await setStepInstructions(page, second, "Second step");
+    await setStepInstructions(second, "Second step");
 
     // Alt+ArrowUp is the keyboard alternative to the drag grip.
     await workflowCards(page).nth(1).locator('[data-workflow-move="up"]').focus();
@@ -305,7 +417,7 @@ test.describe("Workflow builder", () => {
     const categoryID = await createCategoryViaUi(page, unique("Ending request"));
     await openWorkflowBuilder(page, categoryID);
     const only = await addWorkflowStep(page, "form");
-    await setStepInstructions(page, only, "Do the work");
+    await setStepInstructions(only, "Do the work");
 
     const list = page.locator("[data-workflow-steps]");
     const ending = page.locator(".workflow-finish");
@@ -360,7 +472,7 @@ test.describe("Workflow builder", () => {
     const path = `/categories/${categoryID}/workflow`;
     await openWorkflowBuilder(page, categoryID);
 
-    await setStepInstructions(page, workflowCards(page).nth(0), "Unsaved edit");
+    await setStepInstructions(workflowCards(page).nth(0), "Unsaved edit");
     await expect(page.locator("[data-workflow-save-state]")).toContainText("Unsaved changes");
 
     // A same-tab link asks first; Stay keeps the edit and the page.
@@ -383,11 +495,8 @@ test.describe("Workflow builder", () => {
 
     // Discard changes on the builder restores the stored version instead.
     await openWorkflowBuilder(page, categoryID);
-    await setStepInstructions(page, workflowCards(page).nth(0), "Another unsaved edit");
-    await Promise.all([
-      page.waitForNavigation(),
-      page.locator("[data-workflow-discard]").click(),
-    ]);
+    await setStepInstructions(workflowCards(page).nth(0), "Another unsaved edit");
+    await Promise.all([page.waitForNavigation(), page.locator("[data-workflow-discard]").click()]);
     await expect(workflowCards(page).nth(0).getByLabel("Instructions")).toHaveValue(
       "Saved instruction",
     );
@@ -401,14 +510,35 @@ test.describe("Workflow builder", () => {
     const obs = collectObservability(page);
     await loginAsSeeded(page);
     const categoryID = await createCategoryViaUi(page, unique("Phone request"));
+    const deskName = await staffedDesk(page, "Phone desk");
     await openWorkflowBuilder(page, categoryID);
     const person = await addWorkflowStep(page, "form");
     await setStepActor(person, "assignee");
     await setStepInstructions(person, "Call the requester back");
-    await addStepField(page, person, { label: "Phone number", required: true });
+    await addStepField(person, { label: "Phone number", required: true });
     const routing = await addWorkflowStep(page, "assign_to_desk");
-    await setStepDesk(routing, "General Support");
+    await setStepDesk(routing, deskName);
     await saveWorkflow(page);
+
+    // A field row says what each control wants in plain sight (L48): the label
+    // input carries the placeholder, and the kind select a visible caption above
+    // it, both readable on a phone.
+    const fieldRow = workflowCards(page).nth(0).locator("[data-workflow-field]").nth(0);
+    await expect(fieldRow.locator("[data-workflow-field-label]")).toHaveAttribute(
+      "placeholder",
+      "Field label",
+    );
+    const kindCaption = fieldRow.locator("[data-workflow-field-kind-caption]");
+    await expect(kindCaption).toBeVisible();
+    await expect(kindCaption).toHaveText("Type");
+    const captionBox = await kindCaption.boundingBox();
+    expect(captionBox, "the Type caption must occupy its own line").not.toBeNull();
+    expect(captionBox!.height).toBeGreaterThan(8);
+    // The caption is sighted chrome: the control keeps its indexed accessible name.
+    await expect(fieldRow.locator("[data-workflow-field-kind]")).toHaveAttribute(
+      "aria-label",
+      "Field 1 type",
+    );
 
     // One column: the open card's fields stack and the page never scrolls sideways.
     const row = workflowCards(page).nth(0).locator(".workflow-card-row");

@@ -503,3 +503,63 @@ func TestTicketViewLeavesNoActorLabelForAutomaticActors(t *testing.T) {
 		t.Errorf("resume narrative key = %q, want its normal narrative with no actor text", got)
 	}
 }
+
+// TestPersonStepWording pins the one rule that names a person step for a
+// reader (L48): the first line of its instructions, else the first field's
+// label for the queue, else nothing. Every consumer cuts the same way, so a
+// multi-line instruction names the step the same in the queue and on the
+// ticket.
+func TestPersonStepWording(t *testing.T) {
+	form := func(instructions string, fields ...domain.FormField) domain.WorkflowStep {
+		return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor: domain.FormActorRequester, Instructions: instructions, Fields: fields,
+		}}
+	}
+	for _, tc := range []struct {
+		name         string
+		step         domain.WorkflowStep
+		wantHeading  string
+		wantTask     string
+		wantInstruct string
+	}{
+		{
+			name:         "multi-line instructions",
+			step:         form("  Rack the switch  \n\nthen label it\n"),
+			wantHeading:  "Rack the switch",
+			wantTask:     "Rack the switch",
+			wantInstruct: "Rack the switch  \n\nthen label it",
+		},
+		{
+			name:         "fields without instructions",
+			step:         form("   ", domain.FormField{Key: "a", Label: " Asset tag "}),
+			wantHeading:  "",
+			wantTask:     "Asset tag",
+			wantInstruct: "",
+		},
+		{
+			name:         "instructions only",
+			step:         form("Call the requester"),
+			wantHeading:  "Call the requester",
+			wantTask:     "Call the requester",
+			wantInstruct: "Call the requester",
+		},
+		{
+			name:        "a routing step has no person words",
+			step:        domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 1, Strategy: domain.StrategyClaim}},
+			wantHeading: "",
+			wantTask:    "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := application.PersonStepHeading(tc.step); got != tc.wantHeading {
+				t.Errorf("PersonStepHeading = %q, want %q", got, tc.wantHeading)
+			}
+			if got := application.PersonStepTask(tc.step); got != tc.wantTask {
+				t.Errorf("PersonStepTask = %q, want %q", got, tc.wantTask)
+			}
+			if got := application.PersonStepInstructions(tc.step); got != tc.wantInstruct {
+				t.Errorf("PersonStepInstructions = %q, want %q", got, tc.wantInstruct)
+			}
+		})
+	}
+}

@@ -305,7 +305,7 @@ test.describe("The bell's polling never drives the page behind it", () => {
     const categoryId = await createCategoryViaUi(page, `Bell builder ${uniq}`);
     await openWorkflowBuilder(page, categoryId);
     const card = await addWorkflowStep(page, "form");
-    await setStepInstructions(page, card, "Provision the account");
+    await setStepInstructions(card, "Provision the account");
     const instructions = card.locator("[data-workflow-instructions]");
     await expect(instructions).toHaveValue("Provision the account");
 
@@ -315,15 +315,13 @@ test.describe("The bell's polling never drives the page behind it", () => {
     await refreshBell(page);
     await expect(instructions).toHaveValue("Provision the account");
     await expect(page.locator("#workflow-leave-dialog")).not.toBeVisible();
-    await expect(page.locator("[data-workflow-save-state]")).toContainText(
-      "Unsaved changes",
-    );
+    await expect(page.locator("[data-workflow-save-state]")).toContainText("Unsaved changes");
     await expect(workflowCards(page)).toHaveCount(1);
 
     // A second card after the poll is added and saved like the first: the poll
     // never held the editor behind a dialog.
     const second = await addWorkflowStep(page, "form");
-    await setStepInstructions(page, second, "Confirm the account works");
+    await setStepInstructions(second, "Confirm the account works");
     await expect(page.locator("#workflow-leave-dialog")).not.toBeVisible();
     await saveWorkflow(page);
     await expect(workflowCards(page)).toHaveCount(2);

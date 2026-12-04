@@ -166,6 +166,25 @@ func TestWorkflowBuilderCardListLayout(t *testing.T) {
 	}
 }
 
+// TestWorkflowBuilderReservesRoomForTheSaveBar pins L48 item 5: the save bar is
+// sticky, so the form reserves its height under the list and every tail element
+// scrolls its own height clear of it, at both widths. The Playwright suite
+// measures the real geometry; this pin keeps the reservation from being dropped
+// silently.
+func TestWorkflowBuilderReservesRoomForTheSaveBar(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
+	for _, want := range []string{
+		`.workflow-form{display:flex;flex-direction:column;gap:10px;max-width:920px;padding-bottom:72px}`,
+		`.workflow-form :is(a,button,input,select,summary),.workflow-step-card,.workflow-add,.workflow-finish{scroll-margin-bottom:80px}`,
+		`.workflow-form{padding-bottom:104px}`,
+		`.workflow-form :is(a,button,input,select,summary),.workflow-step-card,.workflow-add,.workflow-finish{scroll-margin-bottom:120px}`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the builder must reserve room for its sticky save bar: missing %q", want)
+		}
+	}
+}
+
 // TestWorkflowBuilderSavedFacts proves the page header states who saved the
 // workflow and when, in ONE line (S9): the admin never reads a version number,
 // while the save still carries the version it was based on underneath.
@@ -498,7 +517,9 @@ func TestWorkflowBuilderFieldsExposeLabelsAndTypes(t *testing.T) {
 	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
 	for _, want := range []string{
 		`data-workflow-field-label-caption>Field 1 label</label>`,
-		`data-workflow-field-kind-caption>Field 1 type</label>`,
+		// The indexed names stay the controls' accessible names: the visible
+		// caption below is sighted-only chrome.
+		`data-workflow-field-kind aria-label="Field 1 type"`,
 		`data-workflow-field-remove aria-label="Remove field 1"`,
 		`data-workflow-field-required-label>Required</span>`,
 		`data-workflow-field-options-input`,
@@ -506,6 +527,12 @@ func TestWorkflowBuilderFieldsExposeLabelsAndTypes(t *testing.T) {
 		`id="workflow-blank-field"`,
 		`id="workflow-blank-assign"`,
 		`id="workflow-blank-form"`,
+		// L48 item 3: the row must say what each control wants without relying on
+		// an accessible name a sighted operator never reads, so the label input
+		// carries a visible placeholder and the kind select a visible caption.
+		`placeholder="Field label"`,
+		`class="workflow-field-caption"`,
+		`data-workflow-field-kind-caption aria-hidden="true">Type</label>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the field editor must contain %q, got: %.4000s", want, body)
@@ -594,20 +621,24 @@ func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
 
 	// A refused save (422) re-renders the operator's own submission, which the
 	// server did NOT store: the page is an unsaved edit from the first paint, so
-	// Save must be offered and the leave guard armed.
+	// its definition is protected by the leave guard. Save is offered but
+	// DISABLED while the findings the page already shows are still on it (L48):
+	// pressing it there only re-renders the same page. The first edit of the
+	// offending step clears its line, and the browser re-enables Save then.
 	refused := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", builderPageWithRefusedSubmission(), false)))
-	if strings.Contains(refused, `data-workflow-save disabled`) {
-		t.Errorf("a 422 page holds the operator's unsaved submission and must keep Save reachable, got: %.2000s", refused)
-	}
-	if !strings.Contains(refused, `data-workflow-save>Save</button>`) {
-		t.Errorf("the reachable save must be offered, got: %.2000s", refused)
+	if !strings.Contains(refused, `data-workflow-save disabled>Save</button>`) {
+		t.Errorf("a 422 page must not offer a save its shown findings refuse, got: %.2000s", refused)
 	}
 	if !strings.Contains(refused, `data-workflow-unsaved="1"`) {
 		t.Errorf("a 422 page must state that its definition is the refused submission, got: %.2000s", refused)
 	}
+	if !strings.Contains(refused, `data-workflow-issues="2"`) {
+		t.Errorf("the 422 page must carry the blocking count the browser clears on edit, got: %.2000s", refused)
+	}
 
-	// A category with no saved version has no baseline to be clean against: its
-	// steps came from the operator's own refused submission, so they stay savable.
+	// A category with no saved version and a refused submission behaves the same
+	// way: nothing is stored, so the page stays dirty (leave guard armed), and its
+	// shown finding keeps Save disabled until the operator edits.
 	neverSaved := builderPageData(i18n.English)
 	neverSaved.VersionNo = 0
 	neverSaved.SavedBy = ""
@@ -619,11 +650,11 @@ func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
 		Step: 0, Field: "definition", Message: "Add at least one step.",
 	}}
 	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", neverSaved, false)))
-	if strings.Contains(body, `data-workflow-save disabled`) {
-		t.Errorf("a category with no saved version must keep Save reachable, got: %.2000s", body)
+	if !strings.Contains(body, `data-workflow-save disabled>Save</button>`) {
+		t.Errorf("a never-saved page holding a shown finding must not offer the save it refuses, got: %.2000s", body)
 	}
-	if !strings.Contains(body, `data-workflow-save>Save</button>`) {
-		t.Errorf("the reachable save must be offered, got: %.2000s", body)
+	if !strings.Contains(body, `data-workflow-unsaved="1"`) {
+		t.Errorf("a never-saved refused submission stays dirty, got: %.2000s", body)
 	}
 }
 

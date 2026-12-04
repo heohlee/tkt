@@ -124,7 +124,7 @@ async function createPublishedHierarchyFixture(
   await openWorkflowBuilder(page, categoryID);
   const card = await addWorkflowStep(page, "form");
   await setStepActor(card, "assignee");
-  await setStepInstructions(page, card, "Handle the published hierarchy ticket");
+  await setStepInstructions(card, "Handle the published hierarchy ticket");
   await saveWorkflow(page);
   await expect(page.locator(".error-banner, [role='alert']")).toHaveCount(0);
 

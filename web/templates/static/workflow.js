@@ -112,7 +112,8 @@
   }
 
   const unsavedOnLoad = form.dataset.workflowUnsaved === "1";
-  const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline;
+  const isDirty = () =>
+    unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline;
 
   // ==== One-line summary of a collapsed card ====
   function summaryFor(card) {
@@ -160,12 +161,17 @@
     // is pending, so the bar has no version to call saved — no status text and no
     // saved dot. Removing the last step of a never-saved builder lands back here.
     const bare = !dirty && version === 0;
-    if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
-    // Save is the one control the dirty rule gates: a clean editor has nothing to
-    // publish, so pressing it there would create a version identical to the live
-    // one. The two pages that are unsaved on load (a refused save, and a
-    // never-saved category holding a step) keep it reachable.
-    if (saveButton) saveButton.disabled = !dirty;
+    if (saveBar)
+      saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
+    // Save is gated by two rules, in this order (L48). A clean editor has nothing
+    // to publish, so pressing it there would create a version identical to the
+    // live one. And while blocking findings the page ALREADY shows are on it
+    // (the findings a refused save re-rendered), pressing Save only re-renders
+    // the same page. The operator's first edit of the offending step clears that
+    // step's line, and the bar re-enables Save on the same keystroke, so fixing
+    // what the server named is always enough to retry. The refused page stays
+    // DIRTY either way, so the leave guard still protects it.
+    if (saveButton) saveButton.disabled = !dirty || blocked;
     if (saveText) {
       if (blocked) {
         saveText.textContent =
@@ -195,10 +201,10 @@
       caption.htmlFor = `${card.id}-field-${index}-label`;
       caption.textContent = fill(copy.fieldLabelIndex, index);
     }
-    if (kindCaption) {
-      kindCaption.htmlFor = `${card.id}-field-${index}-kind`;
-      kindCaption.textContent = fill(copy.fieldKindIndex, index);
-    }
+    if (kindCaption) kindCaption.htmlFor = `${card.id}-field-${index}-kind`;
+    // The caption reads "Type" for every row; the index stays in the control's
+    // accessible name so a screen reader can still tell the rows apart.
+    if (kind) kind.setAttribute("aria-label", fill(copy.fieldKindIndex, index));
     if (optionsCaption) optionsCaption.htmlFor = `${card.id}-field-${index}-options`;
     if (remove) remove.setAttribute("aria-label", fill(copy.fieldRemoveIndex, index));
   }
@@ -247,7 +253,9 @@
   // ==== Cards ====
   function setOpen(card, open) {
     card.classList.toggle("is-open", open);
-    card.querySelector("[data-workflow-toggle]")?.setAttribute("aria-expanded", open ? "true" : "false");
+    card
+      .querySelector("[data-workflow-toggle]")
+      ?.setAttribute("aria-expanded", open ? "true" : "false");
     const body = card.querySelector("[data-workflow-body]");
     if (body) body.hidden = !open;
   }
@@ -262,17 +270,40 @@
     control?.focus({ preventScroll: false });
   }
 
+  // The chevron is the disclosure control of its own card, so it has to fold it:
+  // pressing the head of the open card closes that card, and opening another one
+  // closes the card that was open. One card is open at a time, and no head is a
+  // control that ignores its own press.
+  function toggleCard(card) {
+    if (card.classList.contains("is-open")) setOpen(card, false);
+    else openCard(card, { focus: false });
+  }
+
   // A refused save renders its findings beside the step that owns them. The
   // first edit of that step clears its line: the next save re-validates the
   // whole definition, so a stale finding must not keep blocking the bar.
   function clearIssues(card) {
     const error = card.querySelector("[data-workflow-card-error]");
     if (!error) return;
+    // The bar counts FINDINGS, not steps: a card may carry several of them, and
+    // the count drops by every line this card was showing.
+    const cleared = error.children.length || 1;
     error.remove();
     card.classList.remove("has-error");
     card.dataset.issueState = "cleared";
-    issueCount = Math.max(0, issueCount - 1);
+    issueCount = Math.max(0, issueCount - cleared);
     card.querySelector("[data-workflow-toggle]")?.removeAttribute("aria-describedby");
+  }
+
+  // A finding that belongs to no single step (the ending setting, the document
+  // itself) sits in the page banner, and it clears the same way: the browser can
+  // only re-validate on the next save, so the first edit must release the block
+  // instead of pinning Save on a finding the operator is already changing.
+  function clearPageIssues() {
+    if (pageIssues === 0) return;
+    form.querySelector("[data-workflow-page-issues]")?.remove();
+    issueCount = Math.max(0, issueCount - pageIssues);
+    pageIssues = 0;
   }
 
   function cloneFrom(template, replacements = {}) {
@@ -357,9 +388,9 @@
     row.remove();
     sync();
     const next = rows.children[index] || rows.children[index - 1];
-    const target = next?.querySelector("[data-workflow-field-label]") || card?.querySelector(
-      "[data-workflow-add-field]",
-    );
+    const target =
+      next?.querySelector("[data-workflow-field-label]") ||
+      card?.querySelector("[data-workflow-add-field]");
     target?.focus({ preventScroll: true });
     announce(copy.liveFieldRemoved || "");
   }
@@ -386,7 +417,7 @@
     const toggle = target.closest("[data-workflow-toggle]");
     if (toggle) {
       const card = toggle.closest("[data-workflow-card]");
-      if (card) openCard(card, { focus: false });
+      if (card) toggleCard(card);
       return;
     }
     const move = target.closest("[data-workflow-move]");
@@ -422,6 +453,7 @@
   const onEdit = (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest("[data-workflow-discard]")) return;
+    clearPageIssues();
     const card = target.closest("[data-workflow-card]");
     if (card) clearIssues(card);
     const row = target.closest("[data-workflow-field]");
@@ -435,7 +467,8 @@
   // pointer drag, next to the per-card Move up/Move down controls.
   form.addEventListener("keydown", (event) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
-    const card = event.target instanceof Element ? event.target.closest("[data-workflow-card]") : null;
+    const card =
+      event.target instanceof Element ? event.target.closest("[data-workflow-card]") : null;
     if (!card) return;
     event.preventDefault();
     moveCard(card, event.key === "ArrowUp" ? -1 : 1);
@@ -494,15 +527,18 @@
   document.addEventListener("dragend", finishDrag);
 
   // ==== Discard ====
-  // Discard is a reload: the server render IS the saved definition, so going
-  // back to it needs no client-side copy of the baseline markup.
+  // Discard loads the stored definition again, and the server render IS it, so
+  // going back to it needs no client-side copy of the baseline markup. It is a
+  // GET of this page and never a reload: a refused save (422, and the 409
+  // conflict) renders ON the POST response, and reloading that document
+  // resubmits the POST and answers with the same page it was already showing.
   document.addEventListener("click", (event) => {
     const discard =
       event.target instanceof Element ? event.target.closest("[data-workflow-discard]") : null;
     if (!discard) return;
     event.preventDefault();
     bypassBeforeUnload = true;
-    window.location.reload();
+    window.location.replace(window.location.pathname + window.location.search);
   });
 
   // ==== Exit guards for unsaved workflow edits ====

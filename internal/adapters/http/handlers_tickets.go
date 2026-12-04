@@ -2361,8 +2361,13 @@ type workflowChecklistRow struct {
 	Meta      string
 	Kind      string
 	Fields    []domain.FormField
-	CanAct    bool
-	Blocked   string
+	// Instructions is the person step's own text, shown ABOVE the fields it
+	// collects (L48): the row's Name keeps only its first line, so the whole
+	// instruction needs its own line on the form. Empty for a step with no
+	// fields — an instructions-only step already reads as its own name.
+	Instructions string
+	CanAct       bool
+	Blocked      string
 }
 
 // ticketID resolves and validates the {id} path parameter; 0 + false on a
@@ -2741,12 +2746,13 @@ func completionAuditsByStep(steps []domain.WorkflowStep, events []domain.AuditEv
 func checklistStepName(tr i18n.Translator, step domain.WorkflowStep, desk string) string {
 	switch step.Type {
 	case domain.StepForm:
-		// An instructions-only step asks for nothing: its instruction IS the task
-		// (admin-authored content, shown verbatim — S11).
-		if step.Form != nil && len(step.Form.Fields) == 0 {
-			if instructions := strings.TrimSpace(step.Form.Instructions); instructions != "" {
-				return instructions
-			}
+		// A person step's instructions ARE its task (S4, admin-authored content
+		// shown verbatim — S11), whether or not the step also collects fields
+		// (L48): the row names the step by the first line, and the form shows the
+		// whole text. The canned label survives only for a step with no
+		// instructions at all.
+		if heading := application.PersonStepHeading(step); heading != "" {
+			return heading
 		}
 		if step.Form != nil && step.Form.Actor == domain.FormActorRequester {
 			return tr.T("tickets.checklist.step.form_requester")
@@ -2789,6 +2795,12 @@ func (h *TicketHandlers) fillChecklistCurrent(tr i18n.Translator, row *workflowC
 		row.Kind = "form"
 		if step.Form != nil {
 			row.Fields = step.Form.Fields
+			// The person who must act reads the instructions above the fields they
+			// answer (L48). An instructions-only step asks for nothing, and its
+			// whole text is already the row's name, so it does not repeat it.
+			if len(step.Form.Fields) > 0 {
+				row.Instructions = application.PersonStepInstructions(step)
+			}
 			if step.Form.Actor == domain.FormActorRequester {
 				row.CanAct = t.RequesterUserID != nil && *t.RequesterUserID == actor.ID
 			} else {

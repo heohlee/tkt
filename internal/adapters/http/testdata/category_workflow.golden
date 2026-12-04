@@ -230,11 +230,11 @@
           <li class="workflow-field-row" data-workflow-field data-field-key="laptop">
             <div class="workflow-field-cell">
               <label class="visually-hidden" for="workflow-step-3-field-1-label" data-workflow-field-label-caption>Field 1 label</label>
-              <input id="workflow-step-3-field-1-label" type="text" value="Laptop model" data-workflow-field-label autocomplete="off">
+              <input id="workflow-step-3-field-1-label" type="text" value="Laptop model" data-workflow-field-label autocomplete="off" placeholder="Field label">
             </div>
             <div class="workflow-field-cell">
-              <label class="visually-hidden" for="workflow-step-3-field-1-kind" data-workflow-field-kind-caption>Field 1 type</label>
-              <select id="workflow-step-3-field-1-kind" data-workflow-field-kind>
+              <label class="workflow-field-caption" for="workflow-step-3-field-1-kind" data-workflow-field-kind-caption aria-hidden="true">Type</label>
+              <select id="workflow-step-3-field-1-kind" data-workflow-field-kind aria-label="Field 1 type">
                 <option value="short_text" selected>Short text</option>
                 <option value="long_text">Long text</option>
                 <option value="checkbox">Checkbox</option>
@@ -252,11 +252,11 @@
           <li class="workflow-field-row" data-workflow-field data-field-key="notes">
             <div class="workflow-field-cell">
               <label class="visually-hidden" for="workflow-step-3-field-2-label" data-workflow-field-label-caption>Field 2 label</label>
-              <input id="workflow-step-3-field-2-label" type="text" value="What they need it for" data-workflow-field-label autocomplete="off">
+              <input id="workflow-step-3-field-2-label" type="text" value="What they need it for" data-workflow-field-label autocomplete="off" placeholder="Field label">
             </div>
             <div class="workflow-field-cell">
-              <label class="visually-hidden" for="workflow-step-3-field-2-kind" data-workflow-field-kind-caption>Field 2 type</label>
-              <select id="workflow-step-3-field-2-kind" data-workflow-field-kind>
+              <label class="workflow-field-caption" for="workflow-step-3-field-2-kind" data-workflow-field-kind-caption aria-hidden="true">Type</label>
+              <select id="workflow-step-3-field-2-kind" data-workflow-field-kind aria-label="Field 2 type">
                 <option value="short_text">Short text</option>
                 <option value="long_text" selected>Long text</option>
                 <option value="checkbox">Checkbox</option>
@@ -274,11 +274,11 @@
           <li class="workflow-field-row" data-workflow-field data-field-key="dock">
             <div class="workflow-field-cell">
               <label class="visually-hidden" for="workflow-step-3-field-3-label" data-workflow-field-label-caption>Field 3 label</label>
-              <input id="workflow-step-3-field-3-label" type="text" value="Needs a dock" data-workflow-field-label autocomplete="off">
+              <input id="workflow-step-3-field-3-label" type="text" value="Needs a dock" data-workflow-field-label autocomplete="off" placeholder="Field label">
             </div>
             <div class="workflow-field-cell">
-              <label class="visually-hidden" for="workflow-step-3-field-3-kind" data-workflow-field-kind-caption>Field 3 type</label>
-              <select id="workflow-step-3-field-3-kind" data-workflow-field-kind>
+              <label class="workflow-field-caption" for="workflow-step-3-field-3-kind" data-workflow-field-kind-caption aria-hidden="true">Type</label>
+              <select id="workflow-step-3-field-3-kind" data-workflow-field-kind aria-label="Field 3 type">
                 <option value="short_text">Short text</option>
                 <option value="long_text">Long text</option>
                 <option value="checkbox" selected>Checkbox</option>
@@ -412,11 +412,11 @@
   <template id="workflow-blank-field">          <li class="workflow-field-row" data-workflow-field data-field-key="">
             <div class="workflow-field-cell">
               <label class="visually-hidden" for="workflow-step-__uid__-field-__index__-label" data-workflow-field-label-caption>Field __index__ label</label>
-              <input id="workflow-step-__uid__-field-__index__-label" type="text" value="" data-workflow-field-label autocomplete="off">
+              <input id="workflow-step-__uid__-field-__index__-label" type="text" value="" data-workflow-field-label autocomplete="off" placeholder="Field label">
             </div>
             <div class="workflow-field-cell">
-              <label class="visually-hidden" for="workflow-step-__uid__-field-__index__-kind" data-workflow-field-kind-caption>Field __index__ type</label>
-              <select id="workflow-step-__uid__-field-__index__-kind" data-workflow-field-kind>
+              <label class="workflow-field-caption" for="workflow-step-__uid__-field-__index__-kind" data-workflow-field-kind-caption aria-hidden="true">Type</label>
+              <select id="workflow-step-__uid__-field-__index__-kind" data-workflow-field-kind aria-label="Field __index__ type">
                 <option value="short_text" selected>Short text</option>
                 <option value="long_text">Long text</option>
                 <option value="checkbox">Checkbox</option>

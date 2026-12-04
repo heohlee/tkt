@@ -433,6 +433,102 @@ func TestTicketWorkflowRuntime_ChecklistAutomaticCompletionOmitsActor(t *testing
 	}
 }
 
+// TestTicketWorkflowRuntime_PersonStepShowsItsInstructions locks L48 item 1
+// (S4): a person step's instructions ARE the task, so the Steps card names the
+// step by them (first line, trimmed) even when the step also asks for fields,
+// and the form that asks for those fields shows the whole text above them. The
+// canned "answers the form" label survives only for a step with no
+// instructions. It covers the requester's view, the assignee's view and the
+// finished summary.
+func TestTicketWorkflowRuntime_PersonStepShowsItsInstructions(t *testing.T) {
+	h := newHarness(t)
+	cat, err := h.categories.Create(t.Context(), "InstructionsOnTheTicket")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	// Two person steps, each with instructions AND a field: the case the canned
+	// label used to hide.
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:        domain.FormActorRequester,
+			Instructions: "Upload the signed contract\nand the annex",
+			Fields:       []domain.FormField{{Key: "contract", Label: "Contract file", Kind: domain.FieldShortText, Required: true}},
+		}},
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:        domain.FormActorAssignee,
+			Instructions: "Verify the signature",
+			Fields:       []domain.FormField{{Key: "notes", Label: "Notes", Kind: domain.FieldLongText}},
+		}},
+	}, domain.OnFinishResolve)
+
+	// The harness admin creates the ticket, so they are its requester: the first
+	// step is theirs and its form renders for them.
+	tkt := h.seedTicket(t, "instructions on the ticket", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	path := "/tickets/" + itoa(tkt.ID)
+
+	requester := h.get(t, path, false).Body.String()
+	for _, want := range []string{
+		`<span class="workflow-checklist-name">Upload the signed contract</span>`,
+		`<p class="workflow-pending-instructions">Upload the signed contract
+and the annex</p>`,
+		`<label for="answer_0">Contract file</label>`,
+		`<span class="workflow-checklist-name">Verify the signature</span>`,
+	} {
+		if !strings.Contains(requester, want) {
+			t.Errorf("requester view missing %q: %.900s", want, requester)
+		}
+	}
+	for _, canned := range []string{"The requester answers the form", "The agent answers the form"} {
+		if strings.Contains(requester, canned) {
+			t.Errorf("a step with instructions must not read the canned %q: %.600s", canned, requester)
+		}
+	}
+	if strings.Index(requester, "workflow-pending-instructions") > strings.Index(requester, `for="answer_0"`) {
+		t.Error("the instructions must render ABOVE the fields they introduce")
+	}
+
+	// The requester answers, then the run asks the assignee: the same naming and
+	// the same instructions above that step's field.
+	if rec := h.postForm(t, path+"/workflow/steps/1/complete", url.Values{"answer_0": {"signed.pdf"}}, false); rec.Code != http.StatusOK {
+		t.Fatalf("requester completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	assignee := h.createUser(t, "Step Owner", "step-owner@tkt.test", "s3cret-pass-12")
+	h.assignTicket(t, tkt.ID, assignee.ID)
+	assigneeView := h.getAs(t, path, h.sessionFor(t, assignee.ID)).Body.String()
+	for _, want := range []string{
+		`<span class="workflow-checklist-name">Verify the signature</span>`,
+		`<p class="workflow-pending-instructions">Verify the signature</p>`,
+		`<label for="answer_0">Notes</label>`,
+	} {
+		if !strings.Contains(assigneeView, want) {
+			t.Errorf("assignee view missing %q: %.900s", want, assigneeView)
+		}
+	}
+	for _, canned := range []string{"The requester answers the form", "The agent answers the form"} {
+		if strings.Contains(assigneeView, canned) {
+			t.Errorf("the assignee's step must not read the canned %q: %.600s", canned, assigneeView)
+		}
+	}
+
+	// The last step ends the run: the finished summary keeps the same names, so
+	// the record on the ticket still says what each step was called.
+	if rec := h.postFormAs(t, path+"/workflow/steps/2/complete", url.Values{"answer_0": {"looks right"}}, h.sessionFor(t, assignee.ID)); rec.Code != http.StatusOK {
+		t.Fatalf("assignee completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	finished := h.get(t, path, false).Body.String()
+	if !strings.Contains(finished, "workflow-pending-finished") {
+		t.Fatalf("the finished run must keep its summary: %.600s", finished)
+	}
+	for _, want := range []string{
+		`<span class="workflow-checklist-name">Upload the signed contract</span>`,
+		`<span class="workflow-checklist-name">Verify the signature</span>`,
+	} {
+		if !strings.Contains(finished, want) {
+			t.Errorf("finished summary missing %q: %.900s", want, finished)
+		}
+	}
+}
+
 // TestTicketWorkflowRuntime_LegacyUnpinnedReadableNoVersionExposure proves an
 // unpinned legacy ticket (no run, no pin) stays readable, renders no Pending
 // Actions card, and exposes no internal workflow version/pin/technical cursor

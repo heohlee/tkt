@@ -830,7 +830,8 @@
   .workflow-reuse-body label{display:block;margin:0 0 6px;color:var(--ink-soft);font-size:12px;font-weight:500}
   .workflow-reuse-body select{width:100%;height:36px;margin:0 0 8px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink-soft);font:inherit;font-size:13px}
   .workflow-reuse-body .btn{width:100%;margin-top:10px;justify-content:center}
-  .workflow-form{display:flex;flex-direction:column;gap:10px;max-width:920px}
+  .workflow-form{display:flex;flex-direction:column;gap:10px;max-width:920px;padding-bottom:72px}
+  .workflow-form :is(a,button,input,select,summary),.workflow-step-card,.workflow-add,.workflow-finish{scroll-margin-bottom:80px}
   .workflow-step-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
   .workflow-step-card{position:relative;flex:none;border:1px solid var(--line);border-radius:12px;background:var(--card)}
   .workflow-step-card:hover{border-color:var(--line-strong)}
@@ -868,7 +869,7 @@
   .workflow-seg-fieldset{border:0;margin:0;padding:0;min-width:0}
   .workflow-seg-fieldset>legend{padding:0;margin:0 0 6px;color:var(--ink-soft);font-size:12px;font-weight:500}
   .workflow-seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:8px;overflow:hidden;background:var(--card)}
-  .workflow-seg-option{position:relative;display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px;color:var(--ink-soft);font-size:13px;cursor:pointer}
+  .workflow-seg-option{position:relative;display:inline-flex;align-items:center;gap:7px;min-height:34px;padding:0 12px;color:var(--ink-soft);font-size:13px;cursor:pointer}
   .workflow-seg-option+.workflow-seg-option{border-left:1px solid var(--line-strong)}
   .workflow-seg-option:hover{background:var(--hover);color:var(--ink)}
   .workflow-seg-option:has(input:checked){background:var(--accent-soft);color:var(--accent-ink);font-weight:500}
@@ -879,7 +880,8 @@
   .workflow-fields-head .help{margin:0}
   .workflow-fields-head .help[hidden]{display:none}
   .workflow-field-list{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
-  .workflow-field-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,168px) auto 30px;gap:8px;align-items:center}
+  .workflow-field-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,168px) auto 30px;gap:8px;align-items:end}
+  .workflow-field-caption{display:block;margin:0 0 4px;color:var(--muted);font-size:11px;font-weight:500}
   .workflow-field-cell{min-width:0}
   .workflow-field-row input[type=text],.workflow-field-row select{width:100%;height:32px;min-width:0;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink-soft);font:inherit;font-size:13px}
   .workflow-field-required{display:inline-flex;align-items:center;gap:7px;height:32px;color:var(--ink-soft);font-size:12px;white-space:nowrap}
@@ -974,6 +976,7 @@
   .workflow-checklist-meta-nobody{color:var(--amber)}
   .workflow-checklist-blocked{margin:2px 0 0;font-size:12px;color:var(--amber)}
   .workflow-pending-form{margin-top:6px}
+  .workflow-pending-instructions{margin:0 0 8px;color:var(--ink-soft);font-size:13px;white-space:pre-wrap}
   .workflow-pending-form .field{margin-bottom:8px}
   .workflow-pending-form textarea{min-height:0;resize:vertical}
   .workflow-pending-complete{margin-top:0}
@@ -1104,6 +1107,8 @@
     .workflow-card-row{grid-template-columns:1fr}
     .workflow-card-head{padding-right:8px}
     .workflow-card-body{padding-left:28px;padding-right:12px}
+    .workflow-form{padding-bottom:104px}
+    .workflow-form :is(a,button,input,select,summary),.workflow-step-card,.workflow-add,.workflow-finish{scroll-margin-bottom:120px}
     .workflow-field-row{grid-template-columns:minmax(0,1fr) 30px}
     .workflow-field-cell,.workflow-field-required{grid-column:1}
     .workflow-field-required{grid-row:3;justify-self:start}
@@ -1193,7 +1198,6 @@
   .agent-queue-title{font-size:14px;font-weight:600;color:var(--ink-strong);margin:0 0 10px}
   .agent-queue-count{font-weight:500;color:var(--muted)}
   .agent-task{display:block;margin-top:4px;font-size:12px;color:var(--ink-soft)}
-  .agent-task-label{color:var(--muted)}
   .agent-fold{margin-top:10px}
   .agent-fold > summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--muted);padding:8px 0;width:max-content;max-width:100%}
   .agent-fold > summary:hover{color:var(--ink)}
