@@ -2,6 +2,7 @@ package container
 
 import (
 	"fmt"
+	goversion "go/version"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,6 +77,11 @@ func TestContractsParse(t *testing.T) {
 		}
 		if strings.Count(version, ".") != 2 {
 			t.Fatalf("go.mod go directive = %q, want a full patch version such as 1.26.11", version)
+		}
+		// The floor is the first patch with the security fixes the gate needs;
+		// a coordinated downgrade of both files below it still fails here.
+		if goversion.Compare("go"+version, "go1.26.11") < 0 {
+			t.Errorf("go.mod go directive %s is below the corrected patch 1.26.11", version)
 		}
 		pin := "FROM golang:" + version + " AS build"
 		if !slices.Contains(lines("Dockerfile"), pin) {

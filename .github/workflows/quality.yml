@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
 
-# Pull requests cancel superseded runs; pushes to main never do, so every merge
-# finishes its race-full run instead of being killed by the next merge.
+# A pull request shares one group per branch and cancels superseded runs. Each
+# push to main gets its own group (keyed by commit), so a later merge neither
+# cancels nor queues behind an earlier one and every merge finishes race-full.
 concurrency:
-  group: go-quality-${{ github.ref }}
+  group: go-quality-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
