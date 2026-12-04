@@ -71,8 +71,9 @@ export function collectObservability(page: Page): {
   // of the old document still in flight with net::ERR_ABORTED, and Playwright
   // 1.65 reports them as failed. Such a request is not a failure when another
   // main-frame navigation was issued after the document that sent it was
-  // committed. Any other failure, an ERR_ABORTED with no newer navigation
-  // included, is recorded.
+  // committed and the request only read (GET or HEAD): a cancelled write is a
+  // lost save, so it is recorded even when a navigation superseded it. Any
+  // other failure, an ERR_ABORTED with no newer navigation included, is recorded.
   let committed = 0; // request count at the latest main-frame commit
   let issued = 0;
   let lastNavigation: { request: Request; at: number } | undefined;
@@ -95,7 +96,8 @@ export function collectObservability(page: Page): {
       lastNavigation !== undefined &&
       lastNavigation.request !== req &&
       lastNavigation.at > (documentOf.get(req) ?? issued);
-    if (failure?.errorText === "net::ERR_ABORTED" && superseded) return;
+    const readOnly = req.method() === "GET" || req.method() === "HEAD";
+    if (failure?.errorText === "net::ERR_ABORTED" && superseded && readOnly) return;
     failedRequests.push(`${req.method()} ${url} :: ${failure?.errorText ?? "unknown"}`);
   });
   page.on("response", (resp) => {
