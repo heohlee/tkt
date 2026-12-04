@@ -1,7 +1,7 @@
 ---
 name: design-system
 description: "Trigger: templates, CSS, layout, visual components, responsive behavior, accessibility, or visible HTMX interactions. Extend TKT's approved design patterns, theme tokens, and measured checks."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "2.0"

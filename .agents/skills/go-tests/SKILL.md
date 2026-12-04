@@ -1,7 +1,7 @@
 ---
 name: go-tests
 description: "Trigger: Go tests, backend behavior, authorization, domain rules, migrations, golden fixtures, or Go CI evidence. Govern the five Go test layers of this repository and the gates that prove them."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "1.0"
@@ -70,7 +70,7 @@ Five layers, each with a different reality. Identify the layer before touching i
 1. Identify the layer from the layer map, then read the existing tests in that package before writing. In this repository the conventions live in file comments, not in prose docs.
 2. Reuse the existing harness, helpers, and seeds. Add a helper only when nothing existing can express the arrangement.
 3. Update the smallest existing test that owns the behavior instead of creating a parallel file. Keep one canonical test per contract.
-4. Run the focused package first, then the full set: `go test ./internal/... -race -count=1`.
+4. Run the focused package first (`go test ./internal/<pkg>/... -race -count=1`), then the closing gates of rule 14 over every package, `cmd/server` included.
 5. Run the closing gates from rule 14, and the coverage command from rule 15 whenever the change touches tested code.
 6. Report the layer touched, the exact commands with their results, and any gate you did not run.
 
@@ -87,6 +87,6 @@ Report: the layer and package touched, files changed, the focused and full comma
 - `../../../cmd/server/main_test.go` — built-binary process tests
 - `../../../e2e/README.md` — the layer boundary and what is delegated to Go
 - `../../../.github/workflows/quality.yml` — formatting, tidy, vet, build, and race
-- `../../../.github/workflows/coverage.yml` — the global 75.0 threshold
+- `../../../.github/workflows/coverage.yml` — the global coverage threshold and its command
 - `../../../.github/workflows/security.yml` — staticcheck and govulncheck
 - Behavioral requirements a Go test aligns against live in Engram records scoped to `project: "tkt"`; search them before changing a domain rule or authorization
