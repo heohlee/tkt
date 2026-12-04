@@ -409,7 +409,7 @@ func newHarnessWithAdmin(t *testing.T, seedAdmin bool) *harness {
 		renderer: renderer,
 		mux:      mux, mw: mw,
 		handler: NewAPIHandlers(application.NewAPIAccessService(s.APIAccessStore(), s.UserStore(), clock, nil), clock).
-			WithReads(APIReadServices{Tickets: ticketSvc, Search: searchSvc, Categories: catSvc, Users: usersSvc, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), clock).WithFolders(s.FolderStore()), Workflows: workflowSvc, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore()}).
+			WithReads(APIReadServices{Tickets: ticketSvc, Search: searchSvc, Categories: catSvc, Users: usersSvc, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), clock).WithFolders(s.FolderStore()), Workflows: workflowSvc, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore(), Desks: s.DeskStore()}).
 			WithWrites(APIWriteServices{Comments: commentSvc, Runner: application.NewWorkflowRunner(clock).WithFollowers(followSvc), Workflow: s.WorkflowUnitOfWork()}).
 			Branch(oauthHandlers.Branch(mw.Wrap(NewBodyLimitMiddleware().Wrap(mux)))),
 	}

@@ -47,7 +47,7 @@
         {{if .View.Ticket.Description}}<p class="ticket-description">{{.View.Ticket.Description}}</p>{{else}}<p class="empty">{{t "tickets.detail.no_description"}}</p>{{end}}
 {{if .Attachments}}        <ul class="attachments" aria-label="{{t "tickets.detail.attachments"}}">{{range .Attachments}}<li><a class="attachment-name" href="/attachments/{{.ID}}">{{.FileName}}</a> <span class="attachment-size">{{fileSize .Size}}</span></li>{{end}}</ul>
 {{end}}      </div>
-{{if .Pending.Active}}      <div class="card detail-steps">{{template "workflow_pending" .}}</div>
+{{if or .Pending.Active .Pending.Finished}}      <div class="card detail-steps">{{template "workflow_pending" .}}</div>
 {{end}}{{if not .TimelineOldestFirst}}{{template "detail_replies" .}}
 {{end}}      <div class="card detail-activity">
         <div class="detail-activity-head">
@@ -86,7 +86,7 @@
             </div>
             <div class="prop-row">
               <span class="prop-label">{{t "tickets.detail.desk"}}</span>
-{{if .Claim.Active}}              <span class="prop-value">{{.Claim.DeskName}}</span>
+{{if .Desk}}              <span class="prop-value">{{.Desk}}</span>
 {{else}}              <span class="prop-value prop-value-empty">—</span>
 {{end}}            </div>
 {{if .Followers}}{{template "followers_row" .Followers}}

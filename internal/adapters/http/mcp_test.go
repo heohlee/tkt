@@ -58,7 +58,7 @@ func newMCPFixture(t *testing.T) *mcpFixture {
 	access := application.NewAPIAccessService(s.APIAccessStore(), s.UserStore(), h.clock, nil)
 	follows := application.NewFollowService(s.TicketStore(), s.UserStore(), s.TicketFollowerStore(), h.clock).WithDesks(s.DeskStore())
 	api := NewAPIHandlers(access, h.clock).
-		WithReads(APIReadServices{Tickets: h.tickets, Search: h.search, Categories: h.categories, Users: h.users, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), h.clock), Workflows: h.workflows, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore()}).
+		WithReads(APIReadServices{Tickets: h.tickets, Search: h.search, Categories: h.categories, Users: h.users, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), h.clock), Workflows: h.workflows, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore(), Desks: s.DeskStore()}).
 		WithWrites(APIWriteServices{Comments: h.comments, Runner: application.NewWorkflowRunner(h.clock).WithFollowers(follows), Workflow: s.WorkflowUnitOfWork()})
 	m := NewMCPHandlers(oauth, api)
 	return &mcpFixture{h: h, oauth: oauth, access: access, api: api, mcp: m, root: root,
@@ -576,6 +576,104 @@ func TestMCPCompleteWorkflowStepClaims(t *testing.T) {
 		t.Fatalf("claim = %#v", claimed)
 	}
 	assertAPIWorkflow(t, claimed, `{"current_position": 2, "on_finish": "leave_open", "pending_step": null}`)
+}
+
+// TestMCPGetTicketShowsTheClaimStep proves get_ticket carries the same claim
+// projection the REST detail answers (A1): the member of the step's desk reads
+// the claim step with its desk name, while the ticket's requester — who cannot
+// claim it — reads null and keeps only current_position.
+func TestMCPGetTicketShowsTheClaimStep(t *testing.T) {
+	f := newMCPFixture(t)
+	agent := seedUserRole(t, f.h.store, "Ava", "ava@tkt.test", domain.RoleAgent)
+	desk, err := f.h.desks.Create(t.Context(), *f.h.admin, "Returns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.desks.AddMember(t.Context(), *f.h.admin, desk.ID, agent.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	reporter := seedUserRole(t, f.h.store, "Rita", "rita@tkt.test", domain.RoleUser)
+	ticket, err := f.h.tickets.Create(t.Context(), *reporter, application.CreateTicketInput{Title: "Return the laptop", CategoryID: f.h.bugCategory.ID, Priority: domain.PriorityMedium})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := f.mint(t, agent, "")
+	detail := toolObject(t, callTool(t, f.session(t, token), "get_ticket", map[string]any{"ticket_id": ticket.ID}))
+	assertAPIWorkflow(t, detail, `{
+		"current_position": 1,
+		"on_finish": "leave_open",
+		"pending_step": {"position": 1, "actor": "claim", "desk": "Returns", "instructions": "", "fields": []}
+	}`)
+	reporterToken, _ := f.mint(t, reporter, "")
+	mine := toolObject(t, callTool(t, f.session(t, reporterToken), "get_ticket", map[string]any{"ticket_id": ticket.ID}))
+	assertAPIWorkflow(t, mine, `{"current_position": 1, "on_finish": "leave_open", "pending_step": null}`)
+}
+
+// TestMCPClaimRefusalBoundary pins the ORDER of the two claim refusals (T8b,
+// S6): the ticket read decides first, so a caller who cannot read the ticket
+// gets the same 404 a missing ticket gets, and only a caller who can read it
+// while not being an active member of the step's desk gets the documented 403.
+// Neither refusal writes anything: the ticket keeps its state, its assignee and
+// its workflow position.
+func TestMCPClaimRefusalBoundary(t *testing.T) {
+	f := newMCPFixture(t)
+	member := seedUserRole(t, f.h.store, "Mia", "mia@tkt.test", domain.RoleAgent)
+	outsider := seedUserRole(t, f.h.store, "Otis", "otis@tkt.test", domain.RoleAgent)
+	desk, err := f.h.desks.Create(t.Context(), *f.h.admin, "Returns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	if err := f.h.desks.AddMember(t.Context(), *f.h.admin, desk.ID, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	reporter := seedUserRole(t, f.h.store, "Rita", "rita-claim@tkt.test", domain.RoleUser)
+	ticket, err := f.h.tickets.Create(t.Context(), *reporter, application.CreateTicketInput{Title: "Return the laptop", CategoryID: f.h.bugCategory.ID, Priority: domain.PriorityMedium})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"ticket_id": ticket.ID, "position": 1}
+	counts := f.counts(t)
+
+	// The root reads every ticket and belongs to no desk: readable, not
+	// claimable, which is the documented 403.
+	rootToken, _ := f.mint(t, f.root, "")
+	rootSession := f.session(t, rootToken)
+	if detail := toolObject(t, callTool(t, rootSession, "get_ticket", map[string]any{"ticket_id": ticket.ID})); detail["id"] != float64(ticket.ID) {
+		t.Fatalf("root detail = %#v", detail)
+	}
+	toolProblem(t, callTool(t, rootSession, "complete_workflow_step", args), problemForbidden, claimRefusalMessage)
+
+	// The desk member reads the claim step with its desk and no instructions or
+	// fields, exactly the documented projection.
+	memberToken, _ := f.mint(t, member, "")
+	memberSession := f.session(t, memberToken)
+	assertAPIWorkflow(t, toolObject(t, callTool(t, memberSession, "get_ticket", map[string]any{"ticket_id": ticket.ID})), `{
+		"current_position": 1,
+		"on_finish": "leave_open",
+		"pending_step": {"position": 1, "actor": "claim", "desk": "Returns", "instructions": "", "fields": []}
+	}`)
+
+	// An agent who never joined the desk cannot read the ticket at all, so the
+	// read answers first and the claim never reaches its own guard.
+	outsiderToken, _ := f.mint(t, outsider, "")
+	toolProblem(t, callTool(t, f.session(t, outsiderToken), "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 1}), problemNotFound)
+
+	// Neither refusal wrote anything.
+	if got := f.counts(t); got[0] != counts[0] || got[1] != counts[1] || got[2] != counts[2] {
+		t.Fatalf("a refused claim wrote data: %v -> %v", counts, got)
+	}
+	db := f.h.rawDB(t)
+	if assignee, set := scanOneNullableInt(t, db, "SELECT user_id FROM tickets WHERE id=?", ticket.ID); set {
+		t.Errorf("a refused claim assigned the ticket to %d", assignee)
+	}
+	if state := scanOneString(t, db, "SELECT state FROM tickets WHERE id=?", ticket.ID); state != string(domain.StateNew) {
+		t.Errorf("a refused claim moved the ticket to %q, want %q", state, domain.StateNew)
+	}
+	if cur := scanOneInt(t, db, "SELECT current_step_index FROM ticket_workflow_runs WHERE ticket_id=?", ticket.ID); cur != 0 {
+		t.Errorf("a refused claim moved the run cursor to %d, want 0", cur)
+	}
 }
 
 func TestMCPMissingScopeAsksForStepUp(t *testing.T) {

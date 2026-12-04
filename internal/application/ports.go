@@ -842,6 +842,12 @@ type DeskStore interface {
 	AddMember(ctx context.Context, deskID, userID int64, createdAt time.Time) error
 	RemoveMember(ctx context.Context, deskID, userID int64) error
 	ListMembers(ctx context.Context, deskID int64) ([]domain.User, error)
+	// ListActiveMemberCounts answers, in ONE read, how many members of each desk
+	// could actually take a ticket routed to it: active users holding agent,
+	// admin or root — the SAME eligibility the save gate and the catalog tree
+	// apply, so a presentation count can never promise a desk the gate refuses.
+	// A desk with no such member is absent from the map.
+	ListActiveMemberCounts(ctx context.Context) (map[int64]int, error)
 }
 
 // DeskMembershipStore answers the one desk question the workflow follower

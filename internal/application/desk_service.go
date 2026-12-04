@@ -140,6 +140,18 @@ func (s *DeskService) ListEligibleMembers(ctx context.Context, actor domain.User
 	return eligible, nil
 }
 
+// ActiveMemberCounts answers how many members of each desk could actually take a
+// ticket routed to it (active agent, admin or root — the save gate's own
+// eligibility), keyed by desk id. A desk with no such member is absent from the
+// map. It is presentation only: the save gate re-reads the same facts when the
+// definition is saved, so a stale count can never widen what is allowed.
+func (s *DeskService) ActiveMemberCounts(ctx context.Context, actor domain.User) (map[int64]int, error) {
+	if err := manageDesks(actor); err != nil {
+		return nil, err
+	}
+	return s.desks.ListActiveMemberCounts(ctx)
+}
+
 func manageDesks(actor domain.User) error {
 	if !NewPolicy().Capabilities(actor.Role).Require(CapManageDesks) {
 		return domain.NewForbiddenError("desk management not allowed")

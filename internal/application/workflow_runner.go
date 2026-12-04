@@ -593,7 +593,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues,
 				if s == "on" || s == "true" {
 					b = true
 				} else {
-					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: invalid checkbox value", i+1), Key: "error.answers.invalid_checkbox", Args: []any{i + 1}}
+					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s has an invalid checkbox value", step, f.Label), Key: "error.answers.invalid_checkbox", Args: []any{step, f.Label}}
 				}
 			}
 			// Required on a checkbox means "must be ticked" (#317): the box has
@@ -601,7 +601,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues,
 			// This mirrors the unit-of-work recheck, which is now the second layer
 			// rather than the only one.
 			if f.Required && !b {
-				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s must be ticked", i+1, f.Key), Key: "error.answers.must_be_ticked", Args: []any{i + 1, f.Key}}
+				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s must be ticked", step, f.Label), Key: "error.answers.must_be_ticked", Args: []any{step, f.Label}}
 			}
 			out[i] = b
 		case domain.FieldShortText, domain.FieldLongText:
@@ -633,7 +633,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues,
 				}
 			}
 			if !ok {
-				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: invalid option %q", i+1, s), Key: "error.answers.invalid_option", Args: []any{i + 1, s}}
+				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s has an invalid option %q", step, f.Label, s), Key: "error.answers.invalid_option", Args: []any{step, f.Label, s}}
 			}
 			out[i] = s
 		default:

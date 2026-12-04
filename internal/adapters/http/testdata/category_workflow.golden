@@ -89,7 +89,7 @@
     <div class="workflow-header-main">
       <nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/categories">Catalog</a><span aria-hidden="true"> / </span><span>Laptop request</span></nav>
       <h1 class="page-title">Configure workflow</h1>
-      <p class="workflow-page-meta"><span class="workflow-version-badge" data-workflow-version>Version 7</span><span data-workflow-saved-by>saved by Ana Ruiz, 10:00 · 06-08-2026</span></p>
+      <p class="workflow-page-meta"><span data-workflow-saved-by>Saved by Ana Ruiz · 10:00 · 06-08-2026</span></p>
     </div>
     <div class="page-actions">
       <details class="workflow-reuse">
@@ -101,7 +101,7 @@
             <option value="2">Printer support</option>
             <option value="3">Account access</option>
           </select>
-          <p class="help">Replaces this workflow with a new version.</p>
+          <p class="help">Replaces this workflow.</p>
           <button class="btn" type="submit">Copy and save</button>
         </form>
       </details>
@@ -109,7 +109,7 @@
   </header>
 
 <section id="workflow-builder" class="workflow-builder" aria-label="Workflow steps">
-  <form method="post" action="/categories/1/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{&#34;chooseDesk&#34;:&#34;Choose a desk&#34;,&#34;noFields&#34;:&#34;Task with no fields&#34;,&#34;actorNames&#34;:{&#34;assignee&#34;:&#34;Assignee&#34;,&#34;requester&#34;:&#34;Requester&#34;},&#34;strategyNames&#34;:{&#34;claim&#34;:&#34;Claim&#34;,&#34;least_loaded&#34;:&#34;Least loaded&#34;},&#34;fieldCountOne&#34;:&#34;%s field&#34;,&#34;fieldCountOther&#34;:&#34;%s fields&#34;,&#34;requiredCountOne&#34;:&#34;1 required&#34;,&#34;requiredCountOther&#34;:&#34;%s required&#34;,&#34;fieldRequired&#34;:&#34;Required&#34;,&#34;fieldMustBeTicked&#34;:&#34;Must be ticked&#34;,&#34;fieldLabelIndex&#34;:&#34;Field %s label&#34;,&#34;fieldKindIndex&#34;:&#34;Field %s type&#34;,&#34;fieldRemoveIndex&#34;:&#34;Remove field %s&#34;,&#34;moveUpIndex&#34;:&#34;Move step %s up&#34;,&#34;moveDownIndex&#34;:&#34;Move step %s down&#34;,&#34;removeStepIndex&#34;:&#34;Remove step %s&#34;,&#34;liveAdded&#34;:&#34;Step added.&#34;,&#34;liveRemoved&#34;:&#34;Step removed.&#34;,&#34;liveMoved&#34;:&#34;Step moved to position %s.&#34;,&#34;liveFieldAdded&#34;:&#34;Field added.&#34;,&#34;liveFieldRemoved&#34;:&#34;Field removed.&#34;,&#34;saved&#34;:&#34;Saved&#34;,&#34;dirty&#34;:&#34;Unsaved changes · saving creates version %s&#34;,&#34;blockedOne&#34;:&#34;1 problem blocks saving&#34;,&#34;blockedOther&#34;:&#34;%s problems block saving&#34;}" data-workflow-version="7" data-workflow-unsaved="0" data-workflow-issues="0" data-workflow-page-issues="0">
+  <form method="post" action="/categories/1/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{&#34;chooseDesk&#34;:&#34;Choose a desk&#34;,&#34;noFields&#34;:&#34;Task with no fields&#34;,&#34;actorNames&#34;:{&#34;assignee&#34;:&#34;Assignee&#34;,&#34;requester&#34;:&#34;Requester&#34;},&#34;strategyNames&#34;:{&#34;claim&#34;:&#34;Claim&#34;,&#34;least_loaded&#34;:&#34;Least loaded&#34;},&#34;fieldCountOne&#34;:&#34;%s field&#34;,&#34;fieldCountOther&#34;:&#34;%s fields&#34;,&#34;requiredCountOne&#34;:&#34;1 required&#34;,&#34;requiredCountOther&#34;:&#34;%s required&#34;,&#34;fieldRequired&#34;:&#34;Required&#34;,&#34;fieldMustBeTicked&#34;:&#34;Must be ticked&#34;,&#34;fieldLabelIndex&#34;:&#34;Field %s label&#34;,&#34;fieldKindIndex&#34;:&#34;Field %s type&#34;,&#34;fieldRemoveIndex&#34;:&#34;Remove field %s&#34;,&#34;moveUpIndex&#34;:&#34;Move step %s up&#34;,&#34;moveDownIndex&#34;:&#34;Move step %s down&#34;,&#34;removeStepIndex&#34;:&#34;Remove step %s&#34;,&#34;liveAdded&#34;:&#34;Step added.&#34;,&#34;liveRemoved&#34;:&#34;Step removed.&#34;,&#34;liveMoved&#34;:&#34;Step moved to position %s.&#34;,&#34;liveFieldAdded&#34;:&#34;Field added.&#34;,&#34;liveFieldRemoved&#34;:&#34;Field removed.&#34;,&#34;saved&#34;:&#34;Saved&#34;,&#34;dirty&#34;:&#34;Unsaved changes&#34;,&#34;blockedOne&#34;:&#34;1 problem blocks saving&#34;,&#34;blockedOther&#34;:&#34;%s problems block saving&#34;}" data-workflow-version="7" data-workflow-unsaved="0" data-workflow-issues="0" data-workflow-page-issues="0">
     <input type="hidden" name="definition" value="[{&#34;type&#34;:&#34;assign_to_desk&#34;,&#34;assign_to_desk&#34;:{&#34;desk_id&#34;:1,&#34;strategy&#34;:&#34;least_loaded&#34;}},{&#34;type&#34;:&#34;form&#34;,&#34;form&#34;:{&#34;actor&#34;:&#34;assignee&#34;,&#34;instructions&#34;:&#34;Verify connectivity&#34;,&#34;fields&#34;:null}},{&#34;type&#34;:&#34;form&#34;,&#34;form&#34;:{&#34;actor&#34;:&#34;requester&#34;,&#34;instructions&#34;:&#34;Describe what you need&#34;,&#34;fields&#34;:[{&#34;key&#34;:&#34;laptop&#34;,&#34;label&#34;:&#34;Laptop model&#34;,&#34;kind&#34;:&#34;short_text&#34;,&#34;required&#34;:true},{&#34;key&#34;:&#34;notes&#34;,&#34;label&#34;:&#34;What they need it for&#34;,&#34;kind&#34;:&#34;long_text&#34;,&#34;required&#34;:true},{&#34;key&#34;:&#34;dock&#34;,&#34;label&#34;:&#34;Needs a dock&#34;,&#34;kind&#34;:&#34;checkbox&#34;,&#34;required&#34;:false}]}}]" data-workflow-definition>
     <input type="hidden" name="expected_version" value="7">
     <ol class="workflow-step-list" aria-label="Workflow steps" data-workflow-steps>
@@ -136,7 +136,7 @@
             <label for="workflow-step-1-desk">Desk</label>
             <select class="workflow-select" id="workflow-step-1-desk" data-workflow-desk>
               <option value="">Choose a desk</option>
-              <option value="1" selected>Support</option>
+              <option value="1" selected data-desk-name="Support">Support · 1 member</option>
             </select>
             <p class="help">Only a desk with active members can take the ticket.</p>
           </div>
@@ -326,7 +326,7 @@
       <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>Saved</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>Discard changes</button>
-        <button class="btn primary" type="submit" data-workflow-save disabled>Save version 8</button>
+        <button class="btn primary" type="submit" data-workflow-save disabled>Save</button>
       </div>
     </div>
     <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
@@ -354,7 +354,7 @@
             <label for="workflow-step-__uid__-desk">Desk</label>
             <select class="workflow-select" id="workflow-step-__uid__-desk" data-workflow-desk>
               <option value="">Choose a desk</option>
-              <option value="1">Support</option>
+              <option value="1" data-desk-name="Support">Support · 1 member</option>
             </select>
             <p class="help">Only a desk with active members can take the ticket.</p>
           </div>

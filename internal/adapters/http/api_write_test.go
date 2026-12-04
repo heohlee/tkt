@@ -24,6 +24,21 @@ func apiWriteObject(t *testing.T, w *httptest.ResponseRecorder, status int) map[
 	return out
 }
 
+// assertAPIProblemDetail pins one problem kind AND the detail the reference
+// documents for it, so a refusal cannot drift to another sentence or status
+// while its kind stays right.
+func assertAPIProblemDetail(t *testing.T, w *httptest.ResponseRecorder, kind apiProblemKind, path, detail string) {
+	t.Helper()
+	assertAPIProblem(t, w, kind, path)
+	var p apiProblem
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Detail != detail {
+		t.Fatalf("detail = %q, want %q", p.Detail, detail)
+	}
+}
+
 func apiWriteKey(t *testing.T, f *apiFixture, user *domain.User, scopes ...string) (*domain.APIKey, string) {
 	t.Helper()
 	key, token, err := f.svc.CreateAPIKey(t.Context(), *f.root, application.CreateAPIKeyInput{ServiceUserID: user.ID, Name: "Write", Scopes: scopes})
@@ -242,9 +257,9 @@ func TestAPIWriteRemovedSolutionField(t *testing.T) {
 }
 
 // TestAPIWriteWorkflowStepClaimGrammar proves a claim step is completed with no
-// answers: answers are refused by the grammar, and the service user who is the
-// caller can never take the desk's work because a service account cannot be a
-// desk member.
+// answers: answers are refused by the grammar, and the caller who never joined
+// the step's desk cannot take its work: the refusal is the documented 403, not a
+// 422 (A2), and it leaves the ticket exactly as it was.
 func TestAPIWriteWorkflowStepClaimGrammar(t *testing.T) {
 	f := newAPIFixture(t)
 	agent, _ := apiAgent(t, f)
@@ -264,10 +279,26 @@ func TestAPIWriteWorkflowStepClaimGrammar(t *testing.T) {
 	if f.domainCounts(t) != before {
 		t.Fatal("answers to a claim step wrote data")
 	}
-	assertAPIProblem(t, f.request("POST", complete, "Bearer "+token, `{}`, "application/json"), problemRejected, complete)
+	assertAPIProblemDetail(t, f.request("POST", complete, "Bearer "+token, `{}`, "application/json"), problemForbidden, complete, claimRefusalMessage)
 	if f.domainCounts(t) != before {
-		t.Fatal("a service account claimed desk work")
+		t.Fatal("a non-member claimed desk work")
 	}
+	// The other arm of the same refusal: a caller whose account can never be the
+	// claimant at all is refused the same way, not with the 422 a position
+	// conflict answers. A user-role service user raises its own ticket and still
+	// cannot take the desk's claim.
+	_, userToken := apiWriteKey(t, f, f.user, "tickets:read", "tickets:write")
+	limited := apiWriteObject(t, f.request("POST", "/api/v1/tickets", "Bearer "+userToken, fmt.Sprintf(`{"category_id":%d,"title":"Role limited","priority":"medium"}`, f.h.bugCategory.ID), "application/json"), 201)
+	limitedComplete := fmt.Sprintf("/api/v1/tickets/%d/workflow/steps/1/complete", int64(limited["id"].(float64)))
+	before = f.domainCounts(t)
+	assertAPIProblemDetail(t, f.request("POST", limitedComplete, "Bearer "+userToken, `{}`, "application/json"), problemForbidden, limitedComplete, claimRefusalMessage)
+	if f.domainCounts(t) != before {
+		t.Fatal("a user-role account claimed desk work")
+	}
+	// A genuinely stale or out-of-range position keeps its 422: the classifier
+	// takes only the two identity refusals.
+	stale := path + "/workflow/steps/2/complete"
+	assertAPIProblem(t, f.request("POST", stale, "Bearer "+token, `{}`, "application/json"), problemRejected, stale)
 }
 
 func TestAPIWriteTransitionCommentsAndAudit(t *testing.T) {
@@ -456,7 +487,7 @@ func TestAPIWriteCreateValidationAndServiceAssignment(t *testing.T) {
 	if f.domainCounts(t) != before {
 		t.Fatal("answers to a claim step wrote data")
 	}
-	assertAPIProblem(t, f.request("POST", path, "Bearer "+token, `{}`, "application/json"), problemRejected, path)
+	assertAPIProblemDetail(t, f.request("POST", path, "Bearer "+token, `{}`, "application/json"), problemForbidden, path, claimRefusalMessage)
 	if f.domainCounts(t) != before {
 		t.Fatal("service claim wrote data")
 	}

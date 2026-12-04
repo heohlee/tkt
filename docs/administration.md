@@ -75,8 +75,10 @@ workflow and categories whose published workflow can't run.
 
 **Desks** has its own screen: it lists every desk with its agents, the categories whose workflow
 sends tickets to it and its open tickets, and its drawer creates, renames and staffs a desk.
-Desk members need the agent role or higher. A desk still referenced by a workflow or assignment
-history cannot be deleted.
+Desk members need the agent role or higher, so the drawer lists only active agents and admins and
+never offers a requester. To staff a desk with someone who is not one yet, change their role in
+**Users**; the desk screen never changes it for you. A desk still referenced by a workflow or
+assignment history cannot be deleted.
 
 Requesters only see folders that lead to a category that accepts tickets. A folder that holds a
 single folder and nothing else is skipped, and the full path is shown instead.
@@ -88,7 +90,7 @@ them.
 
 A category carries **Keywords for suggestions** for the local engine and **SLA** targets from
 the instance or its own. It accepts tickets once its workflow is saved: saving is what publishes
-the version new tickets run on.
+the workflow new tickets run on.
 
 ## Workflows
 
@@ -96,26 +98,31 @@ the version new tickets run on.
    **Ask a person**.
 2. Choose what happens in **When the workflow ends**: **Leave open**, **Resolve the ticket**, or
    **Close the ticket**.
-3. **Save version N**. Saving publishes it: new tickets run on it, the save bar reads
-   **Saved**, and the page header shows the version now live.
+3. **Save**. Saving publishes it: new tickets run on it, the save bar reads
+   **Saved**, and the page header reads **Saved by** the person who saved it and when.
 4. Create a ticket in the category to confirm it runs the saved steps.
 
-- There is no draft. Every save creates a new version, and each ticket keeps the version it was
-  created with, so an edit never changes a ticket already running.
-- A save carries the version it was based on. When someone else saved first, tkt refuses the
-  save, keeps the edit on screen and shows the current version instead of overwriting it.
+- There is no draft. tkt versions every save underneath, and the builder never shows a version
+  number: the operator only reads **Saved**. Each ticket keeps the steps it was created with, so
+  an edit never changes a ticket already running.
+- A save carries the version it was based on underneath. When someone else saved first, tkt
+  refuses the save, keeps the edit on screen and shows **Someone else saved this workflow while
+  you were editing.** with the latest workflow instead of overwriting it.
 - Every validation finding blocks saving, and the save bar counts them (**1 problem blocks
   saving**). Each finding is shown on the step it belongs to, or on the page when it does not
   belong to one step, such as a workflow with no steps: a person step with neither instructions
   nor a field, a send-to-desk step with no desk, a desk with no active members, two fields with
   the same key, and a single select with fewer than two options.
+- A **Send to a desk** step states each desk's active member count in its picker, and marks a
+  desk with none as **no members**, so an unstaffed desk is visible before a save is refused for
+  routing to it.
 - Reorder steps by dragging a card by its handle (⋮⋮), by pressing Alt+ArrowUp or
   Alt+ArrowDown on a focused step, or with the card's **Move step N up** and **Move step N down**
   buttons.
-- **Reuse a workflow** copies another category's steps here and saves them as a new version; it
-  replaces this category's workflow.
-- Editing without saving makes the save bar read **Unsaved changes · saving creates version N**.
-  **Discard changes** returns to the last saved version, and leaving the page with unsaved edits
+- **Reuse a workflow** copies another category's steps here and saves them; it replaces this
+  category's workflow.
+- Editing without saving makes the save bar read **Unsaved changes**.
+  **Discard changes** returns to the last saved workflow, and leaving the page with unsaved edits
   asks **Leave without saving?** with **Stay** and **Discard changes**.
 - The builder needs JavaScript: it edits the whole definition in the page and saves it in one
   request.

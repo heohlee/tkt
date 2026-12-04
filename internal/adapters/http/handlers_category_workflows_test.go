@@ -45,7 +45,7 @@ func TestCategoryWorkflowBuilder_UsesUsersHeaderFoundationAndCategoryIdentity(t 
 		`name="definition"`,
 		`name="expected_version"`,
 		`name="on_finish" value="leave_open" checked`,
-		`data-workflow-save disabled>Save version 1</button>`,
+		`data-workflow-save disabled>Save</button>`,
 		`/static/users.css`,
 		// The elevation ladder is defined once in the inline token block; the
 		// external users.css resolves the same custom properties on this page.
@@ -242,13 +242,11 @@ func TestCategoryWorkflowBuilder_GetRendersVersionFactsOnFinishAndSteps(t *testi
 
 	body := h.get(t, builderPath(category.ID), false).Body.String()
 	for _, want := range []string{
-		`data-workflow-version>Version 1<`,
-		// The version facts name who saved it; the fixture clock date rides along.
-		`saved by Admin, `,
+		`data-workflow-saved-by>Saved by Admin · `,
 		`name="on_finish" value="resolve" checked`,
 		// The page renders the version that just landed, so the editor is clean and
 		// Save is disabled until the operator edits again (L21).
-		`data-workflow-save disabled>Save version 2</button>`,
+		`data-workflow-save disabled>Save</button>`,
 		`name="expected_version" value="1"`,
 		// One card per step, each with its one-line collapsed summary.
 		"Assignee · 2 fields, 1 required",
@@ -393,7 +391,7 @@ func TestCategoryWorkflowBuilder_IssuesWriteNothingAndKeepThePostedDefinition(t 
 		// NOT store: it is an unsaved edit from the first paint, so the page says so
 		// and Save stays reachable instead of looking like a clean page.
 		`data-workflow-unsaved="1"`,
-		`data-workflow-save>Save version 2</button>`,
+		`data-workflow-save>Save</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("422 response must contain %q, got: %.3000s", want, body)
@@ -440,7 +438,7 @@ func TestCategoryWorkflowBuilder_StaleVersionIsRefused(t *testing.T) {
 	// a version identical to the live one (L21).
 	for _, want := range []string{
 		`data-workflow-unsaved="0"`,
-		`data-workflow-save disabled>Save version 2</button>`,
+		`data-workflow-save disabled>Save</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the 409 page must render the clean state %q, got: %.2000s", want, body)
@@ -721,10 +719,10 @@ func TestCategoryBadge_States(t *testing.T) {
 		want string
 	}{
 		{"not configured", application.WorkflowSummary{}, "No workflow"},
-		{"saved, first version", application.WorkflowSummary{Version: 1}, "Workflow v1"},
-		{"saved, later version", application.WorkflowSummary{Version: 3}, "Workflow v3"},
+		{"saved, first save", application.WorkflowSummary{Version: 1}, "Workflow ready"},
+		{"saved, later save", application.WorkflowSummary{Version: 3}, "Workflow ready"},
 		{
-			"cannot run outranks the version", application.WorkflowSummary{
+			"cannot run outranks the saved state", application.WorkflowSummary{
 				Version: 1, CannotRun: application.MsgRef("error.workflow_reason.no_members", application.Text("Infra")),
 			},
 			"Can't run · Infra has no active members",
@@ -742,13 +740,13 @@ func TestCategoryBadge_States(t *testing.T) {
 func TestCategoryWorkflowStatusBadge_UsesExactCategoryRow(t *testing.T) {
 	// The fixture mirrors the rendered table row: the name is a link in the first
 	// cell and the status is its own cell.
-	const body = `<li class="catalog-tree-node catalog-tree-category" data-catalog-id="1"><a class="catalog-node-name catalog-category-link" href="/categories/1/workflow">Target category</a><span class="catalog-badge catalog-badge-neutral">Draft</span></li><li class="catalog-tree-node catalog-tree-category" data-catalog-id="2"><a class="catalog-node-name catalog-category-link" href="/categories/2/workflow">Other category</a><span class="catalog-badge catalog-badge-ok">Workflow v1</span></li>`
+	const body = `<li class="catalog-tree-node catalog-tree-category" data-catalog-id="1"><a class="catalog-node-name catalog-category-link" href="/categories/1/workflow">Target category</a><span class="catalog-badge catalog-badge-neutral">Draft</span></li><li class="catalog-tree-node catalog-tree-category" data-catalog-id="2"><a class="catalog-node-name catalog-category-link" href="/categories/2/workflow">Other category</a><span class="catalog-badge catalog-badge-ok">Workflow ready</span></li>`
 
 	// The point of the test is that a broad substring must not be able to satisfy
-	// it: "Published" occurs elsewhere in the body, and the extraction must still
-	// return THIS category's own status.
-	if !strings.Contains(body, "Workflow v1") {
-		t.Fatal("fixture must contain a Workflow v1 substring a broad assertion could be fooled by")
+	// it: "Workflow ready" occurs elsewhere in the body, and the extraction must
+	// still return THIS category's own status.
+	if !strings.Contains(body, "Workflow ready") {
+		t.Fatal("fixture must contain a Workflow ready substring a broad assertion could be fooled by")
 	}
 	if got := categoryStatusBadge(t, body, "Target category"); got != "Draft" {
 		t.Errorf("Target category status = %q, want Draft", got)
@@ -800,7 +798,9 @@ func controlTag(t *testing.T, body, name string) string {
 // TestWorkflowStepSummaryLines pins the one-line summary a collapsed card shows
 // for each of the two step kinds the model still has (S4, S5).
 func TestWorkflowStepSummaryLines(t *testing.T) {
-	desks := []domain.Desk{{ID: 7, Name: "Billing"}}
+	// The summary states the desk, never its staff: the option text (which carries
+	// the member count) must not leak into the collapsed card.
+	desks := []deskOption{{Desk: domain.Desk{ID: 7, Name: "Billing"}, OptionText: "Billing · no members"}}
 	tr := i18n.New(i18n.English)
 	cs := []struct {
 		name string
@@ -1025,7 +1025,7 @@ func TestWorkflowCompletion_RequiredCheckboxMatrix(t *testing.T) {
 		wantMsg    string
 	}{
 		{"required ticked", true, true, http.StatusOK, ""},
-		{"required unticked", true, false, http.StatusUnprocessableEntity, "Step 1: agree must be ticked"},
+		{"required unticked", true, false, http.StatusUnprocessableEntity, "Step 1: Agree must be ticked"},
 		{"optional ticked", false, true, http.StatusOK, ""},
 		{"optional unticked", false, false, http.StatusOK, ""},
 	} {
@@ -1284,7 +1284,7 @@ func TestCategoryWorkflowClone_StaleTargetReportsAConflict(t *testing.T) {
 		t.Errorf("a refused clone must write nothing, versions = %d, want 1", got)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{versionConflictMessage, "Another session saved this"} {
+	for _, want := range []string{versionConflictMessage, "Someone else saved this"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("409 response must contain %q, got: %.2000s", want, body)
 		}
@@ -1377,5 +1377,75 @@ func TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409(t *testing.T) {
 	}
 	if int(distinct) != applied || minNo != 1 || maxNo != distinct {
 		t.Errorf("version ledger distinct=%d min=%d max=%d, want %d contiguous from 1", distinct, minNo, maxNo, applied)
+	}
+}
+
+// TestCategoryWorkflowBuilder_DeskPickerShowsActiveMemberCounts (T7, S8): the
+// routing picker states, per desk, how many members could actually take the
+// step — the SAME eligibility the save gate applies (active agent, admin or
+// root) — so an administrator sees an unstaffed desk BEFORE saving instead of
+// meeting the refusal afterwards. The count travels beside the option's name,
+// never inside it: the collapsed card's summary still reads the desk's name.
+func TestCategoryWorkflowBuilder_DeskPickerShowsActiveMemberCounts(t *testing.T) {
+	h := newHarness(t)
+	empty, err := h.desks.Create(t.Context(), *h.admin, "Facilities")
+	if err != nil {
+		t.Fatalf("create empty desk: %v", err)
+	}
+	staffed, err := h.desks.Create(t.Context(), *h.admin, "General Support")
+	if err != nil {
+		t.Fatalf("create staffed desk: %v", err)
+	}
+	// The acting administrator is the only member who can take a step.
+	h.staff(t, staffed.ID)
+	// A membership the gate does not count: the member was deactivated after
+	// joining, so the desk has one takeable member and one row in its list. The
+	// picker must count the same way the save gate does. (A member cannot be
+	// demoted to the user role — SQLite refuses it — but deactivation is real.)
+	gone := h.createUser(t, "Gabe Gone", "gabe@tkt.test", "gabe-password")
+	if err := h.desks.AddMember(t.Context(), *h.admin, staffed.ID, gone.ID); err != nil {
+		t.Fatalf("add deactivated member: %v", err)
+	}
+	gone.Active = false
+	if err := h.store.UserStore().Update(t.Context(), gone); err != nil {
+		t.Fatalf("deactivate member: %v", err)
+	}
+	category, err := h.categories.Create(t.Context(), "Router request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+
+	rec := h.get(t, builderPath(category.ID), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("builder status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`data-desk-name="General Support">General Support · 1 member</option>`,
+		`data-desk-name="Facilities">Facilities · no members</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the desk picker must state each desk's takeable members, missing %q in: %.2000s", want, body)
+		}
+	}
+	if strings.Contains(body, "General Support · 2 members") {
+		t.Errorf("a deactivated member must not be counted: %.2000s", body)
+	}
+
+	// The count is information, not a change of the save contract: routing to the
+	// unstaffed desk is still refused exactly as before, and writes nothing.
+	definition := domain.WorkflowDefinition{{
+		Type:         domain.StepAssignToDesk,
+		AssignToDesk: &domain.AssignToDeskStep{DeskID: empty.ID, Strategy: domain.StrategyClaim},
+	}}
+	refused := h.postForm(t, builderPath(category.ID), builderSaveForm(t, definition, domain.OnFinishLeaveOpen, 0), false)
+	if refused.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("save to an unstaffed desk = %d, want 422 (body %.400s)", refused.Code, refused.Body.String())
+	}
+	if !strings.Contains(refused.Body.String(), "Facilities has no active members") {
+		t.Errorf("the refusal must name the unstaffed desk, got: %.800s", refused.Body.String())
+	}
+	if versions := workflowVersionCount(t, h, category.ID); versions != 0 {
+		t.Errorf("a refused save wrote %d versions, want 0", versions)
 	}
 }

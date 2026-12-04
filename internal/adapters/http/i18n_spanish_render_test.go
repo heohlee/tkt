@@ -233,14 +233,15 @@ func TestSpanishCategoriesScreen(t *testing.T) {
 			t.Errorf("Spanish catalog must render %q, got: %.800s", want, body)
 		}
 	}
-	// The fixture's badges compose through the catalogue: a saved version and the
-	// no-workflow state both speak Spanish on a Spanish instance.
-	for _, want := range []string{"Flujo v1", "Sin flujo"} {
+	// The fixture's badges compose through the catalogue: a saved workflow and the
+	// no-workflow state both speak Spanish on a Spanish instance, and the saved
+	// badge never prints a version number (S9).
+	for _, want := range []string{"Flujo listo", "Sin flujo"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish catalog badge must render %q, got: %.1200s", want, body)
 		}
 	}
-	if strings.Contains(body, "Workflow v1") || strings.Contains(body, "No workflow") {
+	if strings.Contains(body, "Flujo v1") || strings.Contains(body, "Workflow ready") || strings.Contains(body, "No workflow") {
 		t.Errorf("Spanish catalog must not render an English badge")
 	}
 }
@@ -538,8 +539,7 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 	body := renderLocalized(t, "es", "category_workflow", "", data)
 	for _, want := range []string{
 		"Configurar flujo",
-		"Versión 7",
-		"guardada por Ana Ruiz",
+		"Guardado por Ana Ruiz",
 		"Pasos del flujo",
 		"Enviar a una mesa",
 		"Pedir a una persona",
@@ -548,7 +548,7 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		"Dejar abierto",
 		"Resolver el ticket",
 		"Cerrar el ticket",
-		"Guardar versión 8",
+		"Guardar",
 		"Reutilizar un flujo",
 		"¿Salir sin guardar?",
 		// Step summaries come from the catalogue too, while the admin-authored
@@ -561,7 +561,7 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		// The trimmed copy (L20) speaks Spanish too: the fields helper, the reuse
 		// sentence and the save bar's clean state.
 		"Sin campos: la persona lo marca como hecho.",
-		"Reemplaza este flujo con una versión nueva.",
+		"Reemplaza este flujo.",
 		"data-workflow-save-text>Guardado</span>",
 	} {
 		if !strings.Contains(body, want) {
@@ -570,7 +570,7 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 	}
 	for _, unwanted := range []string{
 		">Configure workflow<", ">Workflow steps<", ">Send to a desk<", ">Ask a person<",
-		">When the workflow ends<", ">Save version 8<", ">Reuse a workflow<",
+		">When the workflow ends<", ">Save<", ">Reuse a workflow<",
 		">Leave open<", ">Resolve the ticket<", ">Close the ticket<",
 		// No helper line that only repeats its own control survives, in either
 		// language.
@@ -613,7 +613,7 @@ func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 	body := renderLocalized(t, "es", "category_workflow", "workflow_builder", data)
 	for _, want := range []string{
 		"Paso 2: agrega instrucciones o al menos un campo",
-		"Otra sesión guardó este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra la versión actual.",
+		"Otra sesión guardó este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra el flujo actual.",
 		"raw internal detail",
 	} {
 		if !strings.Contains(body, want) {

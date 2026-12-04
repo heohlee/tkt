@@ -1,5 +1,5 @@
-{{define "workflow_pending"}}{{if .Pending.Active}}
-<section class="timeline-entry workflow-pending {{if .Pending.CanAct}}workflow-pending-action{{else}}workflow-pending-info{{end}}" id="workflow-pending" aria-labelledby="workflow-steps-title">
+{{define "workflow_pending"}}{{if or .Pending.Active .Pending.Finished}}
+<section class="timeline-entry workflow-pending {{if .Pending.Finished}}workflow-pending-finished{{else if .Pending.CanAct}}workflow-pending-action{{else}}workflow-pending-info{{end}}" id="workflow-pending" aria-labelledby="workflow-steps-title">
   <div class="workflow-checklist-head">
     <h3 id="workflow-steps-title">{{t "tickets.pending.steps"}}</h3>
 {{if .Pending.Badge}}    <span class="workflow-checklist-badge">{{.Pending.Badge}}</span>

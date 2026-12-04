@@ -113,7 +113,8 @@ export async function createSuggestableCategory(
   // A saved workflow is what makes the category an offer; one person step for
   // the assignee is the smallest definition the builder can save (S3).
   await configureInstructionWorkflow(page, fixture.categoryID, "Handle the ticket");
-  await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
+  // The header names who saved it and when; it never prints a version number (S9).
+  await expect(page.locator("[data-workflow-saved-by]")).toContainText("Saved by");
 
   return fixture;
 }

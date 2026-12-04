@@ -251,7 +251,7 @@ func main() {
 	sessionHandler := httpadapter.NewSessionMiddleware(store.SessionStore(), store.UserStore(), store.SettingsStore()).WithSidebarPreferences(store.SidebarPreferences()).WithThemePreferences(store.ThemePreferences()).WithLanguagePreferences(store.PreferencesStore().(application.LanguagePreferencesStore)).WithOrganization(store.OrganizationStore()).Wrap(httpadapter.NewBodyLimitMiddleware().Wrap(mux))
 
 	apiHandlers := httpadapter.NewAPIHandlers(apiAccessSvc, clock).
-		WithReads(httpadapter.APIReadServices{Tickets: ticketSvc, Search: searchSvc, Categories: catSvc, Users: userSvc, Catalog: catalogSvc, Workflows: workflowSvc, Versions: store.WorkflowVersionStore(), Runs: store.WorkflowRunStore()}).
+		WithReads(httpadapter.APIReadServices{Tickets: ticketSvc, Search: searchSvc, Categories: catSvc, Users: userSvc, Catalog: catalogSvc, Workflows: workflowSvc, Versions: store.WorkflowVersionStore(), Runs: store.WorkflowRunStore(), Desks: store.DeskStore()}).
 		WithWrites(httpadapter.APIWriteServices{Comments: commentSvc, Runner: application.NewWorkflowRunner(clock).WithFollowers(followSvc), Workflow: store.WorkflowUnitOfWork()})
 	// Issue #493: /mcp runs its tools through the same API handlers, as the
 	// person whose OAuth token it verified.

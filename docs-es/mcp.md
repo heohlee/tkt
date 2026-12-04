@@ -153,10 +153,15 @@ completas de cada campo y las formas de respuesta.
   los mismos filtros.
 - `get_ticket` muestra el paso del flujo que la persona puede completar: quién actúa (`actor`),
   qué pide (`instructions`) y los `fields` que se responden. `on_finish` dice qué hace el flujo
-  con el ticket cuando se completa su último paso.
+  con el ticket cuando se completa su último paso. Cuando el paso que espera es un reclamo sobre
+  una mesa, `actor` es `claim`, `desk` trae el nombre de la mesa e `instructions` y `fields`
+  están vacíos; la herramienta devuelve ese paso solo a un agente activo que pertenece a la mesa.
 - `complete_workflow_step` completa ese paso como la persona: se envían `answers` para sus
   campos, o se omiten en un paso sin campos y en un reclamo sobre la mesa del paso. Solo actúa
-  la persona que nombra el paso, y solo un agente de la mesa puede reclamar.
+  la persona que nombra el paso, y solo un agente activo que pertenece a la mesa puede
+  reclamar. El ticket se lee primero: un ticket que quien llama no puede leer responde `Not
+  found` (404) antes de escribir nada, y quien puede leerlo pero no puede tomar el paso recibe
+  403 antes de escribir nada.
 - `add_comment` envía `internal: true` como `visibility: "internal"`; si no, el comentario es público.
 - Una herramienta correcta devuelve la respuesta JSON del endpoint, como texto y como contenido
   estructurado.

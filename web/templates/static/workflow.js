@@ -11,7 +11,6 @@
   if (!list || !definitionInput) return;
   const copy = readCopy(form);
   const version = Number(form.dataset.workflowVersion || 0);
-  const nextVersion = version + 1;
   const live = form.querySelector("[data-workflow-live]");
   const saveBar = form.querySelector("[data-workflow-save-bar]");
   const saveButton = form.querySelector("[data-workflow-save]");
@@ -48,7 +47,7 @@
   }
 
   // The catalogue sentence is the server's, and the browser only substitutes the
-  // one value it knows (a position, a count, a version number).
+  // one value it knows (a position or a count).
   function fill(message, value) {
     return String(message || "").replace("%s", String(value));
   }
@@ -122,7 +121,10 @@
       if (!desk || !desk.value) return copy.chooseDesk || "";
       const strategy = card.querySelector("[data-workflow-strategy]:checked");
       const strategyName = copy.strategyNames?.[strategy?.value] || "";
-      const deskName = desk.selectedOptions[0]?.textContent.trim() || "";
+      // The option's visible text also states the desk's member count, so the
+      // summary reads the desk name the option carries as data.
+      const chosen = desk.selectedOptions[0];
+      const deskName = (chosen?.dataset.deskName || chosen?.textContent || "").trim();
       return [deskName, strategyName].filter(Boolean).join(" · ");
     }
     const actor = card.querySelector("[data-workflow-actor]:checked");
@@ -169,9 +171,9 @@
         saveText.textContent =
           issueCount === 1 ? copy.blockedOne || "" : fill(copy.blockedOther, issueCount);
       } else {
-        // The clean state names the outcome only: the header already states the
-        // live version, so the save bar never repeats the number.
-        saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved;
+        // The clean state names the outcome only: the header already states who
+        // saved the workflow, so the save bar never repeats it.
+        saveText.textContent = bare ? "" : dirty ? copy.dirty : copy.saved;
       }
     }
     if (emptyNote) emptyNote.hidden = cards().length > 0;

@@ -74,8 +74,10 @@ publicado y las categorías cuyo flujo publicado no puede ejecutarse.
 
 **Mesas** tiene su propia pantalla: lista cada mesa con sus agentes, las categorías cuyo flujo le
 envía tickets y sus tickets abiertos, y su panel crea, renombra y asigna miembros a una mesa. Los
-miembros de una mesa necesitan rol Agente o superior. No se puede eliminar una mesa que todavía
-usa un flujo o el historial de asignaciones.
+miembros de una mesa necesitan rol Agente o superior, así que el panel solo lista agentes y
+administradores activos y nunca ofrece a un solicitante. Para sumar a alguien que todavía no lo
+es, cambiá su rol en **Usuarios**; la pantalla de la mesa nunca lo cambia por vos. No se puede
+eliminar una mesa que todavía usa un flujo o el historial de asignaciones.
 
 Quien reporta solo ve las carpetas que llevan a una categoría que acepta tickets. Una carpeta que
 solo contiene otra carpeta se saltea y se muestra la ruta completa.
@@ -87,7 +89,7 @@ quedaron vacías.
 
 Cada categoría tiene **Palabras clave para sugerencias** para el motor local y objetivos de
 **SLA** propios o de la instancia. Acepta tickets cuando su flujo está guardado: guardar es lo que
-publica la versión con la que corren los tickets nuevos.
+publica el flujo con el que corren los tickets nuevos.
 
 ## Flujos de trabajo
 
@@ -95,27 +97,33 @@ publica la versión con la que corren los tickets nuevos.
    **Pedir a una persona**.
 2. Elegí qué pasa en **Cuando termina el flujo**: **Dejar abierto**, **Resolver el ticket** o
    **Cerrar el ticket**.
-3. **Guardar versión N**. Guardar la publica: los tickets nuevos corren con ella, la barra de
-   guardado pasa a decir **Guardado** y el encabezado de la página muestra la versión activa.
+3. **Guardar**. Guardar lo publica: los tickets nuevos corren con él, la barra de guardado
+   pasa a decir **Guardado** y el encabezado de la página dice **Guardado por** quién lo guardó y
+   cuándo.
 4. Creá un ticket en la categoría para confirmar que corre los pasos guardados.
 
-- No hay borrador. Cada guardado crea una versión nueva, y cada ticket conserva la versión con la
-  que fue creado, así que una edición nunca cambia un ticket que ya está en curso.
-- Un guardado lleva la versión en la que se basó. Si otra persona guardó antes, tkt rechaza el
-  guardado, mantiene la edición en pantalla y muestra la versión actual en lugar de pisarla.
+- No hay borrador. tkt versiona cada guardado por debajo, y el editor nunca muestra un número de
+  versión: solo se lee **Guardado**. Cada ticket conserva los pasos con los que fue creado, así
+  que una edición nunca cambia un ticket que ya está en curso.
+- Un guardado lleva por debajo la versión en la que se basó. Si otra persona guardó antes, tkt
+  rechaza el guardado, mantiene la edición en pantalla y muestra **Otra sesión guardó este flujo
+  mientras lo editabas.** con el flujo más reciente en lugar de pisarlo.
 - Todo hallazgo de validación impide guardar, y la barra de guardado los cuenta (**1 problema
   impide guardar**). Cada hallazgo se muestra en el paso al que pertenece o, cuando no pertenece a
   ninguno, como un flujo sin ningún paso, en la página: un paso de persona sin instrucciones ni
   campos, un paso de mesa sin mesa, una mesa sin miembros activos, dos campos con la misma clave y
   una selección única con menos de dos opciones.
+- Un paso **Enviar a una mesa** muestra en su selector cuántos miembros activos tiene cada mesa y
+  marca con **sin miembros** la que no tiene ninguno, así una mesa sin personal se ve antes de que
+  el guardado la rechace.
 - Reordená arrastrando una tarjeta por su manija (⋮⋮), apretando Alt+Flecha arriba o
   Alt+Flecha abajo sobre un paso enfocado, o con los botones **Mover el paso N arriba** y
   **Mover el paso N abajo** de la tarjeta.
-- **Reutilizar un flujo** copia aquí los pasos de otra categoría y los guarda como una versión
-  nueva; reemplaza el flujo de esta categoría.
-- Editar sin guardar hace que la barra de guardado diga **Cambios sin guardar · guardar crea la
-  versión N**. **Descartar cambios** vuelve a la última versión guardada, y salir de la página con
-  cambios sin guardar pregunta **¿Salir sin guardar?** con **Quedarme** y **Descartar cambios**.
+- **Reutilizar un flujo** copia aquí los pasos de otra categoría y los guarda; reemplaza el flujo
+  de esta categoría.
+- Editar sin guardar hace que la barra de guardado diga **Cambios sin guardar**. **Descartar
+  cambios** vuelve al último flujo guardado, y salir de la página con cambios sin guardar pregunta
+  **¿Salir sin guardar?** con **Quedarme** y **Descartar cambios**.
 - El editor necesita JavaScript: edita toda la definición en la página y la guarda en una sola
   solicitud.
 

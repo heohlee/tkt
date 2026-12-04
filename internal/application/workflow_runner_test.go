@@ -237,7 +237,7 @@ func TestWorkflowRunner_FormDecoding(t *testing.T) {
 	t.Run("required checkbox error names the field", func(t *testing.T) {
 		_, err := r.PlanComplete(context.Background(), s0, application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 1, RawAnswers: application.RawPositionalValues{{Position: 0, Values: []string{"hi"}}}})
 		var v *domain.ValidationError
-		if !errors.As(err, &v) || v.Field != "agree" || v.Message != "Step 2: agree must be ticked" {
+		if !errors.As(err, &v) || v.Field != "agree" || v.Message != "Step 1: Agree must be ticked" {
 			t.Fatalf("required checkbox must reject with a field-named message, got %#v", err)
 		}
 	})
@@ -312,8 +312,92 @@ func TestWorkflowRunner_RequiredAnswerNamesTheLabelAndTheStep(t *testing.T) {
 			if v.Field != tc.field.Key {
 				t.Errorf("required answer field = %q, want the anchoring key %q", v.Field, tc.field.Key)
 			}
-			if got := i18n.New(i18n.Spanish).Tf(v.Key, v.Args...); got != "Paso 2: "+tc.field.Label+" es obligatorio" {
+			if got := i18n.New(i18n.Spanish).Tf(v.Key, v.Args...); got != "Paso 2: falta completar "+tc.field.Label {
 				t.Errorf("localized required answer = %q, want the label in the Spanish sentence", got)
+			}
+		})
+	}
+}
+
+// TestWorkflowRunner_AnswerRejectionsNameTheLabelAndTheStep pins the sibling
+// refusals (L25): an invalid option, an invalid checkbox value and an unticked
+// required checkbox name the field by its label and the one-based step the
+// operator is standing on, never the field's index inside that step or its
+// internal key. The Spanish sentences are gender-neutral (L26): they never use
+// an article or an adjective that has to agree with the label's grammatical
+// gender, so they read the same for "Region" and for "Fecha".
+func TestWorkflowRunner_AnswerRejectionsNameTheLabelAndTheStep(t *testing.T) {
+	r := application.NewWorkflowRunner(fixedClock())
+	// The field sits at position 0 INSIDE a step that is the SECOND step, so a
+	// field-indexed message and a step-indexed one cannot be confused.
+	for _, tc := range []struct {
+		name  string
+		field domain.FormField
+		raw   []string
+		key   string
+		en    string
+		es    string
+		args  []any
+	}{
+		{
+			name:  "invalid option",
+			field: domain.FormField{Key: "field_0", Label: "Region", Kind: domain.FieldSingleSelect, Required: true, Options: []string{"EU", "US"}},
+			raw:   []string{"Mars"},
+			key:   "error.answers.invalid_option",
+			en:    `Step 2: Region has an invalid option "Mars"`,
+			es:    `Paso 2: Region no es una opción válida ("Mars")`,
+			args:  []any{2, "Region", "Mars"},
+		},
+		{
+			name:  "invalid checkbox value",
+			field: domain.FormField{Key: "field_0", Label: "Signature", Kind: domain.FieldCheckbox},
+			raw:   []string{"maybe"},
+			key:   "error.answers.invalid_checkbox",
+			en:    "Step 2: Signature has an invalid checkbox value",
+			es:    "Paso 2: Signature no tiene un valor de casilla válido",
+			args:  []any{2, "Signature"},
+		},
+		{
+			name:  "unticked required checkbox",
+			field: domain.FormField{Key: "field_0", Label: "Signature", Kind: domain.FieldCheckbox, Required: true},
+			key:   "error.answers.must_be_ticked",
+			en:    "Step 2: Signature must be ticked",
+			es:    "Paso 2: falta marcar Signature",
+			args:  []any{2, "Signature"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := wf(claim(1), fm(domain.FormActorRequester, tc.field))
+			raw := application.RawPositionalValues{}
+			if tc.raw != nil {
+				raw = append(raw, application.RawPositionalValue{Position: 0, Values: tc.raw})
+			}
+			_, err := r.PlanComplete(context.Background(), snap(domain.StateNew, 1, def), application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 2, RawAnswers: raw})
+			var v *domain.ValidationError
+			if !errors.As(err, &v) {
+				t.Fatalf("the rejected answer must carry a validation error, got %#v", err)
+			}
+			if v.Key != tc.key {
+				t.Errorf("key = %q, want %q", v.Key, tc.key)
+			}
+			if v.Message != tc.en {
+				t.Errorf("message = %q, want %q", v.Message, tc.en)
+			}
+			if len(v.Args) != len(tc.args) {
+				t.Fatalf("args = %#v, want %#v", v.Args, tc.args)
+			}
+			for i := range tc.args {
+				if v.Args[i] != tc.args[i] {
+					t.Errorf("args[%d] = %#v, want %#v", i, v.Args[i], tc.args[i])
+				}
+			}
+			// The field key stays the anchoring identity for anything that has to
+			// point at the control; it is simply never the sentence.
+			if v.Field != tc.field.Key {
+				t.Errorf("field = %q, want the anchoring key %q", v.Field, tc.field.Key)
+			}
+			if got := i18n.New(i18n.Spanish).Tf(v.Key, v.Args...); got != tc.es {
+				t.Errorf("localized = %q, want %q", got, tc.es)
 			}
 		})
 	}

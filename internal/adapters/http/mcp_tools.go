@@ -90,7 +90,7 @@ func (h *MCPHandlers) addTools() {
 			}
 			return h.dispatch(ctx, http.MethodGet, "/api/v1/tickets", query, nil)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_ticket", Description: "Read one ticket: description, comments, timeline and the workflow step the person can complete, with who acts and what it asks, if any."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_ticket", Description: "Read one ticket: description, comments, timeline and the workflow step the person can complete, with who acts and what it asks, if any. A claim step marks actor claim and names its desk."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTicketInput) (*mcp.CallToolResult, any, error) {
 			return h.dispatch(ctx, http.MethodGet, apiTicketPath(in.TicketID, ""), nil, nil)
 		})

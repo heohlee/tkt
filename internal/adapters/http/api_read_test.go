@@ -366,3 +366,37 @@ func TestAPIMeHeadPreserved(t *testing.T) {
 		t.Fatalf("HEAD = %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 }
+
+// TestAPIReadClaimPendingStep pins the claim arm of workflow.pending_step (A1)
+// over the REST API. A claim is taken by an active agent-or-above member of the
+// step's desk, and migration 0037 forbids a service user from being a desk
+// member, while a key never belongs to a person — so no REST caller can ever
+// claim: every caller reads null and keeps current_position only. The positive
+// arm is reachable where the caller IS a person, which is MCP: see
+// TestMCPGetTicketShowsTheClaimStep.
+func TestAPIReadClaimPendingStep(t *testing.T) {
+	f := newAPIFixture(t)
+	agent, _ := apiAgent(t, f)
+	agentToken := apiReadToken(t, f, agent, "tickets:all", "tickets:read")
+	desk, err := f.h.desks.Create(t.Context(), *f.h.admin, "Returns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.staff(t, desk.ID)
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}}}, domain.OnFinishLeaveOpen)
+	// A user-role caller raises the ticket it can read, so the second null arm is
+	// the account kind that can never claim at all.
+	_, userToken := apiWriteKey(t, f, f.user, "tickets:read", "tickets:write")
+	created := apiWriteObject(t, f.request("POST", "/api/v1/tickets", "Bearer "+userToken, fmt.Sprintf(`{"category_id":%d,"title":"Return the laptop","priority":"medium"}`, f.h.bugCategory.ID), "application/json"), 201)
+	path := fmt.Sprintf("/api/v1/tickets/%d", int64(created["id"].(float64)))
+	before := f.domainCounts(t)
+	for _, tc := range []struct{ name, token string }{{"agent service account", agentToken}, {"user-role caller", userToken}} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail := apiObject(t, f.request("GET", path, "Bearer "+tc.token, "", ""))
+			assertAPIWorkflow(t, detail, `{"current_position": 1, "on_finish": "leave_open", "pending_step": null}`)
+		})
+	}
+	if f.domainCounts(t) != before {
+		t.Fatal("reading the claim projection wrote data")
+	}
+}

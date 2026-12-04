@@ -143,10 +143,15 @@ The API reference holds the full field rules and the response shapes.
 - `search_tickets` returns pages of ten; pass `next_cursor` back as `cursor` with the same filters.
 - `get_ticket` shows the workflow step the person can complete: who acts (`actor`), what it
   asks (`instructions`), and the `fields` to answer. `on_finish` says what the workflow does
-  to the ticket when its last step completes.
+  to the ticket when its last step completes. When the waiting step is a claim on a desk,
+  `actor` is `claim`, `desk` names the desk, and `instructions` and `fields` are empty; the
+  tool returns that step only to an active agent who belongs to the desk.
 - `complete_workflow_step` completes that step as the person: send `answers` for its fields,
   or leave them out for a step with no fields and for a claim on the step's desk. Only the
-  person the step names can act, and only an agent in the desk can claim.
+  person the step names can act, and only an active agent who belongs to the desk can claim.
+  The ticket is read first: a ticket the caller cannot read answers `Not found` (404) before
+  anything is written, while a caller who can read it but cannot take the step is refused
+  with 403 before anything is written.
 - `add_comment` sends `internal: true` as `visibility: "internal"`; otherwise the comment is public.
 - A successful tool returns the endpoint's JSON response, both as text and as structured content.
 
