@@ -1,7 +1,7 @@
 ---
 name: git-workflow
 description: "Trigger: starting any change in tkt, creating or triaging an issue, labeling, planning work, creating a branch or worktree, or creating, preparing, reviewing or merging a pull request. Issues are optional and never a gate; each change gets its own worktree under ../tkt-worktrees with its own port and database; pull requests follow the template, the required checks and squash merge."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "1.0"

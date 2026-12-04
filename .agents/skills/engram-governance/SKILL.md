@@ -1,7 +1,7 @@
 ---
 name: engram-governance
 description: "Trigger: TKT behavior changes, domain rules, authorization, contracts, decisions, bugfixes, discoveries, memory recall, or session closure. Govern TKT records with native Engram search and durable bookkeeping."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "1.0"
@@ -44,5 +44,5 @@ Return applicability, records consulted, changed files, exact validation evidenc
 
 ## References
 
-- `e2e/README.md`: the browser suite. Validation evidence for a visible change includes the Playwright suite and a Playwright CLI check of the changed screen.
-- `.github/workflows/quality.yml`: the Go closing gates (formatting, tidy, vet, build, race) whose results Go validation evidence reports.
+- `../../../e2e/README.md`: the browser suite. Validation evidence for a visible change includes the Playwright suite and a Playwright CLI check of the changed screen.
+- `../../../.github/workflows/quality.yml`: the Go closing gates (formatting, tidy, vet, build, race) whose results Go validation evidence reports.
