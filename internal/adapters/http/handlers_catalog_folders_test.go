@@ -196,7 +196,7 @@ func TestCatalogCategoriesLiveInFolders(t *testing.T) {
 	if folder, _ := scanOneNullableInt(t, h.rawDB(t), `SELECT folder_id FROM categories WHERE id = ?`, cat); folder != it {
 		t.Errorf("category folder = %d, want %d", folder, it)
 	}
-	h.publishWorkflow(t, cat, simpleManualDef())
+	h.publishWorkflow(t, cat, simplePersonStepDef())
 	version := scanOneInt(t, h.rawDB(t), `SELECT current_version_id FROM category_workflows WHERE category_id = ?`, cat)
 
 	edit := h.get(t, "/categories/"+id(cat)+"/edit", true).Body.String()
@@ -229,10 +229,10 @@ func TestCatalogOrderAttentionAndSearch(t *testing.T) {
 	benefits := seedFolder(t, h, nil, "Benefits")
 	h.staff(t, general)
 	repair, _ := h.categories.CreateInFolderFor(t.Context(), *h.admin, "Laptop repair", "", "", &hw)
-	h.publishWorkflow(t, repair.ID, simpleManualDef())
+	h.publishWorkflow(t, repair.ID, simplePersonStepDef())
 	h.seedTicket(t, "Open repair", func(in *application.CreateTicketInput) { in.CategoryID = repair.ID })
 	zed, _ := h.categories.CreateInFolderFor(t.Context(), *h.admin, "Zed request", "", "", &it)
-	h.publishWorkflow(t, zed.ID, simpleManualDef())
+	h.publishWorkflow(t, zed.ID, simplePersonStepDef())
 	h.categories.CreateInFolderFor(t.Context(), *h.admin, "Alpha request", "", "", &it)
 
 	// Folders first, then categories, each alphabetical case-insensitively.

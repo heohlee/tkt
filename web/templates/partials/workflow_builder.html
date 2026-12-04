@@ -1,9 +1,10 @@
 {{define "workflow_builder"}}
 <section id="workflow-builder" class="workflow-builder" aria-label="{{t "workflow.builder.title"}}">
-  <form method="post" action="/categories/{{.CategoryID}}/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{{.CopyJSON}}" data-workflow-version="{{.VersionNo}}" data-workflow-issues="{{.IssueCount}}" data-workflow-page-issues="{{len .PageIssues}}">
+  <form method="post" action="/categories/{{.CategoryID}}/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{{.CopyJSON}}" data-workflow-version="{{.VersionNo}}" data-workflow-unsaved="{{if .Unsaved}}1{{else}}0{{end}}" data-workflow-issues="{{.IssueCount}}" data-workflow-page-issues="{{len .PageIssues}}">
     <input type="hidden" name="definition" value="{{.DefinitionJSON}}" data-workflow-definition>
     <input type="hidden" name="expected_version" value="{{.ExpectedVersion}}">
 {{if .PageIssues}}    <div class="error-banner" role="alert" data-workflow-page-issues>{{range .PageIssues}}{{issueMessage .}} {{end}}</div>
+{{end}}{{if .Notice}}    <div class="error-banner" role="alert" data-workflow-conflict>{{.Notice}}</div>
 {{end}}    <ol class="workflow-step-list" aria-label="{{t "workflow.builder.title"}}" data-workflow-steps>
 {{range .Steps}}{{template "workflow_step_card" (dict "View" . "Root" $)}}
 {{end}}    </ol>
@@ -20,7 +21,6 @@
         <span class="workflow-finish-mark" aria-hidden="true">→</span>
         <div class="workflow-finish-titles">
           <h2 class="workflow-finish-title" id="workflow-finish-title">{{t "workflow.finish.title"}}</h2>
-          <p class="help">{{t "workflow.finish.help"}}</p>
         </div>
       </div>
       <fieldset class="workflow-seg-fieldset">
@@ -32,11 +32,11 @@
         </div>
       </fieldset>
     </section>
-    <div class="workflow-save-bar" data-workflow-save-bar>
-      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .VersionNo}}{{tf "workflow.save.saved" (print .VersionNo)}}{{else}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{end}}</span></p>
+    {{/* Clean page, nothing to publish (S3): a refused submission (422) holds work the server did not store, and a never-saved category is dirty as soon as it holds a step, so Save stays enabled there. An untouched empty builder and a conflict page (which renders the stored version plus a notice) hold nothing to publish, so Save is disabled and the bar states the clean state. An untouched never-saved builder has no version to call saved, so its bar is the EMPTY state: no status text and, by the stylesheet's empty rule, no saved dot (workflow.js follows the same rule live). */}}<div class="workflow-save-bar" data-workflow-save-bar{{if and (not .IssueCount) (not .DirtyOnLoad) (not .VersionNo)}} data-state="empty"{{end}}>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .DirtyOnLoad}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{else if .VersionNo}}{{t "workflow.save.saved"}}{{end}}</span></p>
       <div class="workflow-save-actions">
         <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
-        <button class="btn primary" type="submit" data-workflow-save>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
+        <button class="btn primary" type="submit" data-workflow-save{{if not .DirtyOnLoad}} disabled{{end}}>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
       </div>
     </div>
     <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
@@ -48,7 +48,7 @@
 {{end}}
 
 {{define "workflow_step_card"}}{{$view := .View}}{{$root := .Root}}<li class="workflow-step-card{{if $view.Selected}} is-open{{end}}{{if $view.IssueCount}} has-error{{end}}" id="{{$view.ID}}" data-workflow-card data-step-type="{{$view.Kind}}">
-      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <span class="workflow-card-drag" data-workflow-drag draggable="true" aria-hidden="true">⋮⋮</span>
       <div class="workflow-card-head">
         <span class="workflow-step-position" data-workflow-position>{{$view.Position}}</span>
         <button class="workflow-card-toggle" type="button" aria-expanded="{{if $view.Selected}}true{{else}}false{{end}}" aria-controls="{{$view.ID}}-body"{{if $view.IssueCount}} aria-describedby="{{$view.ID}}-error"{{end}} data-workflow-toggle>
@@ -91,7 +91,6 @@
               <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-actor" value="requester" data-workflow-actor{{if or (not $view.Step.Form) (eq $view.Step.Form.Actor "requester")}} checked{{end}}> {{t "workflow.step.actor.requester"}}</label>
               <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-actor" value="assignee" data-workflow-actor{{if and $view.Step.Form (eq $view.Step.Form.Actor "assignee")}} checked{{end}}> {{t "workflow.step.actor.assignee"}}</label>
             </div>
-            <p class="help">{{t "workflow.editor.actor_help"}}</p>
           </fieldset>
           <div class="field">
             <label for="{{$view.ID}}-instructions">{{t "workflow.editor.instructions"}}</label>
@@ -100,7 +99,7 @@
         </div>
         <div class="workflow-fields-head">
           <h3 class="workflow-fields-title">{{t "workflow.editor.fields"}}</h3>
-          <p class="help">{{t "workflow.editor.fields_help"}}</p>
+          {{/* Hidden when the step HAS fields; the browser reveals it when the last one goes. */}}<p class="help" data-workflow-fields-help{{if and $view.Step.Form $view.Step.Form.Fields}} hidden{{end}}>{{t "workflow.editor.fields_help"}}</p>
         </div>
         <ul class="workflow-field-list" data-workflow-fields>
 {{if $view.Step.Form}}{{range $i, $f := $view.Step.Form.Fields}}{{template "workflow_field_row" (dict "ID" $view.ID "Index" (inc $i) "Field" $f)}}

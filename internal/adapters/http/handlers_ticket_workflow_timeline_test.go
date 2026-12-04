@@ -153,12 +153,12 @@ func TestTicketWorkflowTimelineLeastLoadedAutomaticAssignmentOmitsActor(t *testi
 }
 
 // TestTicketWorkflowTimelineDetailCopyAvoidsWorkflowTerminology asserts the
-// rendered detail over a pending manual step carries no visible copy containing
+// rendered detail over a pending person step carries no visible copy containing
 // `workflow` anywhere (ticket-workflow-execution spec: ticket-facing copy and
 // pending explanatory text use neutral wording).
 func TestTicketWorkflowTimelineDetailCopyAvoidsWorkflowTerminology(t *testing.T) {
 	h := newHarness(t)
-	tkt := h.seedTicket(t, "pending manual copy", nil)
+	tkt := h.seedTicket(t, "pending person-step copy", nil)
 	h.assignTicket(t, tkt.ID, h.admin.ID)
 
 	body := h.get(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10), false).Body.String()
@@ -208,7 +208,7 @@ func assertNoBlankHTMLLines(t *testing.T, body string) {
 func TestWorkflowStepsYourTurnOnlyForTheActorWhoCanAct(t *testing.T) {
 	t.Run("person step belongs to the assignee alone", func(t *testing.T) {
 		h := newHarness(t)
-		tkt, requester := pendingManualFixture(t, h, "Check the cable run")
+		tkt, requester := pendingPersonStepFixture(t, h, "Check the cable run")
 		id := strconv.FormatInt(tkt.ID, 10)
 
 		mine := stepsRegion(t, h.get(t, "/tickets/"+id, false).Body.String())
@@ -373,7 +373,7 @@ func TestWorkflowStepsClaimTicketForDeskMembersOnly(t *testing.T) {
 	}
 	for _, absent := range []string{"Your turn", ">Complete</button>", `name="solution"`} {
 		if strings.Contains(member, absent) {
-			t.Errorf("a claim is not a manual completion, must not carry %q, got: %s", absent, member)
+			t.Errorf("a claim is not a step completion, must not carry %q, got: %s", absent, member)
 		}
 	}
 
@@ -468,14 +468,15 @@ func TestWorkflowStepsClaimRouteKeepsOutcomeAndRejectsInput(t *testing.T) {
 	id := strconv.FormatInt(tkt.ID, 10)
 	path := "/tickets/" + id + "/workflow/steps/1/complete"
 
-	// The claim takes no form values: a forged solution, reason, answer or
-	// assignee id is refused before any write, exactly as the panel's claim.
+	// The claim takes no form values: a forged reason, answer or assignee id is
+	// refused before any write, exactly as the panel's claim. The removed
+	// `solution` key is no longer part of the vocabulary, so it is ignored like
+	// any other unknown field.
 	beforeAssignee, beforeCursor, beforeStatus, beforeClaimable := claimPendingFacts(t, h, tkt.ID)
 	for _, tc := range []struct {
 		form url.Values
 		want string
 	}{
-		{url.Values{"solution": {"forged"}}, "claim posts no form values"},
 		{url.Values{"reason": {"forged"}}, "claim posts no form values"},
 		{url.Values{"answer_0": {"forged"}}, "claim posts no form values"},
 		{url.Values{"user_id": {strconv.FormatInt(h.admin.ID, 10)}}, "claim posts no form values"},

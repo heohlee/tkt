@@ -96,8 +96,8 @@ the version new tickets run on.
    **Ask a person**.
 2. Choose what happens in **When the workflow ends**: **Leave open**, **Resolve the ticket**, or
    **Close the ticket**.
-3. **Save version N**. Saving publishes it: new tickets run on it, and the page reads
-   **Saved · version N is live**.
+3. **Save version N**. Saving publishes it: new tickets run on it, the save bar reads
+   **Saved**, and the page header shows the version now live.
 4. Create a ticket in the category to confirm it runs the saved steps.
 
 - There is no draft. Every save creates a new version, and each ticket keeps the version it was
@@ -114,9 +114,9 @@ the version new tickets run on.
   buttons.
 - **Reuse a workflow** copies another category's steps here and saves them as a new version; it
   replaces this category's workflow.
-- Editing without saving shows **Unsaved changes**. **Discard changes** returns to the last saved
-  version, and leaving the page with unsaved edits asks **Leave without saving?** with **Stay** and
-  **Discard changes**.
+- Editing without saving makes the save bar read **Unsaved changes · saving creates version N**.
+  **Discard changes** returns to the last saved version, and leaving the page with unsaved edits
+  asks **Leave without saving?** with **Stay** and **Discard changes**.
 - The builder needs JavaScript: it edits the whole definition in the page and saves it in one
   request.
 

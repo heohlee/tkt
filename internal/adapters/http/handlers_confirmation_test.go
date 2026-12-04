@@ -64,7 +64,7 @@ func TestConfirmationEndpoint(t *testing.T) {
 	t.Run("requester rejects own resolved ticket detaches the workflow", func(t *testing.T) {
 		h := newHarness(t)
 		requester := seedUserRole(t, h.store, "Rosa", "rosa@tkt.test", domain.RoleUser)
-		vid := h.publishWorkflow(t, h.bugCategory.ID, simpleManualDef())
+		vid := h.publishWorkflow(t, h.bugCategory.ID, simplePersonStepDef())
 		seedResolved(t, h, requester, vid, nil)
 		sess := seedSession(t, h.store, requester.ID)
 		rec := h.postFormAs(t, "/tickets/1/confirmation", url.Values{"decision": {"reject"}}, sess.ID)

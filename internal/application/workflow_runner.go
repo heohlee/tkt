@@ -169,7 +169,7 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		if err := requireFormActor(ticket, step.Form.Actor, actor); err != nil {
 			return WorkflowMutationPlan{}, err
 		}
-		b, err := decodePositionalAnswers(step.Form.Fields, cmd.RawAnswers)
+		b, err := decodePositionalAnswers(step.Form.Fields, cmd.RawAnswers, exp+1)
 		if err != nil {
 			return WorkflowMutationPlan{}, err
 		}
@@ -553,7 +553,13 @@ func advanceAutomatics(snap WorkflowExecutionSnapshot, ticket *domain.Ticket, op
 	return ops, next, nil
 }
 
-func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues) ([]byte, error) {
+// decodePositionalAnswers decodes one person step's raw answers into the typed
+// JSON array the run stores. step is the ONE-BASED position of the step the
+// operator is completing: a rejected answer names that step and the field's
+// label, the two things the operator can see, never the field's index inside the
+// step or its internal key. The Field of the error stays f.Key so the surface
+// can still anchor the message to the control it belongs to.
+func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues, step int) ([]byte, error) {
 	seen := map[int]bool{}
 	for _, rv := range raw {
 		if rv.Position < 0 || rv.Position >= len(fields) {
@@ -604,7 +610,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 				s = strings.TrimSpace(v)
 			}
 			if f.Required && s == "" {
-				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", i+1, f.Key), Key: "error.answers.required", Args: []any{i + 1, f.Key}}
+				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", step, f.Label), Key: "error.answers.required", Args: []any{step, f.Label}}
 			}
 			out[i] = s
 		case domain.FieldSingleSelect:
@@ -614,7 +620,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 			}
 			if s == "" {
 				if f.Required {
-					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", i+1, f.Key), Key: "error.answers.required", Args: []any{i + 1, f.Key}}
+					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", step, f.Label), Key: "error.answers.required", Args: []any{step, f.Label}}
 				}
 				out[i] = ""
 				continue

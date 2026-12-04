@@ -5,13 +5,13 @@
     <div class="workflow-header-main">
       <nav class="page-breadcrumb" aria-label="{{t "workflow.page.breadcrumb_label"}}"><a href="/categories">{{t "base.nav.categories"}}</a><span aria-hidden="true"> / </span><span>{{.CategoryName}}</span></nav>
       <h1 class="page-title">{{t "workflow.page.title"}}</h1>
-      <p class="workflow-page-meta">{{if .VersionNo}}<span class="workflow-version-badge" data-workflow-version>{{tf "workflow.page.version" (print .VersionNo)}}</span>{{if .SavedBy}}<span data-workflow-saved-by>{{tf "workflow.page.saved_by" .SavedBy .SavedAt}}</span>{{end}}{{else}}<span class="workflow-version-badge workflow-version-badge-none">{{t "workflow.page.no_version"}}</span>{{end}}<span class="workflow-dirty" data-workflow-dirty hidden><span class="workflow-dirty-dot" aria-hidden="true"></span>{{t "workflow.page.dirty"}}</span></p>
+      <p class="workflow-page-meta">{{if .VersionNo}}<span class="workflow-version-badge" data-workflow-version>{{tf "workflow.page.version" (print .VersionNo)}}</span>{{if .SavedBy}}<span data-workflow-saved-by>{{tf "workflow.page.saved_by" .SavedBy .SavedAt}}</span>{{end}}{{else}}<span class="workflow-version-badge workflow-version-badge-none">{{t "workflow.page.no_version"}}</span>{{end}}</p>
     </div>
     <div class="page-actions">
 {{if .CloneSources}}      <details class="workflow-reuse">
         <summary class="btn">{{t "workflow.page.clone.heading"}}</summary>
         <form class="workflow-reuse-body" method="post" action="/categories/{{.CategoryID}}/workflow/clone">
-          <label for="clone-source">{{t "workflow.page.clone.label"}}</label>
+          <label class="visually-hidden" for="clone-source">{{t "workflow.page.clone.label"}}</label>
           <select id="clone-source" name="source_category_id" required>
             <option value="">{{t "workflow.page.clone.choose"}}</option>
 {{range .CloneSources}}            <option value="{{.ID}}">{{.Name}}</option>

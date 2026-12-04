@@ -505,3 +505,22 @@ func TestAPIWriteRoleAndTicketScope(t *testing.T) {
 		t.Fatal("scope or role rejection wrote domain data")
 	}
 }
+
+// TestAPIWriteOnFinishClose pins the close setting end to end: the run ends, the
+// ticket is closed and current_position is one past the authored steps.
+func TestAPIWriteOnFinishClose(t *testing.T) {
+	f := newAPIFixture(t)
+	_, token := apiWriteKey(t, f, f.user, "tickets:write", "tickets:read")
+	f.h.saveWorkflow(t, f.h.bugCategory.ID, domain.WorkflowDefinition{{
+		Type: domain.StepForm,
+		Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Drop the laptop at the front desk"},
+	}}, domain.OnFinishClose)
+	body := fmt.Sprintf(`{"category_id":%d,"title":"Close me","priority":"medium"}`, f.h.bugCategory.ID)
+	out := apiWriteObject(t, f.request("POST", "/api/v1/tickets", "Bearer "+token, body, "application/json"), 201)
+	path := fmt.Sprintf("/api/v1/tickets/%d/workflow/steps/1/complete", int64(out["id"].(float64)))
+	done := apiObject(t, f.request("POST", path, "Bearer "+token, `{}`, "application/json"))
+	if done["state"] != "closed" {
+		t.Fatalf("on_finish close must close the ticket: %#v", done)
+	}
+	assertAPIWorkflow(t, done, `{"current_position": 2, "on_finish": "close", "pending_step": null}`)
+}

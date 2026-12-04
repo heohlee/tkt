@@ -11,11 +11,11 @@ import (
 	"github.com/heohlee/tkt/internal/domain"
 )
 
-// simpleManualDef is a pinned single manual_task step: a human-pending workflow
-// whose creation leaves the ticket in "new" with an active run (no automatic
-// advancement). It is the workhorse fixture for tests that need a category to be
-// available for new tickets without mutating the ticket's state.
-func simpleManualDef() domain.WorkflowDefinition {
+// simplePersonStepDef is a pinned single person step (S4): a human-pending
+// workflow whose creation leaves the ticket in "new" with an active run (no
+// automatic advancement). It is the workhorse fixture for tests that need a
+// category to be available for new tickets without mutating the ticket's state.
+func simplePersonStepDef() domain.WorkflowDefinition {
 	return domain.WorkflowDefinition{personStep("handle")}
 }
 
@@ -59,7 +59,7 @@ func TestTicketCreateCategoryWithoutWorkflow422(t *testing.T) {
 // active initial run together (all-or-nothing, design S5).
 func TestTicketCreatePublishedPinsVersionPersistsAtomically(t *testing.T) {
 	h := newHarness(t)
-	vid := h.publishWorkflow(t, h.bugCategory.ID, simpleManualDef())
+	vid := h.publishWorkflow(t, h.bugCategory.ID, simplePersonStepDef())
 
 	form := ticketForm(func(f url.Values) { f.Set("category_id", strconv.FormatInt(h.bugCategory.ID, 10)) })
 	rec := h.postForm(t, "/tickets", form, false)
@@ -170,7 +170,7 @@ func TestTicketCreateLeastLoadedFailureRollsBack(t *testing.T) {
 // rewrites the already-created ticket's pin (design S5 immutability).
 func TestTicketCreateLaterPublishDoesNotChangePin(t *testing.T) {
 	h := newHarness(t)
-	v1 := h.publishWorkflow(t, h.bugCategory.ID, simpleManualDef())
+	v1 := h.publishWorkflow(t, h.bugCategory.ID, simplePersonStepDef())
 
 	form := ticketForm(func(f url.Values) { f.Set("category_id", strconv.FormatInt(h.bugCategory.ID, 10)) })
 	rec := h.postForm(t, "/tickets", form, false)
@@ -183,7 +183,7 @@ func TestTicketCreateLaterPublishDoesNotChangePin(t *testing.T) {
 	tid := view.Ticket.ID
 
 	// Publish a later version for the same category (new version id).
-	v2 := h.publishWorkflow(t, h.bugCategory.ID, simpleManualDef())
+	v2 := h.publishWorkflow(t, h.bugCategory.ID, simplePersonStepDef())
 	if v2 == v1 {
 		t.Fatal("test requires a distinct later version id")
 	}

@@ -159,8 +159,8 @@ func TestViews_MissingOrIncompatibleContextDegradesToSummary(t *testing.T) {
 	items := f.view(t).Timeline
 	for i, wantSummary := range []string{"Completed task", "Submitted request details", "Submitted request details"} {
 		item := items[i]
-		if item.Summary != wantSummary || item.StepFields != nil || item.StepInstruction != "" {
-			t.Errorf("degraded item %d = summary %q fields %v instruction %q, want bare %q", i, item.Summary, item.StepFields, item.StepInstruction, wantSummary)
+		if item.Summary != wantSummary || item.StepFields != nil {
+			t.Errorf("degraded item %d = summary %q fields %v, want bare %q", i, item.Summary, item.StepFields, wantSummary)
 		}
 	}
 }
@@ -173,7 +173,7 @@ func TestViews_LegacyNullIndexStaysCompletedStep(t *testing.T) {
 	f.append(t, domain.AuditEvent{Actor: "Legacy", Action: domain.ActionWorkflowStep, Note: &note})
 
 	item := singleItem(t, f.view(t).Timeline)
-	if item.Summary != "Completed step" || item.StepFields != nil || item.StepInstruction != "" {
+	if item.Summary != "Completed step" || item.StepFields != nil {
 		t.Errorf("legacy event = %+v, want bare Completed step", item)
 	}
 	if !item.SuppressDetail {

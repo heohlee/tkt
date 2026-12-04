@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/heohlee/tkt/internal/application"
@@ -44,7 +45,7 @@ func TestCategoryWorkflowBuilder_UsesUsersHeaderFoundationAndCategoryIdentity(t 
 		`name="definition"`,
 		`name="expected_version"`,
 		`name="on_finish" value="leave_open" checked`,
-		`data-workflow-save>Save version 1</button>`,
+		`data-workflow-save disabled>Save version 1</button>`,
 		`/static/users.css`,
 		// The elevation ladder is defined once in the inline token block; the
 		// external users.css resolves the same custom properties on this page.
@@ -245,7 +246,9 @@ func TestCategoryWorkflowBuilder_GetRendersVersionFactsOnFinishAndSteps(t *testi
 		// The version facts name who saved it; the fixture clock date rides along.
 		`saved by Admin, `,
 		`name="on_finish" value="resolve" checked`,
-		`data-workflow-save>Save version 2</button>`,
+		// The page renders the version that just landed, so the editor is clean and
+		// Save is disabled until the operator edits again (L21).
+		`data-workflow-save disabled>Save version 2</button>`,
 		`name="expected_version" value="1"`,
 		// One card per step, each with its one-line collapsed summary.
 		"Assignee · 2 fields, 1 required",
@@ -386,6 +389,11 @@ func TestCategoryWorkflowBuilder_IssuesWriteNothingAndKeepThePostedDefinition(t 
 		`data-workflow-card-error`,
 		// The posted ending setting is what the page keeps showing.
 		`name="on_finish" value="close" checked`,
+		// The page holds the operator's own refused submission, which the server did
+		// NOT store: it is an unsaved edit from the first paint, so the page says so
+		// and Save stays reachable instead of looking like a clean page.
+		`data-workflow-unsaved="1"`,
+		`data-workflow-save>Save version 2</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("422 response must contain %q, got: %.3000s", want, body)
@@ -427,6 +435,98 @@ func TestCategoryWorkflowBuilder_StaleVersionIsRefused(t *testing.T) {
 			t.Errorf("409 must render the CURRENT version, not %q, got: %.2000s", gone, body)
 		}
 	}
+	// The conflict page shows the stored version with nothing changed since it was
+	// saved, so it is clean: Save stays disabled, because pressing it would publish
+	// a version identical to the live one (L21).
+	for _, want := range []string{
+		`data-workflow-unsaved="0"`,
+		`data-workflow-save disabled>Save version 2</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the 409 page must render the clean state %q, got: %.2000s", want, body)
+		}
+	}
+	// The refusal is a CONFLICT notice about what this submission did not do, not
+	// a validation finding: the stored version is valid and its next save does
+	// succeed, so nothing is counted as blocking and the bar says the page is
+	// clean until the operator edits it again.
+	for _, want := range []string{
+		`data-workflow-conflict`,
+		versionConflictMessage,
+		`data-workflow-issues="0"`,
+		`data-workflow-page-issues="0"`,
+		`data-workflow-save-text>Saved</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the 409 page must show the conflict as a notice that blocks nothing: missing %q, got: %.2000s", want, body)
+		}
+	}
+	for _, gone := range []string{"problem blocks saving</span>", "problems block saving</span>", `class="workflow-card-error"`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("a conflict must not count as a blocking issue, got %q in: %.2000s", gone, body)
+		}
+	}
+}
+
+// TestCategoryWorkflowBuilder_StaleAndInvalidSaveKeepsTheSubmittedVersion pins
+// finding (d) of the save contract: the 422 that re-renders an invalid submission
+// must carry back the version the edit was BASED ON. Re-rendering the current
+// version number would silently re-base a stale edit, so the operator's next save
+// would overwrite the version that landed meanwhile without ever seeing a
+// conflict.
+func TestCategoryWorkflowBuilder_StaleAndInvalidSaveKeepsTheSubmittedVersion(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Stale invalid request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("First session")}, domain.OnFinishLeaveOpen)
+	h.saveWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("Second session")}, domain.OnFinishLeaveOpen)
+
+	// A person step with no instructions and no fields is invalid, so this save is
+	// refused for its shape while its expected version (1) is already stale.
+	invalid := domain.WorkflowDefinition{personStep("")}
+	rec := h.postForm(t, builderPath(category.ID), builderSaveForm(t, invalid, domain.OnFinishLeaveOpen, 1), false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused save status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 2 {
+		t.Errorf("a refused save must write nothing, versions = %d, want 2", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="expected_version" value="1"`) {
+		t.Errorf("the 422 page must carry the SUBMITTED expected version, got: %.2000s", body)
+	}
+	// The next save carries exactly what the page just presented, so it is refused
+	// as stale instead of overwriting the version that landed meanwhile.
+	carried := builderExpectedVersion(t, body)
+	late := domain.WorkflowDefinition{personStep("Late edit")}
+	rec = h.postForm(t, builderPath(category.ID), builderSaveForm(t, late, domain.OnFinishLeaveOpen, carried), false)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("re-save with the carried version = %d, want 409 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 2 {
+		t.Errorf("the stale re-save must write nothing, versions = %d, want 2", got)
+	}
+	versionNo, current, _ := currentWorkflowVersion(t, h, category.ID)
+	if versionNo != 2 || len(current) != 1 || current[0].Form == nil || current[0].Form.Instructions != "Second session" {
+		t.Errorf("current version = %d %+v, want version 2 holding the second session's save", versionNo, current)
+	}
+}
+
+// builderExpectedVersion reads the version the rendered page says the save is
+// based on: exactly what the browser would post back.
+func builderExpectedVersion(t *testing.T, body string) int64 {
+	t.Helper()
+	match := regexp.MustCompile(`name="expected_version" value="([0-9]+)"`).FindStringSubmatch(body)
+	if match == nil {
+		t.Fatalf("the page must render the expected version, got: %.1000s", body)
+	}
+	value, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		t.Fatalf("expected version %q is not a number: %v", match[1], err)
+	}
+	return value
 }
 
 // TestCategoryWorkflowBuilder_RequiredVersionIsEnforced closes the bypass where
@@ -494,6 +594,67 @@ func TestCategoryWorkflowBuilder_UnreadableDefinitionIsRefused(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("unreadable definition response must contain %q, got: %.2000s", want, body)
 		}
+	}
+}
+
+// TestCategoryWorkflowBuilder_UnknownOnFinishKeepsPostedDefinition pins finding
+// (b) of the save contract: an unknown ending is a blocking page-level finding,
+// but it is a finding ABOUT a submission, not a reason to throw the submission
+// away. The refused page must still carry the posted definition, so the operator
+// fixes the ending instead of rebuilding the steps.
+func TestCategoryWorkflowBuilder_UnknownOnFinishKeepsPostedDefinition(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Laptop request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	form := url.Values{
+		"definition":       {`[{"type":"form","form":{"actor":"requester","instructions":"keep","fields":null}}]`},
+		"on_finish":        {"bogus"},
+		"expected_version": {"0"},
+	}
+	rec := h.postForm(t, builderPath(category.ID), form, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 0 {
+		t.Errorf("an unknown ending must write nothing, versions = %d, want 0", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "unknown on-finish setting") {
+		t.Errorf("the page must state why the save was refused, got: %.2000s", body)
+	}
+	posted := builderPostedDefinition(t, body)
+	if len(posted) != 1 {
+		t.Fatalf("the posted definition must survive the refusal, got %+v", posted)
+	}
+	if posted[0].Form == nil || posted[0].Form.Instructions != "keep" {
+		t.Errorf("the posted step must survive the refusal, got %+v", posted[0])
+	}
+	listStart := strings.Index(body, `class="workflow-step-list"`)
+	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
+	if got := strings.Count(body[listStart:listEnd], `data-workflow-card data-step-type=`); got != 1 {
+		t.Errorf("the refused page must render exactly one step card, got %d", got)
+	}
+}
+
+// TestCategoryWorkflowBuilder_SaveOnMissingCategoryIsNotFound pins finding (c)
+// of the save contract: a category that does not exist is NOT FOUND, exactly as
+// the GET of the same route answers, never an internal failure the operator
+// cannot act on.
+func TestCategoryWorkflowBuilder_SaveOnMissingCategoryIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	const missingID = int64(9999)
+	if rec := h.get(t, builderPath(missingID), false); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET status = %d, want 404 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	form := builderSaveForm(t, domain.WorkflowDefinition{personStep("Nowhere")}, domain.OnFinishLeaveOpen, 0)
+	rec := h.postForm(t, builderPath(missingID), form, false)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("POST status = %d, want 404 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", missingID); got != 0 {
+		t.Errorf("a save for a missing category must write nothing, versions = %d", got)
 	}
 }
 
@@ -681,6 +842,9 @@ func TestCategoryWorkflowBuilder_DragAndKeyboardControlsCSS(t *testing.T) {
 		{"the open card is marked", ".workflow-step-card.is-open{", "box-shadow:0 0 0 3px var(--accent-soft)"},
 		{"the summary wraps rather than clips", ".workflow-step-summary{", "overflow-wrap:anywhere"},
 		{"the save bar stays in reach", ".workflow-save-bar{", "position:sticky"},
+		// The empty (clean, never saved) bar has no version to call saved, so it
+		// shows no saved dot beside its empty status text.
+		{"the empty save bar shows no dot", ".workflow-save-bar[data-state=empty] .workflow-save-dot{", "display:none"},
 	} {
 		if !cssRuleDeclares(style, tc.sel, tc.decl) {
 			t.Errorf("%s: %s must declare %s", tc.name, tc.sel, tc.decl)
@@ -955,7 +1119,7 @@ func TestCategoryWorkflowClone_ControlRendersPublishedSources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
-	h.publishWorkflow(t, source.ID, simpleManualDef())
+	h.publishWorkflow(t, source.ID, simplePersonStepDef())
 	// A category nobody saved has no version, so it is no clone source (S3).
 	if _, err := h.categories.Create(t.Context(), "Unsaved source"); err != nil {
 		t.Fatalf("create unsaved source: %v", err)
@@ -1053,6 +1217,83 @@ func TestCategoryWorkflowClone_RefusesAnUnpublishedSource(t *testing.T) {
 	}
 }
 
+// staleCloneStore is the store seam of a CONCURRENT editor: the first read of the
+// TARGET's current version also saves a new version through the real store, so the
+// clone's own expectation is already stale by the time it saves. Everything
+// underneath is the real SQLite store with the real migrations; only the timing
+// is made deterministic, which is the race the version guard exists for.
+type staleCloneStore struct {
+	application.WorkflowStore
+	versions application.WorkflowVersionStore
+	targetID int64
+	saved    bool
+}
+
+func (s *staleCloneStore) GetCurrentVersion(ctx context.Context, categoryID int64) (*application.PublishedWorkflow, error) {
+	current, err := s.versions.GetCurrentVersion(ctx, categoryID)
+	if err != nil || s.saved || categoryID != s.targetID {
+		return current, err
+	}
+	s.saved = true
+	var expected int64
+	if current != nil {
+		expected = current.VersionNo
+	}
+	steps, err := domain.WorkflowDefinition{personStep("Another session saved this")}.MarshalCanonical()
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.WorkflowStore.SaveVersion(ctx, s.targetID, steps, domain.OnFinishLeaveOpen, expected, nil); err != nil {
+		return nil, err
+	}
+	return current, nil
+}
+
+// TestCategoryWorkflowClone_StaleTargetReportsAConflict pins finding (a) of the
+// save contract on the clone route: a clone whose target moved while the request
+// was in flight is a CONFLICT (409) with the same feedback the save path gives,
+// and it writes nothing.
+func TestCategoryWorkflowClone_StaleTargetReportsAConflict(t *testing.T) {
+	h := newHarness(t)
+	source, err := h.categories.Create(t.Context(), "Reusable source")
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	h.saveWorkflow(t, source.ID, domain.WorkflowDefinition{personStep("Reuse me")}, domain.OnFinishLeaveOpen)
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	mux := http.NewServeMux()
+	store := &staleCloneStore{
+		WorkflowStore: h.store.WorkflowStore(),
+		versions:      h.store.WorkflowVersionStore(),
+		targetID:      target.ID,
+	}
+	NewCategoryWorkflowHandlers(h.categories, application.NewWorkflowService(store), h.desks, h.renderer).Register(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, deskRequest(http.MethodPost, builderPath(target.ID)+"/clone",
+		url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}, *h.admin))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale clone status = %d, want 409 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	// The concurrent save is the only version the target has: the refused clone
+	// wrote nothing.
+	if got := workflowVersionCount(t, h, target.ID); got != 1 {
+		t.Errorf("a refused clone must write nothing, versions = %d, want 1", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{versionConflictMessage, "Another session saved this"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("409 response must contain %q, got: %.2000s", want, body)
+		}
+	}
+	if strings.Contains(body, "Reuse me") {
+		t.Errorf("409 must render the target's CURRENT version, not the source, got: %.2000s", body)
+	}
+}
+
 // TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines keeps the builder inside
 // amendment 4's machine check: the page ships no whitespace-only line and no
 // line ending in a space or tab.
@@ -1063,7 +1304,8 @@ func TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines(t *testing.T) {
 		data any
 	}{
 		{"builder", "category_workflow", mobileBuilderPageData()},
-		{"builder with issues", "category_workflow", builderPageWithIssues()},
+		{"builder with conflict", "category_workflow", builderPageWithConflict()},
+		{"builder with issues", "category_workflow", builderPageWithRefusedSubmission()},
 	} {
 		body := renderGolden(t, tc.page, "", tc.data, false)
 		for lineNumber, line := range strings.Split(body, "\n") {
@@ -1071,5 +1313,69 @@ func TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines(t *testing.T) {
 				t.Errorf("%s page has a whitespace-violating line %d: %q", tc.name, lineNumber+1, line)
 			}
 		}
+	}
+}
+
+// TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409 (S3): N clones fired
+// at one target with no saved version. The compare-and-set lets some apply; the
+// rest must be 409 with the conflict feedback, never 500, and the versions that
+// land are contiguous from 1.
+func TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409(t *testing.T) {
+	h := newHarness(t)
+	source, err := h.categories.Create(t.Context(), "Reusable source")
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	h.saveWorkflow(t, source.ID, domain.WorkflowDefinition{personStep("Reuse me")}, domain.OnFinishLeaveOpen)
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	const workers = 10
+	handler := h.mw.Wrap(h.mux)
+	codes := make([]int, workers)
+	bodies := make([]string, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			form := url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}
+			req := httptest.NewRequest(http.MethodPost, builderPath(target.ID)+"/clone", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Cookie", sessionCookie+"="+h.adminSession.ID)
+			rec := httptest.NewRecorder()
+			<-start
+			handler.ServeHTTP(rec, req)
+			codes[i], bodies[i] = rec.Code, rec.Body.String()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	applied := 0
+	for i, code := range codes {
+		switch code {
+		case http.StatusSeeOther:
+			applied++
+		case http.StatusConflict:
+			if !strings.Contains(html.UnescapeString(bodies[i]), versionConflictMessage) {
+				t.Errorf("refused clone must carry the conflict feedback, got: %.600s", bodies[i])
+			}
+		default:
+			t.Fatalf("concurrent clone answered %d, want 303 or 409: %.600s", code, bodies[i])
+		}
+	}
+	if applied == 0 {
+		t.Fatal("no concurrent clone applied")
+	}
+	var distinct, minNo, maxNo int64
+	if err := h.rawDB(t).QueryRowContext(t.Context(),
+		"SELECT COUNT(DISTINCT version_no), MIN(version_no), MAX(version_no) FROM workflow_versions WHERE category_id=?", target.ID,
+	).Scan(&distinct, &minNo, &maxNo); err != nil {
+		t.Fatalf("version facts: %v", err)
+	}
+	if int(distinct) != applied || minNo != 1 || maxNo != distinct {
+		t.Errorf("version ledger distinct=%d min=%d max=%d, want %d contiguous from 1", distinct, minNo, maxNo, applied)
 	}
 }

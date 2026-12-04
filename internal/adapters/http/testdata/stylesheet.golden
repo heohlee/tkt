@@ -703,10 +703,6 @@
   .timeline-form::before{top:15px}
   .timeline-form .timeline-entry-head{padding:8px 12px;align-items:center;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0}
   .timeline-form .workflow-responses{margin:0;padding:4px 12px 8px}
-  .workflow-manual-details{display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:12px;align-items:baseline;margin:8px 0 0;padding:0;font-size:13px;line-height:1.45}
-  .workflow-manual-details dt{grid-column:1;padding:7px 0;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:0}
-  .workflow-manual-details dd{grid-column:2;margin:0;padding:7px 0;color:var(--ink-soft);overflow-wrap:anywhere;white-space:pre-wrap}
-  .workflow-manual-details dt:nth-of-type(n+2),.workflow-manual-details dd:nth-of-type(n+2){border-top:1px solid var(--line)}
 
   .transition-form{margin-top:12px}
   .transition-form select{width:100%;height:38px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink-soft);padding:0 10px;font:inherit}
@@ -827,9 +823,6 @@
   .workflow-page-meta>span{margin:0}
   .workflow-version-badge{display:inline-flex;align-items:center;height:24px;padding:0 8px;border-radius:6px;background:var(--green-soft);color:var(--green);font-size:12px;font-weight:500}
   .workflow-version-badge-none{background:var(--hover);color:var(--muted)}
-  .workflow-dirty{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:6px;background:var(--amber-soft);color:var(--amber);font-size:12px;font-weight:500}
-  .workflow-dirty[hidden]{display:none}
-  .workflow-dirty-dot{width:6px;height:6px;border-radius:50%;background:var(--amber)}
   .workflow-reuse{position:relative}
   .workflow-reuse>summary{list-style:none;cursor:pointer}
   .workflow-reuse>summary::-webkit-details-marker{display:none}
@@ -884,6 +877,7 @@
   .workflow-fields-head{display:flex;align-items:baseline;justify-content:flex-start;gap:12px;margin:2px 0 0;flex-wrap:wrap}
   .workflow-fields-title{margin:0;color:var(--ink-soft);font-size:12px;font-weight:600}
   .workflow-fields-head .help{margin:0}
+  .workflow-fields-head .help[hidden]{display:none}
   .workflow-field-list{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
   .workflow-field-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,168px) auto 30px;gap:8px;align-items:center}
   .workflow-field-cell{min-width:0}
@@ -908,6 +902,7 @@
   .workflow-save-bar{position:sticky;bottom:16px;z-index:30;display:flex;align-items:center;gap:16px;padding:10px 14px;border:1px solid var(--line-strong);border-radius:12px;background:var(--card);box-shadow:var(--elevation-raised)}
   .workflow-save-state{display:flex;align-items:center;gap:8px;flex:1;min-width:0;margin:0;color:var(--green);font-size:12px;font-weight:500;overflow-wrap:anywhere}
   .workflow-save-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--green)}
+  .workflow-save-bar[data-state=empty] .workflow-save-dot{display:none}
   .workflow-save-bar[data-state=dirty] .workflow-save-state{color:var(--amber)}
   .workflow-save-bar[data-state=dirty] .workflow-save-dot{background:var(--amber)}
   .workflow-save-bar[data-state=blocked] .workflow-save-state{color:var(--red)}

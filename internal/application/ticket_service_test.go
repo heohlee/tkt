@@ -1271,9 +1271,9 @@ func TestTicketService_CreateWithWorkflow_UnpublishedCategoryIsUnavailable(t *te
 func TestTicketService_CreateWithWorkflow_PinsVersionAndPlansInitialAutomatic(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	// [assign_to_desk[least_loaded], manual_task]: creation auto-plans the
+	// [assign_to_desk[least_loaded], person step]: creation auto-plans the
 	// least_loaded assignment and the new→in_progress transition, then the run
-	// waits at the human manual step.
+	// waits at the human person step.
 	def := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 3, Strategy: domain.StrategyLeastLoaded}},
 		personStep("Provision the server"),
@@ -1315,7 +1315,7 @@ func TestTicketService_CreateWithWorkflow_PinsVersionAndPlansInitialAutomatic(t 
 		t.Fatalf("Create: fresh run must start active at cursor 0, got cursor %d status %q", in.ExpectedCursor, in.ExpectedRunStatus)
 	}
 	// Initial automatic advancement: least_loaded intent + exact workflow
-	// new→in_progress transition, then the run waits at the manual step.
+	// new→in_progress transition, then the run waits at the person step.
 	if len(in.Operations) != 2 {
 		t.Fatalf("Create: plan must carry exactly 2 initial automatic operations, got %d", len(in.Operations))
 	}

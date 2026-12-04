@@ -69,22 +69,14 @@ type TimelineItem struct {
 	AssignmentPersonMsg Msg
 	AssignmentDeskMsg   Msg
 	// SuppressDetail hides the Reason/Note detail line for legacy and semantic
-	// workflow-completion events (workflow_step, manual task, both forms):
-	// their answers stay behind the protected answers projection. Transitions,
+	// workflow-completion events (workflow_step and both person forms): their
+	// answers stay behind the protected answers projection. Transitions,
 	// updates, and validated assignment reasons keep their detail visible.
 	SuppressDetail bool
 	// StepFields carries the pinned form answers joined strictly by the event's
 	// persisted step_index (PR10 task 10.2); nil when no compatible context
 	// resolves.
 	StepFields []WorkflowResponseField
-	// StepInstruction and StepSolution are LEGACY-ONLY display facts: the manual
-	// task step and its stored solution were removed from the model (S4), so no
-	// new completion can bind them. They stay because the timeline template
-	// renders the historical workflow_manual_task rows that survive in
-	// audit_events, and a template field that no longer exists fails the whole
-	// render.
-	StepInstruction string
-	StepSolution    string
 	// Attachments are the files of a COMMENT entry (issue #366): the HTTP layer
 	// stamps them after the scoped ticket read, because the file list is read
 	// with the same includeInternal the timeline was, so a requester never

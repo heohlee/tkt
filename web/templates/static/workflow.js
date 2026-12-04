@@ -14,9 +14,9 @@
   const nextVersion = version + 1;
   const live = form.querySelector("[data-workflow-live]");
   const saveBar = form.querySelector("[data-workflow-save-bar]");
+  const saveButton = form.querySelector("[data-workflow-save]");
   const saveText = form.querySelector("[data-workflow-save-text]");
   const emptyNote = form.querySelector("[data-workflow-empty]");
-  const dirtyBadge = document.querySelector("[data-workflow-dirty]");
   const leaveDialog = document.querySelector("#workflow-leave-dialog");
   const blanks = {
     assign_to_desk: document.querySelector("#workflow-blank-assign"),
@@ -102,12 +102,18 @@
   }
 
   // Dirty compares the WHOLE page state, so choosing another ending setting is
-  // an unsaved edit even though it travels outside the definition array.
+  // an unsaved edit even though it travels outside the definition array. Two
+  // page states are unsaved from the first paint: a refused save (422) renders
+  // the operator's own submission, which the server did NOT store, and a category
+  // that has never been saved is dirty as soon as it holds a step, because those
+  // steps exist only here. An untouched empty builder holds nothing: there is
+  // nothing to save and nothing for the leave guard to protect, so it is clean.
   function snapshot() {
     return JSON.stringify({ definition: JSON.parse(serialize()), onFinish: onFinishValue() });
   }
 
-  const isDirty = () => baseline !== "" && snapshot() !== baseline;
+  const unsavedOnLoad = form.dataset.workflowUnsaved === "1";
+  const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline;
 
   // ==== One-line summary of a collapsed card ====
   function summaryFor(card) {
@@ -147,15 +153,25 @@
     const definition = serialize();
     definitionInput.value = definition;
     const dirty = isDirty();
-    if (dirtyBadge) dirtyBadge.hidden = !dirty;
     const blocked = issueCount > 0;
-    if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : "saved";
+    // Clean and never saved is the EMPTY builder: nothing is stored and nothing
+    // is pending, so the bar has no version to call saved — no status text and no
+    // saved dot. Removing the last step of a never-saved builder lands back here.
+    const bare = !dirty && version === 0;
+    if (saveBar) saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved";
+    // Save is the one control the dirty rule gates: a clean editor has nothing to
+    // publish, so pressing it there would create a version identical to the live
+    // one. The two pages that are unsaved on load (a refused save, and a
+    // never-saved category holding a step) keep it reachable.
+    if (saveButton) saveButton.disabled = !dirty;
     if (saveText) {
       if (blocked) {
         saveText.textContent =
           issueCount === 1 ? copy.blockedOne || "" : fill(copy.blockedOther, issueCount);
       } else {
-        saveText.textContent = dirty ? fill(copy.dirty, nextVersion) : fill(copy.saved, version);
+        // The clean state names the outcome only: the header already states the
+        // live version, so the save bar never repeats the number.
+        saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved;
       }
     }
     if (emptyNote) emptyNote.hidden = cards().length > 0;
@@ -207,6 +223,13 @@
       card.querySelectorAll("[data-workflow-field]").forEach((row, fieldIndex) => {
         renumberField(card, row, fieldIndex + 1);
       });
+      // The fields helper explains the one case the empty list cannot: a person
+      // step with no fields is a plain task. It follows the list of its own card,
+      // so adding the first field drops it and removing the last brings it back.
+      const fieldsHelp = card.querySelector("[data-workflow-fields-help]");
+      if (fieldsHelp) {
+        fieldsHelp.hidden = card.querySelectorAll("[data-workflow-field]").length > 0;
+      }
     });
     renderState();
   }
@@ -437,6 +460,8 @@
     card.classList.add("is-dragging");
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", "workflow-step");
+    // The grip is the draggable element; show the whole card under the pointer.
+    event.dataTransfer.setDragImage(card, 16, 16);
   });
   document.addEventListener("dragover", (event) => {
     if (!dragging) return;

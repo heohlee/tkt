@@ -64,6 +64,12 @@ func mapError(err error) (int, string) {
 		return 403, forbidden.Error()
 	case errors.As(err, &workflowConflict):
 		return 422, workflowConflict.Error()
+	case errors.Is(err, application.ErrVersionConflict):
+		// 409, not 500: the guarded workflow write lost its compare-and-set race
+		// (S3), so the version the editor read is no longer the stored one. The
+		// builder answers the same status with its own re-render of the current
+		// version; any other caller states the same refusal as text.
+		return 409, versionConflictMessage
 	case errors.As(err, &unrunnable):
 		// 409, not 500: the request is well formed and the current state of the
 		// category cannot route it. Before the typed error existed this arrived as

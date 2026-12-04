@@ -78,19 +78,34 @@ func builderPageData(locale string) workflowBuilderData {
 // catalogue test renders.
 func mobileBuilderPageData() workflowBuilderData { return builderPageData(i18n.English) }
 
-// builderPageWithIssues is a refused-save page: the problem step carries its
-// finding and is the one card open, and the document itself has a page issue.
-func builderPageWithIssues() workflowBuilderData {
+// builderPageWithConflict is the 409 page (S3): it renders the STORED version
+// with the notice that the submitted copy was not saved. A conflict is not a
+// validation finding, so nothing on the page blocks saving: the save bar stays
+// clean and only the next edit makes it dirty.
+func builderPageWithConflict() workflowBuilderData {
+	data := builderPageData(i18n.English)
+	data.Notice = versionConflictMessage
+	return data
+}
+
+// builderPageWithRefusedSubmission is the 422 page: the definition it renders is
+// the operator's own refused submission, which the server did NOT store. The
+// stored version stays behind it, so Save must remain reachable and the leave
+// guard must arm — otherwise the refused edit is lost by the next navigation.
+// Its findings are one step's own and one that belongs to the document, so the
+// page-level banner keeps its own coverage.
+func builderPageWithRefusedSubmission() workflowBuilderData {
 	data := builderPageData(i18n.English)
 	for i := range data.Steps {
 		data.Steps[i].Selected = i == 1
 	}
 	data.Steps[1].Issues = []string{"Step 2: add instructions or at least one field"}
 	data.Steps[1].IssueCount = 1
-	data.IssueCount = 2
 	data.PageIssues = []domain.WorkflowValidationIssue{{
-		Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey,
+		Step: 0, Field: "on_finish", Message: `unknown on-finish setting "whenever"`,
 	}}
+	data.IssueCount = 2
+	data.Unsaved = true
 	return data
 }
 
@@ -152,13 +167,17 @@ func TestWorkflowBuilderVersionFacts(t *testing.T) {
 	for _, want := range []string{
 		`data-workflow-version>Version 7<`,
 		`data-workflow-saved-by>saved by Ana Ruiz, `,
-		`data-workflow-save>Save version 8</button>`,
+		`>Save version 8</button>`,
 		`name="expected_version" value="7"`,
-		`data-workflow-dirty hidden`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the version facts must contain %q, got: %.1600s", want, body)
 		}
+	}
+	// The header states the version, not the editing state: the save bar already
+	// carries the dirty/blocked/saved state, so a second badge would repeat it.
+	if strings.Contains(body, "data-workflow-dirty") {
+		t.Errorf("the header must not repeat the save bar's dirty state, got: %.1600s", body)
 	}
 }
 
@@ -168,7 +187,6 @@ func TestWorkflowBuilderEndingCard(t *testing.T) {
 	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
 	for _, want := range []string{
 		`>When the workflow ends<`,
-		`Applied once the last step is done. A workflow setting, not a step.`,
 		`name="on_finish" value="leave_open"> Leave open`,
 		`name="on_finish" value="resolve" checked> Resolve the ticket`,
 		`name="on_finish" value="close"> Close the ticket`,
@@ -177,11 +195,63 @@ func TestWorkflowBuilderEndingCard(t *testing.T) {
 			t.Errorf("the ending card must render %q, got: %.1600s", want, body)
 		}
 	}
+	// The ending card is one control and its title: the sentence explaining that
+	// it is a setting (not a step) repeated what the card already shows.
+	if strings.Contains(builderMarkup(t, body), "A workflow setting, not a step.") {
+		t.Errorf("the ending card must not carry an explanatory helper line, got: %.1600s", body)
+	}
 	// No terminal STEP survives the model change.
 	for _, gone := range []string{"Mark the ticket resolved", "Close the ticket"} {
 		if strings.Contains(body, `data-step-type="resolve_ticket"`) || strings.Contains(body, `data-step-type="close_ticket"`) {
 			t.Errorf("authored terminal steps are gone; %q must not render as a step", gone)
 		}
+	}
+}
+
+// TestWorkflowBuilderCopyStaysTerse pins the trimmed copy (L20): every helper
+// line that repeated what its own control already says is gone, and the two
+// sentences that stay say the one thing the operator cannot see themselves.
+func TestWorkflowBuilderCopyStaysTerse(t *testing.T) {
+	page := html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false))
+	body := builderMarkup(t, page)
+	for _, want := range []string{
+		// The fields helper keeps the one fact the empty list does not show: a
+		// person step with no fields is a plain task.
+		`No fields: the person marks it done.`,
+		// The save bar's clean state names the outcome only: the header already
+		// states which version is live.
+		`data-workflow-save-text>Saved</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the trimmed builder must render %q, got: %.4000s", want, body)
+		}
+	}
+	for _, want := range []string{
+		// The reuse control says what choosing a source does, without restating
+		// that the steps come from another category.
+		`Replaces this workflow with a new version.`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the trimmed builder must render %q, got: %.4000s", want, page)
+		}
+	}
+	for _, gone := range []string{
+		"The ticket waits until this person answers.",
+		"A step with no fields is a task: the person just marks it done.",
+		"Copies its steps here and saves them as a new version. This workflow is replaced.",
+		// The header pill's sentence is gone; the popover subtitle is asserted
+		// below, since it survives only as an accessible name.
+		"Unsaved changes</span>",
+		"is live",
+	} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the trimmed page must not render %q, got: %.4000s", gone, page)
+		}
+	}
+	// The select inside the reuse control keeps a label for assistive technology:
+	// the visible sentence is gone, the accessible name is not.
+	if !strings.Contains(page, `<label class="visually-hidden" for="clone-source">Copy the steps from another category</label>`) {
+		t.Errorf("the reuse select must keep its accessible name, got: %.4000s", page)
 	}
 }
 
@@ -196,8 +266,9 @@ func TestWorkflowBuilderCardsSummarizeAndControlEachStep(t *testing.T) {
 		"Support · Least loaded",
 		"Assignee · Verify connectivity",
 		"Requester · 3 fields, 2 required",
-		// One drag grip per card.
-		`data-workflow-drag`,
+		// One drag grip per card. A span is not draggable by default, so without
+		// draggable="true" a real mouse never fires dragstart.
+		`data-workflow-drag draggable="true"`,
 		// Positional labels, so a screen reader hears which card each control moves.
 		`data-workflow-move="up" aria-label="Move step 1 up" disabled`,
 		`data-workflow-move="down" aria-label="Move step 1 down"`,
@@ -219,7 +290,7 @@ func TestWorkflowBuilderCardsSummarizeAndControlEachStep(t *testing.T) {
 // operator on the step that needs the fix: the finding sits beside that card,
 // the card is the one open, and a document-level finding is a page banner.
 func TestWorkflowBuilderIssuesRenderOnTheirStep(t *testing.T) {
-	body := renderGolden(t, "category_workflow", "", builderPageWithIssues(), false)
+	body := renderGolden(t, "category_workflow", "", builderPageWithRefusedSubmission(), false)
 	for _, want := range []string{
 		`class="workflow-step-card is-open has-error"`,
 		`data-workflow-card-error`,
@@ -227,7 +298,7 @@ func TestWorkflowBuilderIssuesRenderOnTheirStep(t *testing.T) {
 		`aria-describedby="workflow-step-2-error"`,
 		`role="alert"`,
 		`data-workflow-page-issues`,
-		versionConflictMessage,
+		`unknown on-finish setting &#34;whenever&#34;`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the refused page must contain %q, got: %.4000s", want, body)
@@ -238,6 +309,11 @@ func TestWorkflowBuilderIssuesRenderOnTheirStep(t *testing.T) {
 	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
 	if got := strings.Count(body[listStart:listEnd], `aria-expanded="true"`); got != 1 {
 		t.Errorf("exactly one card is open, got %d", got)
+	}
+	// A real validation issue blocks saving, so its page must not present itself
+	// as the conflict notice.
+	if strings.Contains(body, `data-workflow-conflict`) {
+		t.Errorf("a refused save is a validation finding, not a conflict notice, got: %.2000s", body)
 	}
 }
 
@@ -283,8 +359,12 @@ func TestWorkflowBuilderBrowserVocabulary(t *testing.T) {
 	if !strings.Contains(copy.LiveMoved, "%s") || !strings.Contains(copy.BlockedOther, "%s") {
 		t.Errorf("a message the browser interpolates must keep its placeholder: %+v", copy)
 	}
-	// The save bar renders its server-side state from the same sentences.
-	for _, want := range []string{"Saved · version 7 is live"} {
+	// The save bar renders its server-side state from the same sentences, and the
+	// clean state carries no version: the header already states it.
+	if strings.Contains(copy.Saved, "%s") {
+		t.Errorf("the clean save state must not interpolate a version, got %q", copy.Saved)
+	}
+	for _, want := range []string{`data-workflow-save-text>Saved</span>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the save bar must state %q, got: %.1600s", want, body)
 		}
@@ -349,6 +429,141 @@ func TestWorkflowBuilderFieldsExposeLabelsAndTypes(t *testing.T) {
 	}
 }
 
+// TestWorkflowBuilderFieldsHelperOnlyWhileTheStepHasNoFields pins the helper's
+// one case (L21): a person step WITH fields must not claim the person just marks
+// it done. The line still ships hidden, so the browser can bring it back when
+// the last field is removed, and the blank step template, which starts with no
+// fields of its own, carries it visible.
+func TestWorkflowBuilderFieldsHelperOnlyWhileTheStepHasNoFields(t *testing.T) {
+	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	const helper = `data-workflow-fields-help>No fields: the person marks it done.</p>`
+	// Step 2 carries instructions only; step 3 collects three fields.
+	if got := builderCardMarkup(t, body, 2); !strings.Contains(got, helper) {
+		t.Errorf("a person step with no fields must keep the helper, got: %.2000s", got)
+	}
+	fields := builderCardMarkup(t, body, 3)
+	if strings.Contains(fields, `data-workflow-fields-help>`) {
+		t.Errorf("a person step with fields must not claim it has none, got: %.2000s", fields)
+	}
+	if !strings.Contains(fields, `data-workflow-fields-help hidden>`) {
+		t.Errorf("the fields step must still render the helper hidden, so removing the last field can reveal it, got: %.2000s", fields)
+	}
+	// The blank person step clones with no fields, so its helper is visible.
+	blank := body[strings.Index(body, `id="workflow-blank-form"`):]
+	if !strings.Contains(blank, helper) {
+		t.Errorf("the blank person step must show the helper it starts in, got: %.1200s", blank)
+	}
+	// Fields belong to a person step only: the routing step renders none of it.
+	if got := builderCardMarkup(t, body, 1); strings.Contains(got, "data-workflow-fields-help") {
+		t.Errorf("a routing step must not render the fields helper, got: %.2000s", got)
+	}
+}
+
+// TestWorkflowBuilderSaveNeedsAnUnsavedEdit pins the save control to the dirty
+// rule (L21): saving IS publishing (S3), so a page rendered from the saved
+// version must not offer a Save that creates a byte-identical new one, and a page
+// holding a definition the server did NOT store must.
+func TestWorkflowBuilderSaveNeedsAnUnsavedEdit(t *testing.T) {
+	clean := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	if !strings.Contains(clean, `data-workflow-save disabled>Save version 8</button>`) {
+		t.Errorf("a clean builder must not offer a save nothing asked for, got: %.2000s", clean)
+	}
+	if !strings.Contains(clean, `data-workflow-unsaved="0"`) {
+		t.Errorf("a page rendered from the stored version must say so, got: %.2000s", clean)
+	}
+
+	// A conflict page (409) renders the STORED version with the message that the
+	// submission was not saved: it is clean until the next edit, because pressing
+	// Save there would publish a version identical to the live one. The conflict is
+	// a NOTICE, not a validation finding: the stored version is valid and its save
+	// does succeed, so nothing counts as blocking and the bar says exactly that.
+	conflict := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", builderPageWithConflict(), false)))
+	for _, want := range []string{
+		`data-workflow-unsaved="0"`,
+		`data-workflow-save disabled>`,
+		`data-workflow-issues="0"`,
+		`data-workflow-page-issues="0"`,
+		`data-workflow-conflict`,
+		versionConflictMessage,
+		`data-workflow-save-text>Saved</span>`,
+	} {
+		if !strings.Contains(conflict, want) {
+			t.Errorf("a conflict page must show the notice without blocking the save bar: missing %q, got: %.2000s", want, conflict)
+		}
+	}
+	for _, gone := range []string{"problem blocks saving</span>", "problems block saving</span>", `class="workflow-card-error"`} {
+		if strings.Contains(conflict, gone) {
+			t.Errorf("a conflict is not a validation finding, so the page must not render %q, got: %.2000s", gone, conflict)
+		}
+	}
+
+	// A refused save (422) re-renders the operator's own submission, which the
+	// server did NOT store: the page is an unsaved edit from the first paint, so
+	// Save must be offered and the leave guard armed.
+	refused := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", builderPageWithRefusedSubmission(), false)))
+	if strings.Contains(refused, `data-workflow-save disabled`) {
+		t.Errorf("a 422 page holds the operator's unsaved submission and must keep Save reachable, got: %.2000s", refused)
+	}
+	if !strings.Contains(refused, `data-workflow-save>Save version 8</button>`) {
+		t.Errorf("the reachable save must name version 8, got: %.2000s", refused)
+	}
+	if !strings.Contains(refused, `data-workflow-unsaved="1"`) {
+		t.Errorf("a 422 page must state that its definition is the refused submission, got: %.2000s", refused)
+	}
+
+	// A category with no saved version has no baseline to be clean against: its
+	// steps came from the operator's own refused submission, so they stay savable.
+	neverSaved := builderPageData(i18n.English)
+	neverSaved.VersionNo = 0
+	neverSaved.NextVersionNo = 1
+	neverSaved.SavedBy = ""
+	neverSaved.SavedAt = ""
+	neverSaved.ExpectedVersion = 0
+	neverSaved.Unsaved = true
+	neverSaved.IssueCount = 1
+	neverSaved.PageIssues = []domain.WorkflowValidationIssue{{
+		Step: 0, Field: "definition", Message: "Add at least one step.",
+	}}
+	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", neverSaved, false)))
+	if strings.Contains(body, `data-workflow-save disabled`) {
+		t.Errorf("a category with no saved version must keep Save reachable, got: %.2000s", body)
+	}
+	if !strings.Contains(body, `data-workflow-save>Save version 1</button>`) {
+		t.Errorf("the reachable save must name version 1, got: %.2000s", body)
+	}
+}
+
+// builderCardMarkup returns ONE rendered step card, so an assertion can pin a
+// fact to that step instead of to somewhere on the page.
+func builderCardMarkup(t *testing.T, body string, position int) string {
+	t.Helper()
+	const cardMarker = `data-workflow-card data-step-type=`
+	var starts []int
+	for at := 0; ; {
+		next := strings.Index(body[at:], cardMarker)
+		if next < 0 {
+			break
+		}
+		at += next
+		starts = append(starts, at)
+		at += len(cardMarker)
+	}
+	if position < 1 || position > len(starts) {
+		t.Fatalf("step %d card missing among %d rendered cards: %.2000s", position, len(starts), body)
+	}
+	from := starts[position-1]
+	end := strings.Index(body[from:], `</ol>`)
+	if end < 0 {
+		t.Fatalf("step %d card end missing: %.2000s", position, body[from:])
+	}
+	if position < len(starts) {
+		if gap := starts[position] - from; gap < end {
+			end = gap
+		}
+	}
+	return body[from : from+end]
+}
+
 // builderMarkup returns just the builder region, so an assertion failure prints
 // the markup it is about instead of the shell and the stylesheet.
 func builderMarkup(t *testing.T, body string) string {
@@ -361,7 +576,9 @@ func builderMarkup(t *testing.T, body string) string {
 }
 
 // TestWorkflowBuilderEmptyDefinitionOffersAFirstStep proves a category with no
-// saved version still renders an editable, honest builder.
+// saved version still renders an editable, honest builder. It holds NOTHING yet,
+// so it is clean: there are no unsaved changes to announce, Save has nothing to
+// publish, and the leave guard has nothing to protect.
 func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
 	data := builderPageData(i18n.English)
 	data.Steps = nil
@@ -375,12 +592,56 @@ func TestWorkflowBuilderEmptyDefinitionOffersAFirstStep(t *testing.T) {
 	for _, want := range []string{
 		`Not saved yet`,
 		`data-workflow-empty>No steps yet. Add a step to begin.</p>`,
-		`data-workflow-save>Save version 1</button>`,
+		`data-workflow-save disabled>Save version 1</button>`,
 		`name="expected_version" value="0"`,
-		`Unsaved changes · saving creates version 1`,
+		// The bar states NOTHING here: the header already says no version is
+		// saved, so a clean bar claiming "Saved" would contradict it.
+		`data-workflow-save-text></span>`,
+		// Nothing is stored and nothing is pending, so the bar is in the EMPTY
+		// state: it has no version to call saved, and therefore no saved dot
+		// either (the stateful dot is styled away by the stylesheet).
+		`data-workflow-save-bar data-state="empty">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the empty builder must contain %q, got: %.2000s", want, body)
+		}
+	}
+	// A saved builder states the clean SAVED state instead, so the empty state is
+	// only ever the never-saved one.
+	saved := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)))
+	for _, gone := range []string{`data-state="empty"`} {
+		if strings.Contains(saved, gone) {
+			t.Errorf("a saved builder is not the empty state, found %q, got: %.2000s", gone, saved)
+		}
+	}
+	// An empty never-saved builder holds no edit, so the save bar must not claim
+	// one it would guard on the next navigation, and it must not claim a save
+	// either: there is no version to have saved.
+	for _, gone := range []string{"data-workflow-save-text>Saved", "data-workflow-save-text>Unsaved changes", "problem blocks saving</span>", "problems block saving</span>"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the empty never-saved builder holds nothing, so it must not render %q, got: %.2000s", gone, body)
+		}
+	}
+}
+
+// TestWorkflowBuilderNeverSavedWithAStepIsDirty pins the other side of the same
+// rule: a category that has never been saved is dirty as soon as it holds at
+// least one step, because those steps exist only in the browser and Save is how
+// they reach the store (S3).
+func TestWorkflowBuilderNeverSavedWithAStepIsDirty(t *testing.T) {
+	data := builderPageData(i18n.English)
+	data.VersionNo = 0
+	data.NextVersionNo = 1
+	data.SavedBy = ""
+	data.SavedAt = ""
+	data.ExpectedVersion = 0
+	body := builderMarkup(t, html.UnescapeString(renderGolden(t, "category_workflow", "", data, false)))
+	for _, want := range []string{
+		`data-workflow-save>Save version 1</button>`,
+		`data-workflow-save-text>Unsaved changes · saving creates version 1</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("a never-saved builder holding a step must offer its save: missing %q, got: %.2000s", want, body)
 		}
 	}
 }

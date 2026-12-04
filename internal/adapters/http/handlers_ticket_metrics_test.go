@@ -446,7 +446,7 @@ func TestTicketMetricsHTTPAttainmentGroupingRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	h.publishWorkflow(t, ops.ID, simpleManualDef())
+	h.publishWorkflow(t, ops.ID, simplePersonStepDef())
 	h.seedTicket(t, "ops committed", func(in *application.CreateTicketInput) {
 		in.CategoryID = ops.ID
 		in.Priority = domain.PriorityHigh

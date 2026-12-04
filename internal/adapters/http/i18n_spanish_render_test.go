@@ -558,6 +558,11 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		"3 campos, 2 obligatorios",
 		"Quién responde",
 		"Quién lo toma",
+		// The trimmed copy (L20) speaks Spanish too: the fields helper, the reuse
+		// sentence and the save bar's clean state.
+		"Sin campos: la persona lo marca como hecho.",
+		"Reemplaza este flujo con una versión nueva.",
+		"data-workflow-save-text>Guardado</span>",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish workflow builder must render %q, got: %.3000s", want, body)
@@ -567,6 +572,14 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 		">Configure workflow<", ">Workflow steps<", ">Send to a desk<", ">Ask a person<",
 		">When the workflow ends<", ">Save version 8<", ">Reuse a workflow<",
 		">Leave open<", ">Resolve the ticket<", ">Close the ticket<",
+		// No helper line that only repeats its own control survives, in either
+		// language.
+		"El ticket espera hasta que esta persona responda.",
+		"Se aplica cuando se completa el último paso. Es un ajuste del flujo, no un paso.",
+		"Un paso sin campos es una tarea: la persona solo la marca como hecha.",
+		"Copia sus pasos aquí y los guarda como una versión nueva. Este flujo se reemplaza.",
+		"Cambios sin guardar</span>",
+		"la versión 7 está activa",
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)
@@ -582,19 +595,21 @@ func TestSpanishWorkflowBuilder(t *testing.T) {
 // TestSpanishWorkflowBuilderIssues renders the builder's findings in Spanish: a
 // domain validation issue is addressed by a catalogue key (the domain keeps the
 // English Message and exposes the finding as structured data), the version
-// conflict refusal follows the instance language, and an issue that carries no
+// conflict notice follows the instance language, and an issue that carries no
 // key still renders its own text verbatim.
 func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 	data := builderPageData(i18n.Spanish)
 	data.Issues = []domain.WorkflowValidationIssue{
 		{Step: 2, Field: "fields", Message: "Step 2: add instructions or at least one field", Key: "error.workflow.form_empty", Args: []any{2}},
-		{Step: 0, Field: "version", Message: versionConflictMessage, Key: versionConflictKey},
 		{Step: 0, Field: "raw", Message: "raw internal detail"},
 	}
 	data.Steps[1].Issues = []string{"Paso 2: agrega instrucciones o al menos un campo"}
 	data.Steps[1].IssueCount = 1
-	data.IssueCount = 1
+	data.IssueCount = 2
 	data.PageIssues = data.Issues[1:]
+	// The conflict is a notice, not a finding, so it renders through the same
+	// catalogue resolution the handler uses for the banner.
+	data.Notice = i18n.T(i18n.Spanish, versionConflictKey)
 	body := renderLocalized(t, "es", "category_workflow", "workflow_builder", data)
 	for _, want := range []string{
 		"Paso 2: agrega instrucciones o al menos un campo",

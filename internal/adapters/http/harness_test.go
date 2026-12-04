@@ -432,10 +432,10 @@ func newHarnessWithAdmin(t *testing.T, seedAdmin bool) *harness {
 	h.bugCategory = bugs
 	// Publish a simple valid workflow for the default Bugs category so every
 	// ticket-seeding test exercises the REAL workflow-aware create path (design
-	// S5 availability = a published version exists). The manual-task fixture is
+	// S5 availability = a published version exists). The person-step fixture is
 	// human-pending, so created tickets stay "new" with an active run — exactly
 	// the shape unrelated create tests already expect.
-	h.publishWorkflow(t, bugs.ID, simpleManualDef())
+	h.publishWorkflow(t, bugs.ID, simplePersonStepDef())
 	return h
 }
 

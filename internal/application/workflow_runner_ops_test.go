@@ -134,7 +134,7 @@ func TestWorkflowRunner_OrderedOperations(t *testing.T) {
 		},
 		{
 			name:  "instructions-only person step completes with no answers",
-			s:     snapWith(domain.StateInProgress, 0, wf(man()), nil, ptr(int64(9))),
+			s:     snapWith(domain.StateInProgress, 0, wf(fieldlessPersonStep()), nil, ptr(int64(9))),
 			cmd:   cmdFor(9, nil),
 			kinds: []string{"FormAnswerOperation", "WorkflowStepOperation"},
 			verify: func(t *testing.T, pl application.WorkflowMutationPlan) {
@@ -246,7 +246,8 @@ func TestWorkflowRunner_OrderedOperations(t *testing.T) {
 }
 
 // TestWorkflowRunner_ActorAndClaim proves strict actor identity: forms and
-// manual steps accept only their required human (admin/root have no bypass),
+// field-less person steps accept only their required human (admin/root have no
+// bypass),
 // claim always assigns the actor, and identity never comes from RawAnswers.
 func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
@@ -255,8 +256,8 @@ func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 	reqForm := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), nil)
 	reqFormAssigned := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), ptr(int64(2)))
 	asgForm := snapWith(domain.StateInProgress, 0, wf(fm(domain.FormActorAssignee, fields...)), nil, ptr(int64(9)))
-	manual := snapWith(domain.StateInProgress, 0, wf(man()), nil, ptr(int64(9)))
-	manualFree := snapWith(domain.StateInProgress, 0, wf(man()), nil, nil)
+	person := snapWith(domain.StateInProgress, 0, wf(fieldlessPersonStep()), nil, ptr(int64(9)))
+	personStepUnassigned := snapWith(domain.StateInProgress, 0, wf(fieldlessPersonStep()), nil, nil)
 	claimVerify := func(t *testing.T, pl application.WorkflowMutationPlan) {
 		ca, ok := pl.Operations[0].(application.ClaimAssignmentOperation)
 		if !ok || ca.AssigneeUserID != 7 {
@@ -291,9 +292,9 @@ func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 			}
 		}},
 		{name: "non-assignee cannot complete assignee form", s: asgForm, cmd: cmdFor(2, raw), forbid: true},
-		{name: "manual only current assignee", s: manual, cmd: cmdFor(9, nil)},
-		{name: "admin cannot complete manual", s: manual, cmd: cmdFor(2, nil), forbid: true},
-		{name: "manual unassigned rejected", s: manualFree, cmd: cmdFor(2, nil), forbid: true},
+		{name: "person step only current assignee", s: person, cmd: cmdFor(9, nil)},
+		{name: "admin cannot complete the person step", s: person, cmd: cmdFor(2, nil), forbid: true},
+		{name: "unassigned person step rejected", s: personStepUnassigned, cmd: cmdFor(2, nil), forbid: true},
 		{name: "claim always assigns actor", s: snapWith(domain.StateNew, 0, wf(claim(1)), nil, nil), cmd: cmdFor(7, application.RawPositionalValues{{Position: 0, Values: []string{"999"}}}), verify: claimVerify},
 		{name: "raw answers cannot impersonate", s: reqForm, cmd: cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"hacker"}}}), verify: rawVerify},
 	}
@@ -314,19 +315,19 @@ func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 	}
 }
 
-// TestWorkflowRunner_ManualTaskOnResolvedRejected proves task 6.2's contract that
-// a manual_task completion must NOT advance a resolved/closed ticket: the read-only
+// TestWorkflowRunner_PersonStepOnResolvedRejected proves task 6.2's contract that
+// a person-step completion must NOT advance a resolved/closed ticket: the read-only
 // lifecycle guard rejects it with a typed domain.ValidationError before any plan is
 // produced (so nothing persists and the run cursor never moves). A blocked ticket
-// can only be completed by its own terminal resolve/close step, not by a manual_task.
-func TestWorkflowRunner_ManualTaskOnResolvedRejected(t *testing.T) {
+// can only be closed by the workflow's on-finish setting, never by a step completion.
+func TestWorkflowRunner_PersonStepOnResolvedRejected(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
-	// The pinned step is a manual_task whose current assignee is the actor (so the
-	// assignee-only check would otherwise pass); only the resolved-state guard rejects.
-	manual := snapWith(domain.StateResolved, 0, wf(man()), nil, ptr(int64(9)))
-	pl, err := r.PlanComplete(context.Background(), manual, cmdFor(9, nil))
+	// The pinned step is a field-less person step whose current assignee is the actor
+	// (so the assignee-only check would otherwise pass); only the resolved-state guard rejects.
+	person := snapWith(domain.StateResolved, 0, wf(fieldlessPersonStep()), nil, ptr(int64(9)))
+	pl, err := r.PlanComplete(context.Background(), person, cmdFor(9, nil))
 	if err == nil {
-		t.Fatal("manual completion on a resolved ticket must be rejected")
+		t.Fatal("a person-step completion on a resolved ticket must be rejected")
 	}
 	var ve *domain.ValidationError
 	if !errors.As(err, &ve) {
@@ -336,7 +337,7 @@ func TestWorkflowRunner_ManualTaskOnResolvedRejected(t *testing.T) {
 		t.Fatalf("validation field = %q want \"state\"", ve.Field)
 	}
 	if len(pl.Operations) != 0 {
-		t.Fatalf("rejected manual completion produced %d ops, want 0 (nothing persists)", len(pl.Operations))
+		t.Fatalf("rejected person-step completion produced %d ops, want 0 (nothing persists)", len(pl.Operations))
 	}
 }
 
@@ -351,7 +352,7 @@ func TestWorkflowRunner_SnapshotImmutability(t *testing.T) {
 	def := domain.WorkflowDefinition{
 		claim(1),
 		fm(domain.FormActorRequester, domain.FormField{Key: "k", Label: "L", Kind: domain.FieldShortText, Required: true}),
-		man(),
+		fieldlessPersonStep(),
 	}
 	s := snapWith(domain.StateNew, 0, def, ptr(int64(1)), ptr(int64(1)))
 	s.Run.StartedAt = time.Date(2026, 8, 20, 9, 0, 0, 0, time.UTC)
@@ -434,7 +435,7 @@ func TestWorkflowRunner_NoFunctionsDeep(t *testing.T) {
 		{"least loaded", snapWith(domain.StateNew, 0, wf(least(5)), nil, nil), cmdFor(7, nil)},
 		{"terminal resolve", snapWith(domain.StateNew, 0, wf(res()), nil, nil), cmdFor(1, nil)},
 		{"terminal close", snapWith(domain.StateNew, 0, wf(clo()), nil, nil), cmdFor(1, nil)},
-		{"auto chain", snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...), least(5), man(), res()), ptr(int64(1)), nil), cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"x"}}})},
+		{"auto chain", snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...), least(5), fieldlessPersonStep(), res()), ptr(int64(1)), nil), cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"x"}}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pl, err := r.PlanComplete(context.Background(), tc.s, tc.cmd)

@@ -32,7 +32,7 @@ func TestWorkflowAssetSerializesTheWholeDefinition(t *testing.T) {
 		// ending setting, which lives outside the definition array.
 		"function snapshot()",
 		"definition: JSON.parse(serialize()), onFinish: onFinishValue()",
-		"const isDirty = () => baseline !== \"\" && snapshot() !== baseline",
+		"const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the definition editor must keep %q, got: %.2000s", want, body)
@@ -113,9 +113,58 @@ func TestWorkflowAssetGuardsUnsavedEdits(t *testing.T) {
 		// Leaving through a link follows THAT link, not merely the previous entry.
 		"pendingLeaveHref = href",
 		"window.location.assign(href)",
+		// The guard's one dirty rule is the script's own, not the header badge's:
+		// the save bar states the dirty state, so the header pill is gone.
+		"const guardActive = () => isDirty()",
+		// Clean and never saved is the EMPTY builder: it has no version to call
+		// saved, so the bar carries no status text at all.
+		`saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved`,
+		`const bare = !dirty && version === 0`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the unsaved-edit guard must keep %q", want)
+		}
+	}
+	for _, gone := range []string{"data-workflow-dirty", "dirtyBadge"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the header dirty pill is gone, found %q", gone)
+		}
+	}
+}
+
+// TestWorkflowAssetFollowsTheFieldsAndTheSaveState pins the two live states the
+// server cannot keep current (L21): the fields helper belongs to a step with no
+// fields, and Save is reachable only while the editor holds an unsaved edit.
+func TestWorkflowAssetFollowsTheFieldsAndTheSaveState(t *testing.T) {
+	h := newHarness(t)
+	body := h.get(t, "/static/workflow.js", false).Body.String()
+	for _, want := range []string{
+		// The helper follows the field list of its own card, so adding the first
+		// field drops it and removing the last one brings it back with no reload.
+		`const fieldsHelp = card.querySelector("[data-workflow-fields-help]")`,
+		`fieldsHelp.hidden = card.querySelectorAll("[data-workflow-field]").length > 0`,
+		// Save is the one control the dirty rule disables: clean means the page was
+		// rendered from a saved version and nothing changed since.
+		`const saveButton = form.querySelector("[data-workflow-save]")`,
+		`saveButton.disabled = !dirty`,
+		// A refused save (422) re-renders the operator's own submission, which the
+		// server did not store: the page is dirty from the first paint, so Save is
+		// offered and the leave guard arms until a save or a Discard.
+		`const unsavedOnLoad = form.dataset.workflowUnsaved === "1"`,
+		// A category with no saved version is dirty only once it HOLDS a step: an
+		// untouched empty builder holds nothing to save and nothing to guard, so it
+		// must not prompt on the first navigation away.
+		`const isDirty = () => unsavedOnLoad || (version === 0 && cards().length > 0) || snapshot() !== baseline`,
+		// Clean and never saved is the EMPTY builder: it has no version to call
+		// saved, so the bar carries no status text at all. Removing the last step
+		// of a never-saved builder lands back here with no reload.
+		`saveText.textContent = bare ? "" : dirty ? fill(copy.dirty, nextVersion) : copy.saved`,
+		// The bar's state follows the same rule: the empty state has no saved dot
+		// to show, and no reload is needed to reach it.
+		`saveBar.dataset.state = blocked ? "blocked" : dirty ? "dirty" : bare ? "empty" : "saved"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the live builder state must keep %q, got: %.2000s", want, body)
 		}
 	}
 }

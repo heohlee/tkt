@@ -145,6 +145,32 @@ func TestWorkflow_ValidateForSave(t *testing.T) {
 	}
 }
 
+// TestWorkflowDefinitionAcceptsTheBuilderWireFormat parses the EXACT string the
+// builder posts (S8: one wire format) and proves the save gate accepts it. The
+// browser encodes the whole definition as JSON; that document must be a
+// definition the domain reads and validates as valid, never a shape it rejects
+// for a difference the operator cannot see.
+func TestWorkflowDefinitionAcceptsTheBuilderWireFormat(t *testing.T) {
+	wire := `[{"type":"assign_to_desk","assign_to_desk":{"desk_id":2,"strategy":"claim"}},{"type":"form","form":{"actor":"assignee","instructions":"Check the laptop","fields":[{"key":"field_1","label":"Summary","kind":"short_text","required":true},{"key":"field_2","label":"Category","kind":"single_select","required":false,"options":["Bug","Feature"]}]}}]`
+	definition, err := domain.ParseWorkflowDefinition([]byte(wire))
+	if err != nil {
+		t.Fatalf("the builder wire format must parse: %v", err)
+	}
+	if len(definition) != 2 {
+		t.Fatalf("parsed %d steps, want 2: %+v", len(definition), definition)
+	}
+	// Desk 2 exists and has one member who could act on a ticket.
+	lookup := func(deskID int64) (string, int, bool) {
+		if deskID == 2 {
+			return "Support", 1, true
+		}
+		return "", 0, false
+	}
+	if issues := definition.ValidateForSave(lookup); len(issues) > 0 {
+		t.Fatalf("the builder wire format must pass the save gate, got %+v", issues)
+	}
+}
+
 func TestWorkflow_WithFinish(t *testing.T) {
 	d := domain.WorkflowDefinition{formStep(domain.FormActorAssignee, "Do it")}
 	cs := []struct {

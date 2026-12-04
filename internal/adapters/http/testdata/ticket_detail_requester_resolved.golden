@@ -82,7 +82,6 @@
 
 
 
-
   <article class="timeline-entry timeline-event">
     <div class="timeline-entry-head">
       <div class="narrative"><span class="timeline-action"></span></div>
@@ -92,16 +91,12 @@
 
 
 
-
-
   <article class="timeline-entry timeline-event">
     <div class="timeline-entry-head">
       <div class="narrative"><span class="timeline-action"></span></div>
       <div class="when"><time datetime="2026-08-06T10:30:00Z" title="10:30 · 06-08-2026">10:30 · 06-08-2026</time></div>
     </div>
   </article>
-
-
 
 
 
@@ -111,7 +106,6 @@
       <div class="when"><time datetime="2026-08-06T10:00:00Z" title="10:00 · 06-08-2026">10:00 · 06-08-2026</time></div>
     </div>
   </article>
-
 
 
 
