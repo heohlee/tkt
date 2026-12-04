@@ -314,9 +314,7 @@ func TestAvailableCategoriesKeepTheirProjection(t *testing.T) {
 	ws := s.WorkflowStore()
 	definition := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepAssignToDesk,
 		AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}}})
-	if _, issues, err := ws.Publish(ctx, c, definition, nil); err != nil || len(issues) != 0 {
-		t.Fatalf("Publish: err=%v issues=%v", err, issues)
-	}
+	publishFixture(t, s, c, definition)
 
 	available, err := ws.ListAvailableCategories(ctx)
 	if err != nil {

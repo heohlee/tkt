@@ -819,13 +819,16 @@ func TestHoldConflictFromStorePropagatesUnchanged(t *testing.T) {
 // agent resumes the ticket first. No workflow-runner change is involved: the
 // refusal is the domain transition's own guard, hit by applyTerminal.
 func TestWorkflowTerminalStepOnHeldTicketIsRefused(t *testing.T) {
+	// The finish setting produces the resolve/close step at runtime (S5); a human
+	// step before it is the authored step the completion consumes first.
 	cases := []struct {
-		name string
-		def  domain.WorkflowDefinition
+		name     string
+		def      domain.WorkflowDefinition
+		onFinish domain.OnFinish
 	}{
-		{"resolve step", wf(res())},
-		{"close step", wf(clo())},
-		{"human step then resolve", wf(man(), res())},
+		{"resolve step", nil, domain.OnFinishResolve},
+		{"close step", nil, domain.OnFinishClose},
+		{"human step then resolve", wf(fieldlessPersonStep()), domain.OnFinishResolve},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -839,13 +842,20 @@ func TestWorkflowTerminalStepOnHeldTicketIsRefused(t *testing.T) {
 			h.seedFrozen(ticket.ID, frozen)
 			frozenBefore := h.frozen(t, ticket.ID)
 
+			// The human-step case starts on the authored step; the terminal-only
+			// cases start on the finish step, which the runner appends itself.
+			cursor := 0
+			if len(tc.def) == 0 {
+				cursor = 0
+			}
 			snap := application.WorkflowExecutionSnapshot{
 				Ticket:   &before,
-				Run:      &application.WorkflowRun{TicketID: ticket.ID, CurrentStepIndex: 0, Status: "active", StartedAt: h.clock.now},
+				Run:      &application.WorkflowRun{TicketID: ticket.ID, CurrentStepIndex: cursor, Status: "active", StartedAt: h.clock.now},
 				Workflow: tc.def,
+				OnFinish: tc.onFinish,
 			}
 			cmd := application.CompleteWorkflowCommand{
-				TicketID: ticket.ID, ActorUserID: 5, ActorName: "Ana", ExpectedPosition: 1,
+				TicketID: ticket.ID, ActorUserID: 5, ActorName: "Ana", ExpectedPosition: cursor + 1,
 			}
 
 			plan, err := h.runner.PlanComplete(context.Background(), snap, cmd)

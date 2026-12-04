@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -235,14 +234,15 @@ func TestSpanishCategoriesScreen(t *testing.T) {
 			t.Errorf("Spanish catalog must render %q, got: %.800s", want, body)
 		}
 	}
-	// The fixture's badges compose through the catalogue: "Workflow v1" and
-	// "Draft" both speak Spanish on a Spanish instance.
-	for _, want := range []string{"Flujo v1", "Borrador"} {
+	// The fixture's badges compose through the catalogue: a saved workflow and the
+	// no-workflow state both speak Spanish on a Spanish instance, and the saved
+	// badge never prints a version number (S9).
+	for _, want := range []string{"Flujo listo", "Sin flujo"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish catalog badge must render %q, got: %.1200s", want, body)
 		}
 	}
-	if strings.Contains(body, "Workflow v1") || strings.Contains(body, "No workflow") {
+	if strings.Contains(body, "Flujo v1") || strings.Contains(body, "Workflow ready") || strings.Contains(body, "No workflow") {
 		t.Errorf("Spanish catalog must not render an English badge")
 	}
 }
@@ -655,68 +655,89 @@ func TestSpanishTimelineSpeaksToTheViewerWhoActed(t *testing.T) {
 var htmlTags = regexp.MustCompile(`<[^>]*>`)
 
 // TestSpanishWorkflowBuilder renders the workflow builder page in Spanish: the
-// page chrome, the step-kind labels resolved from the catalogue, the editor and
-// dialog copy all follow the instance language. The disabled add options carry
-// the catalogue refusal too.
+// page chrome, the step-kind labels resolved from the catalogue, the ending card
+// and the save bar all follow the instance language. The version facts keep the
+// admin-authored name as data.
 func TestSpanishWorkflowBuilder(t *testing.T) {
-	data := mobileBuilderPageData()
-	data.Draft = append(data.Draft, domain.WorkflowDefinition{{Type: domain.StepResolve}}...)
-	data.Steps = workflowStepViews(data.Draft, 0, data.Desks)
-	data.HasFinal = true
+	data := builderPageData(i18n.Spanish)
 	body := renderLocalized(t, "es", "category_workflow", "", data)
 	for _, want := range []string{
-		"Flujo de la categoría",
+		"Configurar flujo",
+		"Guardado por Ana Ruiz",
 		"Pasos del flujo",
-		"Selecciona un paso para configurarlo. Arrastra para reordenar.",
-		"Dar una tarea al agente",
 		"Enviar a una mesa",
-		"Pedir información",
-		// Step-card facts come from the catalogue too, while the admin-authored
-		// instruction and the desk name stay data (S8/S11).
-		"Triage and answer the ticket.",
-		"Miembros de Support",
-		"En curso",
-		"Automático",
-		"Resuelto",
-		">+ Agregar paso</summary>",
-		"No se puede agregar · este flujo ya tiene un cierre",
-		"¿Quitar este paso?",
-		"El paso y sus campos se quitarán del flujo.",
-		"¿Guardar los cambios del flujo?",
+		"Pedir a una persona",
+		"Agregar paso",
+		"Cuando termina el flujo",
+		"Dejar abierto",
+		"Resolver el ticket",
+		"Cerrar el ticket",
+		"Guardar",
+		"Reutilizar un flujo",
 		"¿Salir sin guardar?",
+		// Step summaries come from the catalogue too, while the admin-authored
+		// instruction and the desk name stay data (S8/S11).
+		"Support · Por menor carga",
+		"Verify connectivity",
+		"3 campos, 2 obligatorios",
+		"Quién responde",
+		"Quién lo toma",
+		// The trimmed copy (L20) speaks Spanish too: the fields helper, the reuse
+		// sentence and the save bar's clean state.
+		"Sin campos: la persona lo marca como hecho.",
+		"Reemplaza este flujo.",
+		"data-workflow-save-text>Guardado</span>",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("Spanish workflow builder must render %q, got: %.1600s", want, body)
+			t.Errorf("Spanish workflow builder must render %q, got: %.3000s", want, body)
 		}
 	}
-	for _, unwanted := range []string{">Category workflow<", ">Workflow steps<", ">Give the agent a task<", ">Members of Support<", ">In progress<", ">Automatic<"} {
+	for _, unwanted := range []string{
+		">Configure workflow<", ">Workflow steps<", ">Send to a desk<", ">Ask a person<",
+		">When the workflow ends<", ">Save<", ">Reuse a workflow<",
+		">Leave open<", ">Resolve the ticket<", ">Close the ticket<",
+		// No helper line that only repeats its own control survives, in either
+		// language.
+		"El ticket espera hasta que esta persona responda.",
+		"Se aplica cuando se completa el último paso. Es un ajuste del flujo, no un paso.",
+		"Un paso sin campos es una tarea: la persona solo la marca como hecha.",
+		"Copia sus pasos aquí y los guarda como una versión nueva. Este flujo se reemplaza.",
+		"Cambios sin guardar</span>",
+		"la versión 7 está activa",
+	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)
 		}
 	}
-	// Issue #380: the page title and the builder name the job, so the subtitle is
-	// gone.
+	// The builder heading and the page title name the job, so no repeated
+	// subtitle is rendered.
 	if strings.Contains(body, "Construye un recorrido ordenado para esta categoría.") {
-		t.Errorf("Spanish workflow builder must not render the repeated subtitle, got: %.1600s", body)
+		t.Errorf("Spanish workflow builder must not render a repeated subtitle, got: %.1600s", body)
 	}
 }
 
-// TestSpanishWorkflowBuilderIssues renders the builder's validation banners in
-// Spanish: a domain validation issue is addressed by a catalogue key (the
-// domain keeps the English Message and exposes the finding as structured data),
-// the draft-conflict refusal follows the instance language, and an issue that
-// carries no key still renders its own text verbatim.
+// TestSpanishWorkflowBuilderIssues renders the builder's findings in Spanish: a
+// domain validation issue is addressed by a catalogue key (the domain keeps the
+// English Message and exposes the finding as structured data), the version
+// conflict notice follows the instance language, and an issue that carries no
+// key still renders its own text verbatim.
 func TestSpanishWorkflowBuilderIssues(t *testing.T) {
-	data := mobileBuilderPageData()
+	data := builderPageData(i18n.Spanish)
 	data.Issues = []domain.WorkflowValidationIssue{
-		{Step: 1, Field: "steps", Message: "workflow must have at least one step", Key: "error.workflow_min_steps"},
-		{Step: 1, Field: "draft", Message: draftConflictMessage, Key: "error.workflow_draft_conflict"},
-		{Step: 1, Field: "raw", Message: "raw internal detail"},
+		{Step: 2, Field: "fields", Message: "Step 2: add instructions or at least one field", Key: "error.workflow.form_empty", Args: []any{2}},
+		{Step: 0, Field: "raw", Message: "raw internal detail"},
 	}
+	data.Steps[1].Issues = []string{"Paso 2: agrega instrucciones o al menos un campo"}
+	data.Steps[1].IssueCount = 1
+	data.IssueCount = 2
+	data.PageIssues = data.Issues[1:]
+	// The conflict is a notice, not a finding, so it renders through the same
+	// catalogue resolution the handler uses for the banner.
+	data.Notice = i18n.T(i18n.Spanish, versionConflictKey)
 	body := renderLocalized(t, "es", "category_workflow", "workflow_builder", data)
 	for _, want := range []string{
-		"el flujo debe tener al menos un paso",
-		"Otra sesión cambió este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra el borrador más reciente.",
+		"Paso 2: agrega instrucciones o al menos un campo",
+		"Otra sesión guardó este flujo mientras lo editabas. Tu cambio no se guardó; abajo se muestra el flujo actual.",
 		"raw internal detail",
 	} {
 		if !strings.Contains(body, want) {
@@ -724,8 +745,8 @@ func TestSpanishWorkflowBuilderIssues(t *testing.T) {
 		}
 	}
 	for _, unwanted := range []string{
-		"workflow must have at least one step",
-		draftConflictMessage,
+		"Step 2: add instructions or at least one field",
+		versionConflictMessage,
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish workflow builder must not render the English %q", unwanted)
@@ -782,30 +803,27 @@ func TestSpanishWorkflowChecklist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Hacer el trabajo"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Llamar a quien reportó"}},
-		{Type: domain.StepResolve},
-	})
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		personStep("Hacer el trabajo"),
+		personStep("Llamar a quien reportó"),
+	}, domain.OnFinishResolve)
 	tkt := h.seedTicket(t, "lista en español", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 	h.assignTicket(t, tkt.ID, h.admin.ID)
 
 	body := h.get(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10), false).Body.String()
+	// The checklist renders the AUTHORED steps (the resolution is a version
+	// setting, not a row), and the current row says who is awaited.
 	for _, want := range []string{
-		"Asignado a Admin · tú",
 		"Esperando el paso anterior",
-		"Se ejecuta por sí solo",
-		"El ticket se marca como resuelto",
+		"Pendiente de ti",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish checklist must render %q, got: %.1600s", want, body)
 		}
 	}
 	for _, unwanted := range []string{
-		"Assigned to Admin",
 		"Waiting on the step before it",
-		"Runs on its own",
-		"The ticket is marked resolved",
+		"Waiting on you",
 	} {
 		if strings.Contains(body, unwanted) {
 			t.Errorf("Spanish checklist must not render the English %q", unwanted)
@@ -836,61 +854,6 @@ func TestSpanishBadIdentifierErrors(t *testing.T) {
 		if body := rec.Body.String(); !strings.Contains(body, tc.want) {
 			t.Errorf("GET %s must render %q, got %q", tc.path, tc.want, strings.TrimSpace(body))
 		}
-	}
-}
-
-// TestSpanishKeylessErrorsAndLiteralsFollowTheInstanceLanguage covers the S18
-// defect class end to end. Two messages reached a page outside the catalogue: the
-// clone refusal the application raises when the target already has a draft, and
-// the metrics "No verifiable durations" literal. Both read Spanish on a Spanish
-// instance, and English keeps its historical bytes (S13).
-func TestSpanishKeylessErrorsAndLiteralsFollowTheInstanceLanguage(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		language     string
-		draftRefusal string
-	}{
-		{
-			name:         "english",
-			language:     application.InterfaceLanguageEnglish,
-			draftRefusal: "the target category already has a draft; cloning would overwrite it",
-		},
-		{
-			name:         "spanish",
-			language:     application.InterfaceLanguageSpanish,
-			draftRefusal: "la categoría de destino ya tiene un borrador; clonar lo sobrescribiría",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			if err := h.store.SettingsStore().SetInterfaceLanguage(t.Context(), tc.language); err != nil {
-				t.Fatalf("set interface language: %v", err)
-			}
-			source, err := h.categories.Create(t.Context(), "Clone source")
-			if err != nil {
-				t.Fatalf("create source: %v", err)
-			}
-			h.publishWorkflow(t, source.ID, domain.WorkflowDefinition{{Type: domain.StepResolve}})
-			target, err := h.categories.Create(t.Context(), "Clone target")
-			if err != nil {
-				t.Fatalf("create target: %v", err)
-			}
-			path := "/categories/" + strconv.FormatInt(target.ID, 10) + "/workflow/clone"
-			form := url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}
-			if first := h.postBuilder(t, path, form, false); first.Code != http.StatusSeeOther {
-				t.Fatalf("first clone = %d, want 303: %s", first.Code, first.Body.String())
-			}
-			refused := h.postBuilder(t, path, form, false)
-			if refused.Code != http.StatusUnprocessableEntity {
-				t.Fatalf("clone refusal = %d, want 422: %s", refused.Code, refused.Body.String())
-			}
-			if body := refused.Body.String(); !strings.Contains(body, tc.draftRefusal) {
-				t.Errorf("clone refusal must render %q, got: %.800s", tc.draftRefusal, body)
-			}
-			if tc.language == application.InterfaceLanguageSpanish && strings.Contains(refused.Body.String(), "already has a draft") {
-				t.Errorf("Spanish clone refusal must not render the English sentence: %.800s", refused.Body.String())
-			}
-		})
 	}
 }
 
@@ -1060,14 +1023,14 @@ func TestSpanishWorkflowValidationIssueArgs(t *testing.T) {
 	}
 }
 
-// TestSpanishCannotRunReason proves the AssessRunnable reason reaches the
-// category badge as a catalogue reference: a Spanish instance reads the reason
-// in Spanish, and English is unchanged.
+// TestSpanishCannotRunReason proves the save-time desk finding reaches the
+// category badge as a catalogue reference: a Spanish instance reads the reason in
+// Spanish, and English is unchanged.
 func TestSpanishCannotRunReason(t *testing.T) {
 	def := domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 5, Strategy: domain.StrategyClaim}},
 	}
-	blocker := def.AssessRunnable(func(int64) (string, int, bool) { return "Infra", 0, true }).Blockers
+	blocker := def.ValidateForSave(func(int64) (string, int, bool) { return "Infra", 0, true })
 	if len(blocker) != 1 {
 		t.Fatalf("want one blocker, got %+v", blocker)
 	}

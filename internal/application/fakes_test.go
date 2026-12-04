@@ -1149,153 +1149,107 @@ func (f *fakeCategoryStore) List(_ context.Context) ([]domain.Category, error) {
 	return out, nil
 }
 
-// fakeWorkflowStore is PR3 fake for WorkflowStore.
+// fakeWorkflowStore is the WorkflowStore fake: saving IS publishing, so it keeps
+// one current version per category and records every save it accepts. A stale
+// expectation is refused with application.ErrVersionConflict and writes NOTHING;
+// an invalid definition is refused with its issues and writes NOTHING — exactly
+// the adapter's contract.
 type fakeWorkflowStore struct {
-	getCalls    []int64
-	upsertCalls []struct {
-		cat   int64
-		draft []byte
-	}
-	publishCalls []struct {
-		cat   int64
-		draft []byte
-		by    *int64
-	}
-	drafts    map[int64][]byte
-	revisions map[int64]int64
-	published *domain.WorkflowDefinition
-	// attribution is the issue #253 read model the fake records alongside each
-	// accepted draft write, exactly like the SQLite adapter: a refused write
-	// leaves it untouched. Names are intentionally not resolved here (the fake
-	// has no user table), so the application tests assert the recorded id and
-	// instant; the store test proves name resolution.
-	attribution map[int64]application.WorkflowAttribution
+	saves []fakeWorkflowSave
+	// current is the current version per category, the same facts
+	// fakeWorkflowVersionStore serves through GetCurrentVersion.
+	current map[int64]*application.PublishedWorkflow
+	// validate, when set, replaces the definition check: it lets a test drive a
+	// validation refusal (or a request to save an unrunnable workflow) without
+	// arranging a desk graph the fake does not model.
+	validate  func(def domain.WorkflowDefinition) []domain.WorkflowValidationIssue
+	summaries []application.WorkflowSummary
+	available []domain.Category
+}
+
+type fakeWorkflowSave struct {
+	categoryID int64
+	steps      []byte
+	onFinish   domain.OnFinish
+	expected   int64
+	by         *int64
 }
 
 func newFakeWorkflowStore() *fakeWorkflowStore {
-	return &fakeWorkflowStore{drafts: map[int64][]byte{}, revisions: map[int64]int64{}, attribution: map[int64]application.WorkflowAttribution{}}
-}
-func (f *fakeWorkflowStore) GetDraft(_ context.Context, categoryID int64) ([]byte, error) {
-	f.getCalls = append(f.getCalls, categoryID)
-	if d, ok := f.drafts[categoryID]; ok {
-		cp := make([]byte, len(d))
-		copy(cp, d)
-		return cp, nil
-	}
-	return nil, nil
-}
-func (f *fakeWorkflowStore) UpsertDraft(_ context.Context, categoryID int64, draft []byte) error {
-	cp := make([]byte, len(draft))
-	copy(cp, draft)
-	f.upsertCalls = append(f.upsertCalls, struct {
-		cat   int64
-		draft []byte
-	}{cat: categoryID, draft: cp})
-	f.drafts[categoryID] = cp
-	return nil
+	return &fakeWorkflowStore{current: map[int64]*application.PublishedWorkflow{}}
 }
 
-// GetDraftWithRevision and SaveDraftIfRevision give the base fake the
-// optimistic-lock capability (issue #254), one revision per category, exactly
-// like the SQLite adapter: SaveDraftIfRevision is a compare-and-swap, and a
-// stale expectation is refused with application.ErrDraftRevisionConflict.
-func (f *fakeWorkflowStore) GetDraftWithRevision(ctx context.Context, categoryID int64) ([]byte, int64, error) {
-	draft, err := f.GetDraft(ctx, categoryID)
-	return draft, f.revisions[categoryID], err
-}
-func (f *fakeWorkflowStore) SaveDraftIfRevision(ctx context.Context, categoryID int64, expectedRevision int64, actorID int64, draft []byte) (int64, error) {
-	if f.revisions[categoryID] != expectedRevision {
-		return f.revisions[categoryID], application.ErrDraftRevisionConflict
-	}
-	if err := f.UpsertDraft(ctx, categoryID, draft); err != nil {
-		return 0, err
-	}
-	f.revisions[categoryID]++
-	// Attribution rides the accepted write, like the store's same-statement
-	// UPDATE. fixedStamp is a frozen instant so the read model is deterministic.
-	f.attribution[categoryID] = application.WorkflowAttribution{
-		DraftUpdatedByUserID: actorID,
-		DraftUpdatedAt:       fixedStamp,
-		Version:              f.attribution[categoryID].Version,
-		PublishedByUserID:    f.attribution[categoryID].PublishedByUserID,
-		PublishedAt:          f.attribution[categoryID].PublishedAt,
-	}
-	return f.revisions[categoryID], nil
-}
-
-// fixedStamp is the frozen instant the fake store records on a draft write, so
-// application-layer assertions never depend on the wall clock.
-var fixedStamp = time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
-
-// GetAttribution and ListAttribution give the base fake the read capability
-// (issue #253). A category with no recorded facts answers the zero value.
-func (f *fakeWorkflowStore) GetAttribution(_ context.Context, categoryID int64) (application.WorkflowAttribution, error) {
-	return f.attribution[categoryID], nil
-}
-func (f *fakeWorkflowStore) ListAttribution(_ context.Context) (map[int64]application.WorkflowAttribution, error) {
-	out := map[int64]application.WorkflowAttribution{}
-	for id, a := range f.attribution {
-		out[id] = a
-	}
-	return out, nil
-}
-
-// Publish mirrors the store's historical method: it publishes against the
-// CURRENT revision (the fixture path) and still advances it.
-func (f *fakeWorkflowStore) Publish(ctx context.Context, categoryID int64, draft []byte, by *int64) (int64, []domain.WorkflowValidationIssue, error) {
-	vid, _, iss, err := f.PublishAtRevision(ctx, categoryID, draft, f.revisions[categoryID], by)
-	return vid, iss, err
-}
-
-// PublishAtRevision is the guarded publish (issue #254): a stale expectation
-// writes nothing and is refused with ErrDraftRevisionConflict; a success
-// advances the revision by one so a later save at the old revision is refused.
-func (f *fakeWorkflowStore) PublishAtRevision(_ context.Context, categoryID int64, draft []byte, expectedRevision int64, by *int64) (int64, int64, []domain.WorkflowValidationIssue, error) {
-	if f.revisions[categoryID] != expectedRevision {
-		return 0, 0, nil, application.ErrDraftRevisionConflict
-	}
-	def, err := domain.ParseWorkflowDefinition(draft)
+func (f *fakeWorkflowStore) SaveVersion(_ context.Context, categoryID int64, steps []byte, onFinish domain.OnFinish, expectedVersionNo int64, by *int64) (int64, []domain.WorkflowValidationIssue, error) {
+	def, err := domain.ParseWorkflowDefinition(steps)
 	if err != nil {
-		return 0, 0, []domain.WorkflowValidationIssue{{Step: 1, Field: "steps", Message: err.Error()}}, nil
+		return 0, []domain.WorkflowValidationIssue{{Step: 1, Field: "steps", Message: err.Error()}}, nil
 	}
-	if iss := def.Validate(); len(iss) > 0 {
-		return 0, 0, iss, nil
+	var issues []domain.WorkflowValidationIssue
+	if f.validate != nil {
+		issues = f.validate(def)
+	} else if issues = def.Validate(); len(issues) > 0 {
+		return 0, issues, nil
 	}
-	cp := make([]byte, len(draft))
-	copy(cp, draft)
-	f.publishCalls = append(f.publishCalls, struct {
-		cat   int64
-		draft []byte
-		by    *int64
-	}{cat: categoryID, draft: cp, by: by})
-	f.drafts[categoryID] = cp
-	f.revisions[categoryID] = expectedRevision + 1
-	f.attribution[categoryID] = application.WorkflowAttribution{
-		DraftUpdatedByUserID: attributionID(by),
-		DraftUpdatedAt:       fixedStamp,
-		Version:              int(f.revisions[categoryID]),
-		PublishedByUserID:    attributionID(by),
-		PublishedAt:          fixedStamp,
+	if len(issues) > 0 {
+		return 0, issues, nil
 	}
-	c := def
-	f.published = &c
-	return int64(len(f.publishCalls)), f.revisions[categoryID], nil, nil
+	var current int64
+	if p := f.current[categoryID]; p != nil {
+		current = p.VersionNo
+	}
+	if current != expectedVersionNo {
+		return 0, nil, application.ErrVersionConflict
+	}
+	cp := make([]byte, len(steps))
+	copy(cp, steps)
+	f.saves = append(f.saves, fakeWorkflowSave{categoryID: categoryID, steps: cp, onFinish: onFinish, expected: expectedVersionNo, by: by})
+	next := current + 1
+	f.current[categoryID] = &application.PublishedWorkflow{
+		CategoryID: categoryID, VersionID: next, VersionNo: next, OnFinish: onFinish,
+		Workflow: def.Clone(), PublishedByUserID: by, PublishedAt: fixedStamp,
+	}
+	if by != nil {
+		f.current[categoryID].PublishedByName = "Editor"
+	}
+	return next, nil, nil
 }
+
+// GetCurrentVersion serves the fake's current version, so the same value satisfies
+// WorkflowStore and WorkflowVersionStore like the production adapter does.
+func (f *fakeWorkflowStore) GetCurrentVersion(_ context.Context, categoryID int64) (*application.PublishedWorkflow, error) {
+	p, ok := f.current[categoryID]
+	if !ok || p == nil {
+		return nil, nil
+	}
+	cp := *p
+	cp.Workflow = p.Workflow.Clone()
+	return &cp, nil
+}
+
 func (f *fakeWorkflowStore) ListSummaries(_ context.Context) ([]application.WorkflowSummary, error) {
-	return []application.WorkflowSummary{}, nil
+	if f.summaries == nil {
+		return []application.WorkflowSummary{}, nil
+	}
+	return f.summaries, nil
 }
 
 func (f *fakeWorkflowStore) ListAvailableCategories(_ context.Context) ([]domain.Category, error) {
-	return []domain.Category{}, nil
+	if f.available == nil {
+		return []domain.Category{}, nil
+	}
+	return f.available, nil
 }
 
-// attributionID dereferences an optional actor id for the fake's attribution
-// read model.
-func attributionID(by *int64) int64 {
-	if by == nil {
-		return 0
-	}
-	return *by
+// fixedStamp is the frozen instant the workflow fakes record on an accepted save,
+// so application-layer assertions never depend on the wall clock.
+var fixedStamp = time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
+
+// personStep builds the ONE person step the model has (S4): a form step for the
+// current assignee that carries instructions and no fields. It is what the
+// fixtures use wherever the old manual task step was used, and an
+// instructions-only step completes with no answers.
+func personStep(instructions string) domain.WorkflowStep {
+	return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorAssignee, Instructions: instructions}}
 }
 
 // --- PR5 S5 fakes: workflow create+pin+run orchestration ---
@@ -1328,9 +1282,16 @@ func newFakeWorkflowVersionStore() *fakeWorkflowVersionStore {
 // corrupt the published version — OriginalDefMutationAfterPublishDoesNotLeak
 // proves it.
 func (f *fakeWorkflowVersionStore) publish(catID int64, def domain.WorkflowDefinition) int64 {
+	return f.publishFinishing(catID, def, domain.OnFinishLeaveOpen)
+}
+
+// publishFinishing makes def the category's current version WITH its on-finish
+// setting, mirroring a real save: the setting lives on the version, never in the
+// authored steps.
+func (f *fakeWorkflowVersionStore) publishFinishing(catID int64, def domain.WorkflowDefinition, onFinish domain.OnFinish) int64 {
 	f.next[catID]++
 	ver := int64(f.next[catID])
-	f.versions[catID] = &application.PublishedWorkflow{CategoryID: catID, VersionID: ver, Workflow: def.Clone()}
+	f.versions[catID] = &application.PublishedWorkflow{CategoryID: catID, VersionID: ver, VersionNo: ver, OnFinish: onFinish, Workflow: def.Clone()}
 	return ver
 }
 
@@ -2135,6 +2096,19 @@ func (f *fakeCannedReplyDesks) ListMembers(_ context.Context, deskID int64) ([]d
 		users = append(users, domain.User{ID: id, Role: domain.RoleAgent, Active: true})
 	}
 	return users, nil
+}
+
+// ListActiveMemberCounts counts every recorded membership, like fakeDeskStore and
+// for the same documented reason: this double never models users, so the save
+// gate's eligibility predicate is proven where it lives, in SQL.
+func (f *fakeCannedReplyDesks) ListActiveMemberCounts(_ context.Context) (map[int64]int, error) {
+	counts := map[int64]int{}
+	for deskID, members := range f.members {
+		if len(members) > 0 {
+			counts[deskID] = len(members)
+		}
+	}
+	return counts, nil
 }
 
 // fakeCannedReplyStore implements CannedReplyStore over one map (issue #418).

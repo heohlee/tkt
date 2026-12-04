@@ -53,6 +53,29 @@ func TestMapError(t *testing.T) {
 	}
 }
 
+// TestMapErrorVersionConflictIs409 pins finding (a) of the save contract: a
+// guarded workflow write refused because another save landed while the request
+// was in flight is a CONFLICT, not an internal failure. Before this arm existed
+// ErrVersionConflict fell through to the default 500 and the client was told the
+// server had broken.
+func TestMapErrorVersionConflictIs409(t *testing.T) {
+	status, msg := mapError(application.ErrVersionConflict)
+	if status != http.StatusConflict {
+		t.Errorf("mapError(ErrVersionConflict) status = %d, want 409", status)
+	}
+	if msg != versionConflictMessage {
+		t.Errorf("mapError(ErrVersionConflict) message = %q, want %q", msg, versionConflictMessage)
+	}
+	// The clone path wraps it, so the wrapped form must reach the same arm.
+	status, msg = mapError(fmt.Errorf("clone workflow: %w", application.ErrVersionConflict))
+	if status != http.StatusConflict {
+		t.Errorf("wrapped status = %d, want 409", status)
+	}
+	if msg == "Internal server error" {
+		t.Errorf("wrapped message = %q, must not be the generic failure", msg)
+	}
+}
+
 // TestInvalidTransitionErrorKeepsTheDomainEnglishCopy pins S13 on the one
 // status-table arm that interpolates values: the English message must stay the
 // domain's own bytes (raw state identifiers), so a translated state label can

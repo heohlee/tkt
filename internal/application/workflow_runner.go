@@ -30,31 +30,67 @@ func (r *WorkflowRunner) WithFollowers(followers *FollowService) *WorkflowRunner
 }
 
 // PlanInitialAutomatic plans a fresh run's creation-time automatic advancement
-// (design S5): from cursor 0, every automatic step (least_loaded, resolve_ticket,
-// close_ticket) is planned until a human-pending step (claim, form, manual_task)
-// stops the walk or the pinned definition ends. Ticket state changes only on the
-// in-memory copy; the planned transitions carry the exact Ticket.Transition
-// facts (actor "workflow", NULL user id, timestamps) for the adapter. The
-// caller (TicketService.Create) pins the resolved version id before submitting
-// the plan, so a later publication never alters an in-flight create.
-func (r *WorkflowRunner) PlanInitialAutomatic(_ context.Context, ticket domain.Ticket, wf domain.WorkflowDefinition) (InitialAutomaticPlan, error) {
-	if len(wf) == 0 {
-		return InitialAutomaticPlan{}, &domain.ValidationError{Field: "workflow", Message: "workflow definition is empty"}
+// (design S5): from cursor 0, every automatic step (least_loaded and the runtime
+// finish step) is planned until a human-pending step (claim or form) stops the
+// walk or the definition ends. The walk is over steps.WithFinish(onFinish), so a
+// workflow whose every step is automatic resolves or closes its ticket at
+// creation, and the authored step indexes never move. Ticket state changes only
+// on the in-memory copy; the planned transitions carry the exact
+// Ticket.Transition facts (actor "workflow", NULL user id, timestamps) for the
+// adapter. The caller (TicketService.Create) pins the resolved version id before
+// submitting the plan, so a later save never alters an in-flight create.
+func (r *WorkflowRunner) PlanInitialAutomatic(_ context.Context, ticket domain.Ticket, wf domain.WorkflowDefinition, onFinish domain.OnFinish) (InitialAutomaticPlan, error) {
+	// The AUTHORED steps are what the store persisted, so they are what must be
+	// valid; the finish step is appended after that check and is never authored.
+	if iss := wf.Validate(); len(iss) > 0 {
+		return InitialAutomaticPlan{}, issueError(iss[0])
 	}
+	steps := wf.WithFinish(onFinish)
 	copyTicket := ticket
-	ops, next, err := advanceAutomatics(WorkflowExecutionSnapshot{Workflow: wf}, &copyTicket, nil, 0, r.clock.Now())
+	ops, next, err := advanceAutomatics(WorkflowExecutionSnapshot{Workflow: steps}, &copyTicket, nil, 0, r.clock.Now())
 	if err != nil {
 		return InitialAutomaticPlan{}, err
 	}
 	status := "active"
-	if next >= len(wf) {
+	if next >= len(steps) {
 		status = "completed"
 	}
 	return InitialAutomaticPlan{Operations: ops, NextCursor: next, NextRunStatus: status, NextTicketState: copyTicket.State}, nil
 }
 
+// issueError reports one validation finding as the typed error the callers
+// already map, keeping its catalogue key so the message follows the instance
+// language. A finding with no key of its own (internal parse detail) falls back
+// to the generic entry, so the error is never keyless.
+func issueError(iss domain.WorkflowValidationIssue) error {
+	key := iss.Key
+	if key == "" {
+		key = "error.workflow_invalid"
+	}
+	return &domain.ValidationError{Field: iss.Field, Message: iss.Message, Key: key, Args: iss.Args}
+}
+
 func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutionSnapshot, cmd CompleteWorkflowCommand) (WorkflowMutationPlan, error) {
-	if cmd.ExpectedPosition <= 0 || snap.Run == nil || snap.Ticket == nil || snap.Run.Status != "active" || len(snap.Workflow) == 0 {
+	if cmd.ExpectedPosition <= 0 || snap.Run == nil || snap.Ticket == nil || snap.Run.Status != "active" {
+		return WorkflowMutationPlan{}, domain.NewWorkflowPositionConflictError("workflow position conflict")
+	}
+	// The snapshot carries the AUTHORED steps (the views and the persisted
+	// answers read those); a run walks them followed by the version's finish
+	// setting, so the same resolve/close terminal logic closes the run as its
+	// final automatic step.
+	//
+	// An EMPTY authored definition is the shape a run has once every authored
+	// step is complete, so it is not a shape problem here: the version's own
+	// validity was proven when it was saved (ValidateForSave requires at least
+	// one step) and the unit of work re-proves the stored definition before any
+	// write.
+	if len(snap.Workflow) > 0 {
+		if iss := snap.Workflow.Validate(); len(iss) > 0 {
+			return WorkflowMutationPlan{}, issueError(iss[0])
+		}
+	}
+	snap.Workflow = snap.Workflow.WithFinish(snap.OnFinish)
+	if len(snap.Workflow) == 0 {
 		return WorkflowMutationPlan{}, domain.NewWorkflowPositionConflictError("workflow position conflict")
 	}
 	exp := cmd.ExpectedPosition - 1
@@ -77,21 +113,13 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		return WorkflowMutationPlan{}, &domain.ValidationError{Field: "state", Message: "workflow step cannot complete in current ticket state", Key: "error.workflow_step_state"}
 	}
 
-	stepAudit := func(action string, solution string) {
+	stepAudit := func(action string) {
 		// Seal the exact zero-based pinned index onto the semantic completion
 		// audit: it is the only correlation key the view may use (PR10). A
 		// fresh allocation per event prevents later cursor moves from aliasing
 		// an already-sealed index.
 		idx := exp
-		ops = append(ops, WorkflowStepOperation{StepIndex: exp, Audit: domain.AuditEvent{TicketID: ticket.ID, Actor: actorName, ActorUserID: &actor, Action: action, StepIndex: &idx, CreatedAt: now}, Solution: solution})
-	}
-	// Amendment 2 (WA.3): the optional solution is a manual-task-only fact.
-	// The runner trims defensively (the HTTP layer trims first), whitespace-
-	// only collapses to none, and a non-empty solution on any other step type
-	// is a plan CONTRADICTION rejected before any operation is built.
-	solution := strings.TrimSpace(cmd.Solution)
-	if solution != "" && step.Type != domain.StepManualTask {
-		return WorkflowMutationPlan{}, &domain.ValidationError{Field: "solution", Message: "a solution is only accepted for manual task completions", Key: "error.workflow_solution_step"}
+		ops = append(ops, WorkflowStepOperation{StepIndex: exp, Audit: domain.AuditEvent{TicketID: ticket.ID, Actor: actorName, ActorUserID: &actor, Action: action, StepIndex: &idx, CreatedAt: now}})
 	}
 	switch step.Type {
 	case domain.StepAssignToDesk:
@@ -141,7 +169,7 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		if err := requireFormActor(ticket, step.Form.Actor, actor); err != nil {
 			return WorkflowMutationPlan{}, err
 		}
-		b, err := decodePositionalAnswers(step.Form.Fields, cmd.RawAnswers)
+		b, err := decodePositionalAnswers(step.Form.Fields, cmd.RawAnswers, exp+1)
 		if err != nil {
 			return WorkflowMutationPlan{}, err
 		}
@@ -150,15 +178,7 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		if step.Form.Actor == domain.FormActorRequester {
 			formAction = domain.ActionWorkflowRequesterForm
 		}
-		stepAudit(formAction, "")
-	case domain.StepManualTask:
-		if step.ManualTask == nil {
-			return WorkflowMutationPlan{}, &domain.ValidationError{Field: "type", Message: "manual_task requires config"}
-		}
-		if ticket.UserID == nil || *ticket.UserID != actor {
-			return WorkflowMutationPlan{}, domain.NewForbiddenError("manual_task requires the current assignee")
-		}
-		stepAudit(domain.ActionWorkflowManualTask, solution)
+		stepAudit(formAction)
 	case domain.StepResolve, domain.StepClose:
 		termOps, err := applyTerminal(&ticket, step.Type, exp, now)
 		if err != nil {
@@ -492,10 +512,9 @@ func applyTerminal(ticket *domain.Ticket, stepType domain.StepType, stepIndex in
 	return ops, nil
 }
 
-// advanceAutomatics walks the pinned steps immediately following the submitted
-// human completion and plans every automatic step (least_loaded, resolve_ticket,
-// close_ticket) until a step needs human input (claim, form, manual_task) or the
-// definition ends. It returns the extended operations and the planned cursor.
+// advanceAutomatics walks the steps immediately following the submitted human
+// completion and plans every automatic step (least_loaded and the runtime finish
+// step) until a step needs human input (claim or form) or the definition ends. It returns the extended operations and the planned cursor.
 // The loop is finite and closed: definitions are linear and immutable, the walk
 // only moves forward, and every step type takes exactly one branch — no
 // registry, callback, function payload, or generic transaction API.
@@ -528,13 +547,19 @@ func advanceAutomatics(snap WorkflowExecutionSnapshot, ticket *domain.Ticket, op
 			ops = append(ops, termOps...)
 			return ops, len(snap.Workflow), nil // terminal is final: the run completes
 		default:
-			return ops, next, nil // form and manual_task stop pending human input
+			return ops, next, nil // form stops pending human input
 		}
 	}
 	return ops, next, nil
 }
 
-func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues) ([]byte, error) {
+// decodePositionalAnswers decodes one person step's raw answers into the typed
+// JSON array the run stores. step is the ONE-BASED position of the step the
+// operator is completing: a rejected answer names that step and the field's
+// label, the two things the operator can see, never the field's index inside the
+// step or its internal key. The Field of the error stays f.Key so the surface
+// can still anchor the message to the control it belongs to.
+func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues, step int) ([]byte, error) {
 	seen := map[int]bool{}
 	for _, rv := range raw {
 		if rv.Position < 0 || rv.Position >= len(fields) {
@@ -568,7 +593,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 				if s == "on" || s == "true" {
 					b = true
 				} else {
-					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: invalid checkbox value", i+1), Key: "error.answers.invalid_checkbox", Args: []any{i + 1}}
+					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s has an invalid checkbox value", step, f.Label), Key: "error.answers.invalid_checkbox", Args: []any{step, f.Label}}
 				}
 			}
 			// Required on a checkbox means "must be ticked" (#317): the box has
@@ -576,7 +601,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 			// This mirrors the unit-of-work recheck, which is now the second layer
 			// rather than the only one.
 			if f.Required && !b {
-				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s must be ticked", i+1, f.Key), Key: "error.answers.must_be_ticked", Args: []any{i + 1, f.Key}}
+				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s must be ticked", step, f.Label), Key: "error.answers.must_be_ticked", Args: []any{step, f.Label}}
 			}
 			out[i] = b
 		case domain.FieldShortText, domain.FieldLongText:
@@ -585,7 +610,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 				s = strings.TrimSpace(v)
 			}
 			if f.Required && s == "" {
-				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", i+1, f.Key), Key: "error.answers.required", Args: []any{i + 1, f.Key}}
+				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", step, f.Label), Key: "error.answers.required", Args: []any{step, f.Label}}
 			}
 			out[i] = s
 		case domain.FieldSingleSelect:
@@ -595,7 +620,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 			}
 			if s == "" {
 				if f.Required {
-					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", i+1, f.Key), Key: "error.answers.required", Args: []any{i + 1, f.Key}}
+					return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s is required", step, f.Label), Key: "error.answers.required", Args: []any{step, f.Label}}
 				}
 				out[i] = ""
 				continue
@@ -608,7 +633,7 @@ func decodePositionalAnswers(fields []domain.FormField, raw RawPositionalValues)
 				}
 			}
 			if !ok {
-				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: invalid option %q", i+1, s), Key: "error.answers.invalid_option", Args: []any{i + 1, s}}
+				return nil, &domain.ValidationError{Field: f.Key, Message: fmt.Sprintf("Step %d: %s has an invalid option %q", step, f.Label, s), Key: "error.answers.invalid_option", Args: []any{step, f.Label, s}}
 			}
 			out[i] = s
 		default:

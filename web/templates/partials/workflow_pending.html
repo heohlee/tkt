@@ -1,5 +1,5 @@
-{{define "workflow_pending"}}{{if .Pending.Active}}
-<section class="timeline-entry workflow-pending {{if .Pending.CanAct}}workflow-pending-action{{else}}workflow-pending-info{{end}}" id="workflow-pending" aria-labelledby="workflow-steps-title">
+{{define "workflow_pending"}}{{if or .Pending.Active .Pending.Finished}}
+<section class="timeline-entry workflow-pending {{if .Pending.Finished}}workflow-pending-finished{{else if .Pending.CanAct}}workflow-pending-action{{else}}workflow-pending-info{{end}}" id="workflow-pending" aria-labelledby="workflow-steps-title">
   <div class="workflow-checklist-head">
     <h3 id="workflow-steps-title">{{t "tickets.pending.steps"}}</h3>
 {{if .Pending.Badge}}    <span class="workflow-checklist-badge">{{.Pending.Badge}}</span>
@@ -23,11 +23,8 @@
               hx-target="#ticket-detail"
               hx-swap="outerHTML"
         >
-{{if eq .Kind "manual"}}          <div class="field workflow-pending-field">
-            <label class="visually-hidden" for="solution">{{t "tickets.pending.solution_optional"}}</label>
-            <textarea id="solution" name="solution" placeholder="{{t "tickets.pending.solution_optional"}}" rows="3"></textarea>
-          </div>
-{{else if eq .Kind "form"}}{{range $i, $f := .Fields}}          <div class="field workflow-pending-field">
+{{if eq .Kind "form"}}{{if .Instructions}}          <p class="workflow-pending-instructions">{{.Instructions}}</p>
+{{end}}{{range $i, $f := .Fields}}          <div class="field workflow-pending-field">
             <label for="answer_{{$i}}">{{$f.Label}}</label>
             {{if eq (printf "%s" $f.Kind) "short_text"}}<input
               type="text"
@@ -45,7 +42,7 @@
               value="on"{{if $f.Required}} required{{end}}
             />
             {{else}}<select id="answer_{{$i}}" name="answer_{{$i}}"{{if $f.Required}} required{{end}}>
-              <option value=""></option>
+              <option value="" selected hidden{{if $f.Required}} disabled{{end}}>{{t "tickets.pending.choose"}}</option>
               {{range $f.Options}}
               <option value="{{.}}">{{.}}</option>
               {{end}}</select

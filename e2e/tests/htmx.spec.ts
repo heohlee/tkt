@@ -18,6 +18,7 @@ import { startServer, stopServer } from "../server-lifecycle.js";
 import { loginAsSeeded, base } from "./helpers/auth.js";
 import { assertCanonicalScreen, collectObservability } from "./helpers/layout.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
+import { addWorkflowStep, setStepInstructions, workflowSaveButton } from "./helpers/workflow.js";
 import { resolveWorkflowHref } from "./helpers/navigation.js";
 
 test.describe("HTMX interactions", () => {
@@ -75,9 +76,12 @@ test.describe("HTMX interactions", () => {
     });
   });
 
-  test("workflow builder HTMX partial swap does not reload surrounding header", async ({
-    page,
-  }) => {
+  // The builder is no longer an htmx surface: it edits the whole definition in
+  // the browser and saves it in ONE native POST (S8). This journey proves the
+  // request contract the Go tests cannot observe from a browser: adding a step
+  // sends nothing, and Save sends exactly one POST carrying the definition, the
+  // ending setting and the version the edit was based on.
+  test("the workflow builder saves in one native POST", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const obs = collectObservability(page);
     await loginAsSeeded(page);
@@ -86,44 +90,37 @@ test.describe("HTMX interactions", () => {
     const wfHref = await resolveWorkflowHref(page);
     const wfPath = new URL(wfHref, base()).pathname;
     await page.goto(base() + wfHref);
-    await expect(page.locator("#workflow-builder")).toBeVisible();
-    // Also assert hx-target complementary
-    await expect(page.locator("#workflow-builder #workflow-form")).toHaveAttribute(
-      "hx-target",
-      "#workflow-builder",
-    );
+    const form = page.locator("#workflow-form");
+    await expect(form).toBeVisible();
+    // A native form owns the save: no hx-* attributes, no partial swap.
+    await expect(form).not.toHaveAttribute("hx-post", /.*/);
+    await expect(form).toHaveAttribute("method", "post");
+    await expect(form).toHaveAttribute("action", wfPath);
 
-    const addSummary = page.locator(".workflow-add-step summary").first();
-    await expect(addSummary).toBeVisible();
-    await addSummary.click();
-    const btn = page
-      .locator(".workflow-add-options button")
-      .filter({ hasText: "Give the agent a task" })
-      .first();
-    await expect(btn).toBeVisible();
+    const posts: string[] = [];
+    page.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === wfPath) {
+        posts.push(request.postData() ?? "");
+      }
+    });
 
-    await assertHtmxSwap(
-      page,
-      async () => {
-        await btn.click();
-      },
-      {
-        endpoint: (url) => {
-          const parsedURL = new URL(url);
-          return (
-            parsedURL.pathname === wfPath &&
-            parsedURL.searchParams.get("add_step_type") === "manual_task"
-          );
-        },
-        method: "POST",
-        expectedStatus: 200,
-        hxTarget: "#workflow-builder",
-      },
-    );
+    const card = await addWorkflowStep(page, "form");
+    await setStepInstructions(card, "Handle the request");
+    expect(posts, "editing the definition must send no request").toHaveLength(0);
+
+    await Promise.all([page.waitForNavigation(), workflowSaveButton(page).click()]);
+    expect(posts, "saving must send exactly one POST").toHaveLength(1);
+    const body = new URLSearchParams(posts[0]);
+    expect(body.get("definition")).toContain('"type":"form"');
+    expect(body.get("on_finish")).toBe("leave_open");
+    expect(body.get("expected_version")).toMatch(/^\d+$/);
+    expect(body.has("action"), "the one-shot wire format has no action field").toBe(false);
+    expect(new URL(page.url()).pathname).toBe(wfPath);
+    await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Saved");
 
     await assertCanonicalScreen(page, {
       viewport: 1280,
-      label: "htmx workflow builder swap",
+      label: "workflow builder native save",
       url: page.url(),
       role: "root",
       consoleErrors: obs.consoleErrors,

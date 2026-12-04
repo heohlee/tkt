@@ -150,3 +150,55 @@ func deskRequest(method, target string, values url.Values, actor domain.User) *h
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+// TestDeskDrawerExplainsWhoCanBeAMember (T7, S8): a new account still has the
+// user role, and a user-role account can never join a desk — the save path
+// refuses it with error.desk_members_role. So the drawer offers ONLY the
+// accounts that can be members and states, in the same place, how to fix the
+// one that is missing: change the role in Users. New users keep their role; this
+// screen never changes it.
+func TestDeskDrawerExplainsWhoCanBeAMember(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Facilities")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	requestingOnly := seedUserRole(t, h.store, "Rita Requester", "rita@tkt.test", domain.RoleUser)
+	agent := seedUserRole(t, h.store, "Ana Agent", "ana@tkt.test", domain.RoleAgent)
+
+	rec := h.get(t, "/desks/"+itoa(desk.ID)+"/edit", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("desk drawer status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// The rule and the way to fix it, with the link that reaches the screen.
+	want := `Only agents and admins can join a desk. Change the role in <a href="/users">Users</a>.`
+	if !strings.Contains(body, want) {
+		t.Errorf("the member section must state who can join and where to fix it, missing %q in: %.3000s", want, body)
+	}
+
+	// The picker offers the agent and never the user-role account.
+	selectBody := body
+	if start := strings.Index(selectBody, `id="desk-member"`); start >= 0 {
+		selectBody = selectBody[start:]
+		if end := strings.Index(selectBody, `</select>`); end >= 0 {
+			selectBody = selectBody[:end]
+		}
+	}
+	if !strings.Contains(selectBody, agent.Name) {
+		t.Errorf("the member picker must offer the agent, got: %.600s", selectBody)
+	}
+	if strings.Contains(selectBody, requestingOnly.Name) {
+		t.Errorf("the member picker must not offer a user-role account, got: %.600s", selectBody)
+	}
+
+	// The role is never changed for the administrator.
+	stored, err := h.store.UserStore().GetByID(t.Context(), requestingOnly.ID)
+	if err != nil {
+		t.Fatalf("read user: %v", err)
+	}
+	if stored.Role != domain.RoleUser {
+		t.Errorf("opening the desk drawer changed a user role to %q, want %q", stored.Role, domain.RoleUser)
+	}
+}

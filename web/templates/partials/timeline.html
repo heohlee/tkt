@@ -36,20 +36,6 @@
 {{if .Attachments}}    <ul class="attachments" aria-label="{{t "tickets.detail.attachments"}}">{{range .Attachments}}<li><a class="attachment-name" href="/attachments/{{.ID}}">{{.FileName}}</a> <span class="attachment-size">{{fileSize .Size}}</span></li>{{end}}</ul>
 {{end}}  </article>
 {{else}}
-{{if and (eq .Event.Action "workflow_manual_task") (or .StepInstruction .StepSolution)}}
-  <article class="timeline-entry timeline-event timeline-manual{{if .StateClass}} st-{{.StateClass}}{{end}}">
-    <div class="timeline-entry-head">
-      <div class="narrative">{{if and .ActorLabel (not (automaticActor .Event.Actor))}}<strong class="timeline-actor">{{if $.IsOwnEvent .Event}}{{t "tickets.timeline.you"}}{{else}}{{.ActorLabel}}{{end}}</strong> {{end}}<span class="timeline-action">{{if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}}</span></div>
-      <div class="when"><time datetime="{{formatDatetime .Event.CreatedAt}}" title="{{formatTime .Event.CreatedAt}}">{{relativeTime .Event.CreatedAt $.Now}}</time></div>
-    </div>
-    <dl class="workflow-manual-details">
-      {{if .StepInstruction}}<dt>{{t "tickets.timeline.task"}}</dt>
-      <dd>{{.StepInstruction}}</dd>
-      {{end}}{{if .StepSolution}}<dt>{{t "tickets.timeline.solution"}}</dt>
-      <dd>{{.StepSolution}}</dd>{{end}}
-    </dl>
-  </article>
-{{else}}
   <article class="timeline-entry timeline-event{{if .StepFields}} timeline-form{{end}}{{if .IsWorkflowAssignment}}{{else if .StateClass}} st-{{.StateClass}}{{end}}"{{with $.EventDotClass .}} data-dot="{{.}}"{{end}}>
     <div class="timeline-entry-head">
       <div class="narrative">{{if and .ActorLabel (not (automaticActor .Event.Actor))}}<strong class="timeline-actor">{{if $.IsOwnEvent .Event}}{{t "tickets.timeline.you"}}{{else}}{{.ActorLabel}}{{end}}</strong> {{end}}{{if .IsWorkflowAssignment}}<span class="timeline-action">{{if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}} <strong>{{if .AssignmentPersonMsg.Key}}{{msg .AssignmentPersonMsg}}{{else}}{{.AssignmentPerson}}{{end}}</strong> {{t "tickets.timeline.at"}} <strong>{{if .AssignmentDeskMsg.Key}}{{msg .AssignmentDeskMsg}}{{else}}{{.AssignmentDesk}}{{end}}</strong></span>{{else}}<span class="timeline-action">{{if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}}</span>{{end}}</div>
@@ -62,7 +48,6 @@
 {{end}}{{if not .SuppressDetail}}{{if .Event.Reason}}    <div class="timeline-detail">{{t "tickets.timeline.reason"}} {{.Event.Reason}}</div>
 {{else if .Event.Note}}    <div class="timeline-detail">{{t "tickets.timeline.reason"}} {{.Event.Note}}</div>
 {{end}}{{end}}  </article>
-{{end}}
 {{end}}
 {{else}}
   <p class="empty">{{t "tickets.timeline.empty"}}</p>

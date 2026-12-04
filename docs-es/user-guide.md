@@ -42,8 +42,9 @@ selector nativo de categoría siguen funcionando.
 Si la instancia ofrece sugerencias de categoría, son una pista: hasta tres, nunca se aplican solas
 y el catálogo sigue disponible.
 
-Una categoría aparece en el selector solo después de publicar su flujo, así que un selector vacío
-significa que todavía no hay ninguna categoría publicada.
+Una categoría aparece en el selector solo después de guardar su flujo, así que un selector vacío
+significa que todavía no hay ninguna categoría con un flujo guardado. Un flujo guardado que
+todavía no puede ejecutarse muestra su motivo en lugar de dejar elegir la categoría.
 
 ### Responder, poner en espera y confirmar
 
@@ -54,7 +55,7 @@ significa que todavía no hay ninguna categoría publicada.
   termina la espera.
 - Cuando el equipo marca el ticket como **Resuelto**, el ticket pregunta **¿Se resolvió tu
   problema?**. Elegí **Sí, cerrar el ticket**, o **No, todavía necesito ayuda** para devolverlo.
-  Una resolución rechazada reabre el ticket como ticket manual, así que un flujo no puede cerrarlo
+  Una resolución rechazada reabre el ticket sin flujo, así que un flujo no puede cerrarlo
   a tus espaldas.
 - Los tickets resueltos y cerrados no tienen caja de respuesta.
 
@@ -107,8 +108,35 @@ espera en la lista de disponibles.
 
 ### Pasos del flujo
 
-Un flujo publicado mueve el ticket, y sus pasos están descritos en
+El ticket sigue el flujo que su categoría tenía cuando fue creado, así que editar un flujo nunca
+cambia un ticket que ya está en curso. La tarjeta **Pasos** en la actividad del ticket lista todos
+los pasos, cuántos están completados y cuál espera ahora. Los pasos están descritos en
 [Administración](administration.md#flujos-de-trabajo).
+
+**Enviar a una mesa** le da el ticket a una mesa. Con **Autoasignación**, cualquier miembro de la
+mesa lo toma desde **Disponibles para tomar**; con **Por menor carga**, tkt lo asigna al miembro
+con menos tickets abiertos.
+
+**Pedir a una persona** espera al solicitante o al responsable. Quien tiene que responder ve la
+etiqueta **Es tu turno**, o **Tu mesa** cuando es una toma, y completa el paso en esa tarjeta:
+
+- Las instrucciones del paso aparecen arriba de los campos que pide, y la tarjeta **Pasos** nombra
+  el paso por ellas, así quien tiene que actuar lee qué se espera antes de responder.
+- Ahí aparecen los campos que pide el paso: texto corto, texto largo, una casilla o una opción de
+  una lista. Un campo obligatorio no puede quedar vacío. Completalos y elegí **Completar**.
+- Un paso con instrucciones y sin campos es una tarea: leé qué hay que hacer, hacelo y elegí
+  **Completar**.
+- Las respuestas quedan en el ticket, debajo del paso que las pidió.
+
+El resto ve a quién espera el paso: **Pendiente de <nombre>**, **Pendiente de quien reportó** y
+**Pendiente de ti** para quien puede actuar. Un paso que necesita un agente en un ticket que nadie
+tiene lo dice, en lugar de dejar el ticket trabado en silencio.
+
+Cuando se completa el último paso, el flujo termina como esté configurada su categoría: el ticket
+queda abierto, se marca como **Resuelto** o se **Cierra**. La tarjeta **Pasos** queda en el ticket
+como un resumen corto de solo lectura de la ejecución — qué era cada paso, quién lo completó y
+cuándo — sin los controles para completar; las respuestas siguen en la actividad. La propiedad
+**Mesa** conserva la última mesa que tomó el ticket.
 
 ## Notificaciones y preferencias
 

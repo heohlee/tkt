@@ -92,13 +92,15 @@ func (s *deskStore) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// All immutable versions matter, not just the current pointer: older versions
+// Every immutable version matters, not just the current pointer: older versions
 // can still be pinned by tickets. Decode with the domain parser rather than
 // matching JSON text (which could confuse IDs or instructional prose). Broken
 // stored JSON fails closed, without deleting a potentially referenced desk.
+//
+// Only workflow_versions is scanned: saving IS publishing (S3), so a saved-but-
+// never-versioned definition no longer exists anywhere.
 func workflowReferencesDesk(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT draft_json FROM category_workflows WHERE draft_json IS NOT NULL
-		UNION ALL SELECT steps_json FROM workflow_versions`)
+	rows, err := tx.QueryContext(ctx, `SELECT steps_json FROM workflow_versions`)
 	if err != nil {
 		return false, fmt.Errorf("sqlite: delete desk workflow references: %w", err)
 	}
@@ -200,6 +202,35 @@ func (s *deskStore) ListMembers(ctx context.Context, deskID int64) ([]domain.Use
 		return nil, fmt.Errorf("sqlite: list desk members: %w", err)
 	}
 	return users, nil
+}
+
+// ListActiveMemberCounts answers, in one read, how many members of each desk could
+// take a ticket routed to it. It reuses deskActiveAgentCount, the ONE desk
+// eligibility predicate the save gate and the catalog tree read, so a count shown
+// in a picker can never promise a desk the save gate then refuses. A desk with no
+// such member is absent from the map, which is what the picker renders as
+// "no members".
+func (s *deskStore) ListActiveMemberCounts(ctx context.Context) (map[int64]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT ds.id, `+deskActiveAgentCount+` FROM desks ds`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list desk member counts: %w", err)
+	}
+	defer rows.Close()
+	counts := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var members int
+		if err := rows.Scan(&id, &members); err != nil {
+			return nil, fmt.Errorf("sqlite: scan desk member count: %w", err)
+		}
+		if members > 0 {
+			counts[id] = members
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: desk member count rows: %w", err)
+	}
+	return counts, nil
 }
 
 func scanDesk(scan rowScanner) (*domain.Desk, error) {

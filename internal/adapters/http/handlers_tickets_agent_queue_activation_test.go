@@ -32,7 +32,7 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 		AssignToDesk: &domain.AssignToDeskStep{
 			DeskID: desk.ID, Strategy: domain.StrategyClaim,
 		},
-	}, {Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Continue"}}})
+	}, personStep("Continue")})
 	claimable, err := h.tickets.Create(t.Context(), *h.admin, application.CreateTicketInput{
 		Title: "Claim me now", CategoryID: cat.ID, Priority: domain.PriorityHigh,
 	})
@@ -63,7 +63,9 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 		`<tr class="queue-row" data-href="/tickets/` + strconv.FormatInt(mine.ID, 10) + `">`,
 		`class="queue-title queue-title-changed" href="/tickets/` + strconv.FormatInt(mine.ID, 10) + `">Assigned to Ava</a>`,
 		"Claim me now",
-		`>Current task:</span> handle<`,
+		// The current task reads as the person's own step, in the reader's language
+		// (L48): the internal step kind never reaches the queue.
+		`class="agent-task">Your step: handle</span>`,
 		"No desk assigned",
 		`class="queue-requester">Admin</span>`,
 		`class="badge new"`,

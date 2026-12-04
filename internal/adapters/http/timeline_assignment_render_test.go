@@ -146,33 +146,30 @@ func TestTimelineCompletionEventsSuppressDetailButAssignmentReasonShows(t *testi
 }
 
 // Issue #264 — a reopened (detached) ticket keeps its historical manual
-// solution but its pinned instruction is gone with the definition. The
-// completion event must still render as a manual event with its escaped
-// Solution block and its responsible person, and must NOT fabricate a Task
-// row it cannot honestly recover.
-func TestTimelineDetachedManualEventRendersSolutionWithoutInstruction(t *testing.T) {
+// completion row while the step that produced it (and its stored solution) are
+// gone with the definition (S4). The row must still render as a plain event with
+// its label and its responsible person, and must NOT fabricate a Task or
+// Solution row it cannot honestly recover.
+func TestTimelineDetachedManualEventRendersByItsLabel(t *testing.T) {
 	body := renderTimelineFragment(t, []application.TimelineItem{{
 		Event:          &domain.AuditEvent{Actor: "Admin", Action: domain.ActionWorkflowManualTask, CreatedAt: assignmentRenderT0},
 		Summary:        "completed the task",
+		Narrative:      "completed the task",
 		ActorLabel:     "Admin",
 		SuppressDetail: true,
-		StepSolution:   `<b>reseat</b> the cable`,
 	}})
 	for _, want := range []string{
-		`<article class="timeline-entry timeline-event timeline-manual">`,
+		`<article class="timeline-entry timeline-event">`,
 		`<div class="timeline-entry-head">`,
 		`<strong class="timeline-actor">Admin</strong> <span class="timeline-action">completed the task</span>`,
-		`<dt>Solution</dt>`,
-		`<dd>&lt;b&gt;reseat&lt;/b&gt; the cable</dd>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("detached manual event must render %q, got: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `<dt>Task</dt>`) {
-		t.Fatalf("a detached completion has no recoverable instruction and must not fabricate one: %s", body)
-	}
-	if strings.Contains(body, `<b>reseat</b>`) {
-		t.Fatalf("solution must render escaped, never as raw HTML: %s", body)
+	for _, gone := range []string{`<dt>Task</dt>`, `<dt>Solution</dt>`, "workflow-manual-details", "timeline-manual"} {
+		if strings.Contains(body, gone) {
+			t.Fatalf("a detached completion must fabricate no removed detail row, found %q: %s", gone, body)
+		}
 	}
 }

@@ -82,8 +82,10 @@ func agentQueueContext(ctx context.Context, db *sql.DB, ticketIDs []int64) (map[
 
 // resolveAgentQueueRow applies the read-model rules to one row's gathered
 // facts:
-//   - CurrentTask only for an ACTIVE run with a valid cursor and a resolvable
+//   - CurrentStepKind for an ACTIVE run with a valid cursor and a resolvable
 //     pinned step (parse failures fail closed, matching the run store);
+//   - CurrentTask only for that step being a person step; a claim step's task
+//     belongs to its desk, so the row states the kind instead;
 //   - Position only when that exact current step is assign_to_desk[claim] on
 //     a currently unassigned ticket;
 //   - DeskName for an assigned ticket from the latest surviving desk-bearing
@@ -100,6 +102,7 @@ func resolveAgentQueueRow(userID sql.NullInt64, status sql.NullString, cursor sq
 		i := int(cursor.Int64)
 		if i >= 0 && i < len(definition) {
 			step := definition[i]
+			row.CurrentStepKind = application.AgentStepKindOf(step)
 			row.CurrentTask = agentTaskText(step)
 			if !assigned && step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil && step.AssignToDesk.Strategy == domain.StrategyClaim {
 				if claimDesk.Valid {
@@ -117,39 +120,14 @@ func resolveAgentQueueRow(userID sql.NullInt64, status sql.NullString, cursor sq
 }
 
 // agentTaskText derives the queue row's current-task text from the resolved
-// pinned step, following the existing presentation conventions: a manual task
-// shows its pinned instruction verbatim, a form shows its pinned field
-// labels, and the claim/automatic steps show their operational label. An
-// unresolvable step yields "".
+// pinned step: the person step's OWN words (L48), never an internal kind or an
+// English operational label. It is one of the two language-neutral facts a row
+// carries; the sentence around it comes from the catalogue, so this package
+// states no copy and a Spanish instance reads Spanish.
+//
+// A step nobody has to answer yields "": a claim's task belongs to a desk,
+// which the row already carries as DeskName, and the automatic and ending steps
+// never wait for a person. An unresolvable step yields "" too.
 func agentTaskText(step domain.WorkflowStep) string {
-	switch step.Type {
-	case domain.StepManualTask:
-		if step.ManualTask == nil {
-			return ""
-		}
-		return step.ManualTask.Instructions
-	case domain.StepForm:
-		if step.Form == nil {
-			return ""
-		}
-		labels := make([]string, 0, len(step.Form.Fields))
-		for _, field := range step.Form.Fields {
-			labels = append(labels, field.Label)
-		}
-		return "Form: " + strings.Join(labels, ", ")
-	case domain.StepAssignToDesk:
-		if step.AssignToDesk == nil {
-			return ""
-		}
-		if step.AssignToDesk.Strategy == domain.StrategyClaim {
-			return "Waiting for claim"
-		}
-		return "Waiting for automatic desk assignment"
-	case domain.StepResolve:
-		return "Waiting for resolution"
-	case domain.StepClose:
-		return "Waiting for closure"
-	default:
-		return ""
-	}
+	return application.PersonStepTask(step)
 }

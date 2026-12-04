@@ -730,15 +730,15 @@ var keylessValidationErrorAllowlist = map[string]string{
 	"internal/adapters/sqlite/workflow_uow.go|create plan missing ticket":                  "store recheck: the caller always supplies a planned ticket",
 	"internal/adapters/sqlite/workflow_uow.go|assignment target must be an agent or above": "store recheck after the service already validated the assignment target",
 	"internal/application/catalog_service.go|category is required":                         "programming guard: no request hands UpdateCategoryFor a nil category",
-	"internal/application/workflow_runner.go|workflow definition is empty":                 "definition guard: a published workflow always has at least one step",
 	"internal/application/workflow_runner.go|assign_to_desk requires config":               "definition guard: publish rejects an assign_to_desk step without config",
 	"internal/application/workflow_runner.go|unknown strategy":                             "definition guard: publish rejects an unknown assignment strategy",
 	"internal/application/workflow_runner.go|form requires config":                         "definition guard: publish rejects a form step without fields",
-	"internal/application/workflow_runner.go|manual_task requires config":                  "definition guard: publish rejects a manual_task step without instructions",
 	"internal/application/workflow_runner.go|unknown step type %q":                         "definition guard: publish rejects an unknown step type",
 	"internal/application/workflow_runner.go|unknown form actor":                           "definition guard: publish rejects an unknown form actor",
 	"internal/application/workflow_runner.go|unknown terminal step type %q":                "definition guard: publish rejects an unknown terminal step type",
 	"internal/application/workflow_runner.go|unknown field kind":                           "definition guard: publish rejects an unknown form field kind",
+	"internal/application/workflow_runner.go|iss.Message":                                  "re-emits a domain finding that already carries its own catalogue Key (issueError)",
+	"internal/application/workflow_service.go|issues[0].Message":                           "re-emits a store finding that already carries its own catalogue Key",
 }
 
 // validationErrorSite is one ValidationError literal found in production source.

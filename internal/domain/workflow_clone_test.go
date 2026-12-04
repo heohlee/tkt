@@ -10,7 +10,7 @@ import (
 // allShapesDefinition builds a WorkflowDefinition touching every nested
 // pointer/slice shape of the closed union: an assign_to_desk step, a form step
 // with nested Fields (short_text with nil Options and single_select with
-// Options), a manual_task step, and a config-less terminal step.
+// Options), and an instructions-only form step.
 func allShapesDefinition() domain.WorkflowDefinition {
 	return domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 3, Strategy: domain.StrategyLeastLoaded}},
@@ -18,8 +18,7 @@ func allShapesDefinition() domain.WorkflowDefinition {
 			{Key: "reason", Label: "Reason", Kind: domain.FieldShortText, Required: true},
 			{Key: "priority", Label: "Priority", Kind: domain.FieldSingleSelect, Options: []string{"low", "high"}},
 		}}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Provision the server"}},
-		{Type: domain.StepResolve},
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorAssignee, Instructions: "Provision the server"}},
 	}
 }
 
@@ -36,7 +35,7 @@ func TestWorkflowDefinition_CloneDeepCopiesAllShapes(t *testing.T) {
 		t.Fatalf("Clone must preserve every value:\n got  %#v\n want %#v", cp, def)
 	}
 	// Pointer/slice identity: every nested shape must be a distinct allocation.
-	if &cp[0] == &def[0] || &cp[1] == &def[1] || &cp[2] == &def[2] || &cp[3] == &def[3] {
+	if &cp[0] == &def[0] || &cp[1] == &def[1] || &cp[2] == &def[2] {
 		t.Fatal("Clone must allocate a fresh step slice")
 	}
 	if cp[0].AssignToDesk == def[0].AssignToDesk {
@@ -51,8 +50,8 @@ func TestWorkflowDefinition_CloneDeepCopiesAllShapes(t *testing.T) {
 	if &cp[1].Form.Fields[1].Options[0] == &def[1].Form.Fields[1].Options[0] {
 		t.Fatal("Clone must deep-copy the nested Options slice")
 	}
-	if cp[2].ManualTask == def[2].ManualTask {
-		t.Fatal("Clone must deep-copy the ManualTask pointer")
+	if cp[2].Form == def[2].Form {
+		t.Fatal("Clone must deep-copy the instructions-only Form pointer")
 	}
 
 	// In-place mutation of EVERY shape in the clone must not leak into source.
@@ -180,10 +179,10 @@ func TestWorkflowDefinition_CanonicalEmptyFieldsNullHistorical(t *testing.T) {
 // mutateEveryShape mutates every nested shape of the union through the clone,
 // mirroring the application mutation regression's coverage.
 func mutateEveryShape(cp domain.WorkflowDefinition) {
-	cp[0].Type = domain.StepManualTask
+	cp[0].Type = domain.StepForm
 	cp[0].AssignToDesk.DeskID = 999
 	cp[0].AssignToDesk.Strategy = domain.StrategyClaim
-	cp[1].Type = domain.StepResolve
+	cp[1].Type = domain.StepAssignToDesk
 	cp[1].Form.Actor = domain.FormActorAssignee
 	cp[1].Form.Fields[0].Key = "hacked"
 	cp[1].Form.Fields[0].Label = "Hacked"
@@ -193,6 +192,5 @@ func mutateEveryShape(cp domain.WorkflowDefinition) {
 	cp[1].Form.Fields[1].Options[0] = "hacked"
 	cp[1].Form.Fields = append(cp[1].Form.Fields, domain.FormField{Key: "extra", Label: "Extra", Kind: domain.FieldShortText})
 	cp[2].Type = domain.StepAssignToDesk
-	cp[2].ManualTask.Instructions = "HACKED"
-	cp[3].Type = domain.StepClose
+	cp[2].Form.Instructions = "HACKED"
 }

@@ -73,13 +73,15 @@ when it is empty. A refused change keeps what you typed and says why. Deleting a
 confirmation and cannot be undone. **Needs attention** lists categories with no published
 workflow and categories whose published workflow can't run.
 
-**Desks** has its own screen: it lists every desk with its agents, the categories whose
-published workflow sends tickets to it and its open tickets, and its drawer creates, renames and
-staffs a desk. Desk members need the agent role or higher. A desk still referenced by a
-workflow or assignment history cannot be deleted.
+**Desks** has its own screen: it lists every desk with its agents, the categories whose workflow
+sends tickets to it and its open tickets, and its drawer creates, renames and staffs a desk.
+Desk members need the agent role or higher, so the drawer lists only active agents and admins and
+never offers a requester. To staff a desk with someone who is not one yet, change their role in
+**Users**; the desk screen never changes it for you. A desk still referenced by a workflow or
+assignment history cannot be deleted.
 
-Requesters only see folders that lead to a published category. A folder that holds a single
-folder and nothing else is skipped, and the full path is shown instead.
+Requesters only see folders that lead to a category that accepts tickets. A folder that holds a
+single folder and nothing else is skipped, and the full path is shown instead.
 
 Upgrading from a release with departments keeps every category where it was: each department
 becomes a folder and each desk a folder inside it, with the category in that folder. Folders
@@ -87,31 +89,55 @@ copied from the starting **General** department and desk are removed when nothin
 them.
 
 A category carries **Keywords for suggestions** for the local engine and **SLA** targets from
-the instance or its own. Its workflow must be published before it accepts tickets.
+the instance or its own. It accepts tickets once its workflow is saved: saving is what publishes
+the workflow new tickets run on.
 
 ## Workflows
 
-1. Open a category's **Configure workflow** and add its steps.
-2. **Save** keeps the draft; **Publish** makes it the version new tickets run on.
-3. Create a ticket in the category to confirm it runs the published step.
+1. Open a category's **Configure workflow** and add its steps: **Send to a desk** or
+   **Ask a person**.
+2. Choose what happens in **When the workflow ends**: **Leave open**, **Resolve the ticket**, or
+   **Close the ticket**.
+3. **Save**. Saving publishes it: new tickets run on it, the save bar reads
+   **Saved**, and the page header reads **Saved by** the person who saved it and when.
+4. Create a ticket in the category to confirm it runs the saved steps.
 
-- A draft never changes existing tickets: each ticket keeps the workflow version it was
-  created with.
-- Publishing validates the definition: at least one step, unique field keys, and at most one
-  ending, which must be the last step.
-- Publishing refuses a workflow that can never move a ticket, such as least loaded assignment
-  to a desk with no available agents. A workflow that only needs a person to assign the ticket
-  raises a warning instead.
-- **Reuse a workflow** copies a published workflow from another category into the draft without
-  publishing it.
+- There is no draft. tkt versions every save underneath, and the builder never shows a version
+  number: the operator only reads **Saved**. Each ticket keeps the steps it was created with, so
+  an edit never changes a ticket already running.
+- A save carries the version it was based on underneath. When someone else saved first, tkt
+  refuses the save, keeps the edit on screen and shows **Someone else saved this workflow while
+  you were editing.** with the latest workflow instead of overwriting it.
+- Every validation finding blocks saving, and the save bar counts them (**1 problem blocks
+  saving**). While a finding is on the page, **Save** stays unavailable: the answer would repeat
+  the same page. Editing the step that owns the finding clears it and enables **Save** again, so a
+  refused save is always one edit away from being retried. Each finding is shown on the step it
+  belongs to, or on the page when it does not belong to one step, such as a workflow with no
+  steps: a person step with neither instructions nor a field, a send-to-desk step with no desk, a
+  desk with no active members, two fields with the same key, and a single select with fewer than
+  two options.
+- A **Send to a desk** step states each desk's active member count in its picker, and marks a
+  desk with none as **no members**, so an unstaffed desk is visible before a save is refused for
+  routing to it.
+- Reorder steps by dragging a card by its handle (⋮⋮), by pressing Alt+ArrowUp or
+  Alt+ArrowDown on a focused step, or with the card's **Move step N up** and **Move step N down**
+  buttons.
+- **Reuse a workflow** copies another category's steps here and saves them; it replaces this
+  category's workflow.
+- Editing without saving makes the save bar read **Unsaved changes**.
+  **Discard changes** returns to the last saved workflow, and leaving the page with unsaved edits
+  asks **Leave without saving?** with **Stay** and **Discard changes**.
+- The builder needs JavaScript: it edits the whole definition in the page and saves it in one
+  request.
 
 | Step | What it does |
 | --- | --- |
-| **Send to a desk** | Routes the ticket to a desk. With **Claim**, desk members take it themselves. With **Least loaded**, tkt assigns it to the active member with the fewest open tickets. |
-| **Ask for information** | Asks the requester or the assignee for short text, long text, a checkbox, or one choice from a list, each optionally required. |
-| **Give the agent a task** | Gives the assignee instructions to carry out and mark done. |
-| **Mark the ticket resolved** | Ends the workflow by resolving it. Runs automatically. |
-| **Close the ticket** | Ends the workflow by closing it. Runs automatically. |
+| **Send to a desk** | Routes the ticket to a desk. With **Claim**, any active member of the desk takes it from their claimable queue. With **Least loaded**, tkt assigns it to the active member with the fewest open tickets. |
+| **Ask a person** | Asks the **Requester** or the **Assignee** for **Instructions** and/or fields of four kinds: **Short text**, **Long text**, **Checkbox**, and **Single select**. Each field is optionally **Required**, and a single select answers from its **Options**, one per line. A step with instructions and no fields is a task: the person does it and marks it complete. |
+
+Upgrading to this version deletes existing workflows and their in-flight runs (migration 0049):
+every category starts with no workflow, so configure and save each one before it accepts tickets
+again. Timeline entries written by the removed manual tasks keep only their title.
 
 ## Service level agreements
 

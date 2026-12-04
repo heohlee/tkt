@@ -144,10 +144,10 @@ func TestViews_FormEventBindsByExactStepIndex(t *testing.T) {
 // values, or instructions are fabricated when context is absent or mismatched.
 func TestViews_MissingOrIncompatibleContextDegradesToSummary(t *testing.T) {
 	f := seedStepTimelineFixture(t)
-	// Index 3 has NO stored answers row; index 4 resolves to a MANUAL step but
-	// the event claims a requester form (incompatible).
+	// Index 3 has NO stored answers row; index 4 resolves an ASSIGNEE form but the
+	// event claims a requester form (incompatible).
 	f.responses.missing[3] = true
-	f.responses.byIndex[4] = &application.WorkflowStepContext{Kind: "manual", Instruction: "Rack it"}
+	f.responses.byIndex[4] = &application.WorkflowStepContext{Kind: "form", FormActor: domain.FormActorAssignee}
 	f.responses.byIndex[5] = &application.WorkflowStepContext{
 		Kind: "form", FormActor: domain.FormActorAssignee,
 		Fields: []application.WorkflowResponseField{{Label: "Work done", Value: "x"}},
@@ -159,22 +159,9 @@ func TestViews_MissingOrIncompatibleContextDegradesToSummary(t *testing.T) {
 	items := f.view(t).Timeline
 	for i, wantSummary := range []string{"Completed task", "Submitted request details", "Submitted request details"} {
 		item := items[i]
-		if item.Summary != wantSummary || item.StepFields != nil || item.StepInstruction != "" {
-			t.Errorf("degraded item %d = summary %q fields %v instruction %q, want bare %q", i, item.Summary, item.StepFields, item.StepInstruction, wantSummary)
+		if item.Summary != wantSummary || item.StepFields != nil {
+			t.Errorf("degraded item %d = summary %q fields %v, want bare %q", i, item.Summary, item.StepFields, wantSummary)
 		}
-	}
-}
-
-// TestViews_ManualEventRendersPinnedInstruction proves a manual completion item
-// carries its contextual pinned instruction joined by the exact index.
-func TestViews_ManualEventRendersPinnedInstruction(t *testing.T) {
-	f := seedStepTimelineFixture(t)
-	f.responses.byIndex[1] = &application.WorkflowStepContext{Kind: "manual", Instruction: "Rack the server"}
-	f.append(t, domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowManualTask, StepIndex: ptr(1)})
-
-	item := singleItem(t, f.view(t).Timeline)
-	if item.StepInstruction != "Rack the server" {
-		t.Errorf("StepInstruction = %q, want the pinned instruction", item.StepInstruction)
 	}
 }
 
@@ -186,7 +173,7 @@ func TestViews_LegacyNullIndexStaysCompletedStep(t *testing.T) {
 	f.append(t, domain.AuditEvent{Actor: "Legacy", Action: domain.ActionWorkflowStep, Note: &note})
 
 	item := singleItem(t, f.view(t).Timeline)
-	if item.Summary != "Completed step" || item.StepFields != nil || item.StepInstruction != "" {
+	if item.Summary != "Completed step" || item.StepFields != nil {
 		t.Errorf("legacy event = %+v, want bare Completed step", item)
 	}
 	if !item.SuppressDetail {

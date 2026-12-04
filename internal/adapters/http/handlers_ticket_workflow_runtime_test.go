@@ -104,7 +104,7 @@ func TestTicketWorkflowRuntime_CreateUnavailableCategory422Exact(t *testing.T) {
 // registered yet, so every sub-case 404s.
 func TestTicketWorkflowRuntime_CompletionPositionConflict422(t *testing.T) {
 	h := newHarness(t)
-	// Bugs has a published manual_task run: active at cursor 0, one step.
+	// Bugs has a published person-step run: active at cursor 0, one step.
 	tkt := h.seedTicket(t, "position conflict", nil)
 	id := strconv.FormatInt(tkt.ID, 10)
 
@@ -182,31 +182,31 @@ func TestTicketWorkflowRuntime_CompletionFormPositionalAnswers(t *testing.T) {
 	mustHaveCompletionRoute(t, bad, http.StatusUnprocessableEntity, "unknown position rejected before write")
 }
 
-// TestTicketWorkflowRuntime_CompletionManualNoMetadata proves a manual_task
-// completion posts no completion metadata (no answers, no assignee) — the
+// TestTicketWorkflowRuntime_CompletionPersonStepNoMetadata proves a person step
+// with no fields posts no completion metadata (no answers, no assignee) — the
 // current assignee simply marks the step done. RED: no route, so it 404s.
-func TestTicketWorkflowRuntime_CompletionManualNoMetadata(t *testing.T) {
+func TestTicketWorkflowRuntime_CompletionPersonStepNoMetadata(t *testing.T) {
 	h := newHarness(t)
-	// Bugs is simpleManualDef: a manual_task is the pinned current step. The
+	// Bugs is simplePersonStepDef: a person step is the pinned current step. The
 	// actor must be the current assignee to complete it (persisted actor
 	// predicate); seed the ticket assigned to the harness admin through the
 	// audited Assign service path (Amendment 2: creation is unassigned-only).
 	adminID := h.admin.ID
-	tkt := h.seedTicket(t, "manual step", nil)
+	tkt := h.seedTicket(t, "person step", nil)
 	h.assignTicket(t, tkt.ID, adminID)
 	id := strconv.FormatInt(tkt.ID, 10)
 
-	// Empty form: manual completion intentionally posts no metadata fields.
+	// Empty form: a field-less person step intentionally posts no metadata.
 	rec := h.postForm(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{}, false)
-	mustHaveCompletionRoute(t, rec, http.StatusOK, "manual_task completion posts no metadata")
+	mustHaveCompletionRoute(t, rec, http.StatusOK, "a field-less person step posts no metadata")
 
-	// A forged answer must never be accepted as manual metadata.
+	// A forged answer must never be accepted as metadata of a field-less step.
 	forged := h.postForm(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{"answer_0": {"nope"}}, false)
-	mustHaveCompletionRoute(t, forged, http.StatusUnprocessableEntity, "manual_task ignores forged metadata")
+	mustHaveCompletionRoute(t, forged, http.StatusUnprocessableEntity, "a field-less person step ignores forged metadata")
 }
 
 // TestCompleteWorkflow_CarriesNoSaveFeedback pins issue #234's placement rule
-// for the ticket-detail completion path (the manual/form completion and the
+// for the ticket-detail completion path (the step completion and the
 // sidebar claim): the response re-renders #ticket-detail in place, so the
 // re-rendered fragment is the confirmation and the response must carry neither
 // the HTMX save-feedback header nor the native in-response toast. Each case
@@ -258,14 +258,21 @@ func TestCompleteWorkflow_CarriesNoSaveFeedback(t *testing.T) {
 }
 
 // assertCompletedInPlace proves the completed step is visible in the
-// re-rendered detail: the pending checklist is gone and the timeline carries
-// the completion entry.
+// re-rendered detail: the checklist stays in place as the read-only summary of
+// the finished run (T7, S8) with no control left on it, and the timeline
+// carries the completion entry.
 func assertCompletedInPlace(t *testing.T, body string) {
 	t.Helper()
-	if strings.Contains(body, `id="workflow-pending"`) {
-		t.Errorf("completed response must drop the pending checklist in place, got: %.500s", body)
+	if !strings.Contains(body, `id="workflow-pending"`) {
+		t.Errorf("completed response must keep the steps summary in place, got: %.500s", body)
 	}
-	if !strings.Contains(body, "completed the task") {
+	if !strings.Contains(body, "workflow-pending-finished") {
+		t.Errorf("completed response must render the finished steps summary, got: %.500s", body)
+	}
+	if strings.Contains(body, `/workflow/steps/`) {
+		t.Errorf("the finished summary must carry no completion control, got: %.700s", body)
+	}
+	if !strings.Contains(body, "submitted work details") {
 		t.Errorf("completed response must show the completion entry in place, got: %.500s", body)
 	}
 }
@@ -307,9 +314,7 @@ func TestTicketWorkflowRuntime_ChecklistInsideTimelineForActiveRun(t *testing.T)
 		`style="width:0%"`,
 		`class="workflow-checklist-step is-current"`,
 		`class="workflow-checklist-name">handle</span>`,
-		`Assigned to Admin · you`,
 		`action="/tickets/` + id + `/workflow/steps/1/complete"`,
-		`Solution (optional)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("checklist missing %q: %.700s", want, body)
@@ -336,26 +341,25 @@ func TestTicketWorkflowRuntime_ChecklistDoneCurrentAndPendingRows(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Do the work"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Call the requester"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "File the report"}},
-		{Type: domain.StepResolve},
-	})
+	// The checklist renders the AUTHORED steps: the ending is a version setting
+	// (S5), not a step, so it has no row.
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		personStep("Do the work"),
+		personStep("Call the requester"),
+		personStep("File the report"),
+	}, domain.OnFinishResolve)
 	tkt := h.seedTicket(t, "checklist progress", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 	h.assignTicket(t, tkt.ID, h.admin.ID)
 	id := strconv.FormatInt(tkt.ID, 10)
 
 	body := h.get(t, "/tickets/"+id, false).Body.String()
 	for _, want := range []string{
-		`<span class="workflow-checklist-count">0 of 4 done</span>`,
+		`<span class="workflow-checklist-count">0 of 3 done</span>`,
 		`aria-valuenow="0"`,
 		`<span class="workflow-checklist-name">Do the work</span>`,
 		`<span class="workflow-checklist-name">Call the requester</span>`,
 		`<span class="workflow-checklist-name">File the report</span>`,
-		`<span class="workflow-checklist-name">The ticket is marked resolved</span>`,
 		`>Waiting on the step before it</span>`,
-		`>Runs on its own</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("fresh checklist missing %q: %.800s", want, body)
@@ -368,19 +372,16 @@ func TestTicketWorkflowRuntime_ChecklistDoneCurrentAndPendingRows(t *testing.T) 
 	}
 	body = rec.Body.String()
 	for _, want := range []string{
-		`<span class="workflow-checklist-count">1 of 4 done</span>`,
+		`<span class="workflow-checklist-count">1 of 3 done</span>`,
 		`aria-valuenow="1"`,
-		`style="width:25%"`,
 		`class="workflow-checklist-step is-done"`,
 		`<span class="workflow-checklist-glyph" aria-hidden="true">✓</span>`,
 		`class="workflow-checklist-meta">Admin · <time`,
 		`class="workflow-checklist-step is-current"`,
 		`<span class="workflow-checklist-name">Call the requester</span>`,
-		`Assigned to Admin · you`,
 		`action="/tickets/` + id + `/workflow/steps/2/complete"`,
 		`class="workflow-checklist-step is-next"`,
 		`>Waiting on the step before it</span>`,
-		`>Runs on its own</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("post-completion checklist missing %q: %.900s", want, body)
@@ -412,7 +413,7 @@ func TestTicketWorkflowRuntime_ChecklistAutomaticCompletionOmitsActor(t *testing
 	}
 	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyLeastLoaded}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Handle the ticket"}},
+		personStep("Handle the ticket"),
 	})
 	tkt := h.seedTicket(t, "checklist automatic", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 
@@ -429,6 +430,102 @@ func TestTicketWorkflowRuntime_ChecklistAutomaticCompletionOmitsActor(t *testing
 	}
 	if text := stripTags(body); strings.Contains(text, "workflow") {
 		t.Errorf("automatic checklist copy must not contain workflow terminology: %s", text)
+	}
+}
+
+// TestTicketWorkflowRuntime_PersonStepShowsItsInstructions locks L48 item 1
+// (S4): a person step's instructions ARE the task, so the Steps card names the
+// step by them (first line, trimmed) even when the step also asks for fields,
+// and the form that asks for those fields shows the whole text above them. The
+// canned "answers the form" label survives only for a step with no
+// instructions. It covers the requester's view, the assignee's view and the
+// finished summary.
+func TestTicketWorkflowRuntime_PersonStepShowsItsInstructions(t *testing.T) {
+	h := newHarness(t)
+	cat, err := h.categories.Create(t.Context(), "InstructionsOnTheTicket")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	// Two person steps, each with instructions AND a field: the case the canned
+	// label used to hide.
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:        domain.FormActorRequester,
+			Instructions: "Upload the signed contract\nand the annex",
+			Fields:       []domain.FormField{{Key: "contract", Label: "Contract file", Kind: domain.FieldShortText, Required: true}},
+		}},
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:        domain.FormActorAssignee,
+			Instructions: "Verify the signature",
+			Fields:       []domain.FormField{{Key: "notes", Label: "Notes", Kind: domain.FieldLongText}},
+		}},
+	}, domain.OnFinishResolve)
+
+	// The harness admin creates the ticket, so they are its requester: the first
+	// step is theirs and its form renders for them.
+	tkt := h.seedTicket(t, "instructions on the ticket", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	path := "/tickets/" + itoa(tkt.ID)
+
+	requester := h.get(t, path, false).Body.String()
+	for _, want := range []string{
+		`<span class="workflow-checklist-name">Upload the signed contract</span>`,
+		`<p class="workflow-pending-instructions">Upload the signed contract
+and the annex</p>`,
+		`<label for="answer_0">Contract file</label>`,
+		`<span class="workflow-checklist-name">Verify the signature</span>`,
+	} {
+		if !strings.Contains(requester, want) {
+			t.Errorf("requester view missing %q: %.900s", want, requester)
+		}
+	}
+	for _, canned := range []string{"The requester answers the form", "The agent answers the form"} {
+		if strings.Contains(requester, canned) {
+			t.Errorf("a step with instructions must not read the canned %q: %.600s", canned, requester)
+		}
+	}
+	if strings.Index(requester, "workflow-pending-instructions") > strings.Index(requester, `for="answer_0"`) {
+		t.Error("the instructions must render ABOVE the fields they introduce")
+	}
+
+	// The requester answers, then the run asks the assignee: the same naming and
+	// the same instructions above that step's field.
+	if rec := h.postForm(t, path+"/workflow/steps/1/complete", url.Values{"answer_0": {"signed.pdf"}}, false); rec.Code != http.StatusOK {
+		t.Fatalf("requester completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	assignee := h.createUser(t, "Step Owner", "step-owner@tkt.test", "s3cret-pass-12")
+	h.assignTicket(t, tkt.ID, assignee.ID)
+	assigneeView := h.getAs(t, path, h.sessionFor(t, assignee.ID)).Body.String()
+	for _, want := range []string{
+		`<span class="workflow-checklist-name">Verify the signature</span>`,
+		`<p class="workflow-pending-instructions">Verify the signature</p>`,
+		`<label for="answer_0">Notes</label>`,
+	} {
+		if !strings.Contains(assigneeView, want) {
+			t.Errorf("assignee view missing %q: %.900s", want, assigneeView)
+		}
+	}
+	for _, canned := range []string{"The requester answers the form", "The agent answers the form"} {
+		if strings.Contains(assigneeView, canned) {
+			t.Errorf("the assignee's step must not read the canned %q: %.600s", canned, assigneeView)
+		}
+	}
+
+	// The last step ends the run: the finished summary keeps the same names, so
+	// the record on the ticket still says what each step was called.
+	if rec := h.postFormAs(t, path+"/workflow/steps/2/complete", url.Values{"answer_0": {"looks right"}}, h.sessionFor(t, assignee.ID)); rec.Code != http.StatusOK {
+		t.Fatalf("assignee completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	finished := h.get(t, path, false).Body.String()
+	if !strings.Contains(finished, "workflow-pending-finished") {
+		t.Fatalf("the finished run must keep its summary: %.600s", finished)
+	}
+	for _, want := range []string{
+		`<span class="workflow-checklist-name">Upload the signed contract</span>`,
+		`<span class="workflow-checklist-name">Verify the signature</span>`,
+	} {
+		if !strings.Contains(finished, want) {
+			t.Errorf("finished summary missing %q: %.900s", want, finished)
+		}
 	}
 }
 
@@ -474,126 +571,22 @@ func TestTicketWorkflowRuntime_LegacyUnpinnedReadableNoVersionExposure(t *testin
 	}
 }
 
-// countSolutions returns the ticket_manual_solutions row count for a ticket
-// (Amendment 2 transport probes).
-func countSolutions(t *testing.T, h *harness, ticketID int64) int64 {
+// pendingPersonStepFixture seeds a requester's ticket sitting on a person step
+// with the given pinned instruction, assigned to the harness admin so the step
+// is the admin's to complete.
+func pendingPersonStepFixture(t *testing.T, h *harness, instruction string) (*domain.Ticket, *domain.User) {
 	t.Helper()
-	return scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM ticket_manual_solutions WHERE ticket_id=?", ticketID)
-}
-
-// TestCompleteWorkflow_SolutionBound proves the Amendment 2 solution transport:
-// completeWorkflow extracts the OPTIONAL solution field, trims surrounding
-// whitespace, treats whitespace-only as absent, and rejects a trimmed value
-// above 2,000 characters with a typed ValidationError{Field: "solution"} → 422
-// BEFORE planning (zero writes). Forged answer_*/assignee_id/user_id keys keep
-// their existing rejections; a non-manual step receiving a non-empty solution
-// is a plan contradiction rejected with zero writes.
-func TestCompleteWorkflow_SolutionBound(t *testing.T) {
-	t.Run("2001 chars rejected 422 before planning, zero writes", func(t *testing.T) {
-		h := newHarness(t)
-		tkt := h.seedTicket(t, "bound reject", nil)
-		h.assignTicket(t, tkt.ID, h.admin.ID)
-		id := strconv.FormatInt(tkt.ID, 10)
-
-		rec := h.postForm(t, "/tickets/"+id+"/workflow/steps/1/complete",
-			url.Values{"solution": {strings.Repeat("a", 2001)}}, false)
-		mustHaveCompletionRoute(t, rec, http.StatusUnprocessableEntity, "oversized solution must be a typed 422")
-		if !strings.Contains(rec.Body.String(), domain.ErrMsgSolutionTooLong) {
-			t.Errorf("422 must carry %q, got: %.400s", domain.ErrMsgSolutionTooLong, rec.Body.String())
-		}
-		assertNoWorkflowWrites(t, h, tkt.ID)
-		if n := countSolutions(t, h, tkt.ID); n != 0 {
-			t.Errorf("solution rows = %d, want 0 (rejection must not persist)", n)
-		}
-	})
-
-	t.Run("exactly 2000 chars completes and stores the trimmed value", func(t *testing.T) {
-		h := newHarness(t)
-		tkt := h.seedTicket(t, "boundary accept", nil)
-		h.assignTicket(t, tkt.ID, h.admin.ID)
-		id := strconv.FormatInt(tkt.ID, 10)
-
-		rec := h.postForm(t, "/tickets/"+id+"/workflow/steps/1/complete",
-			url.Values{"solution": {"  " + strings.Repeat("a", 2000) + "  "}}, false)
-		mustHaveCompletionRoute(t, rec, http.StatusOK, "2000-char trimmed solution is accepted")
-		if n := countSolutions(t, h, tkt.ID); n != 1 {
-			t.Fatalf("solution rows = %d, want 1", n)
-		}
-		if got := scanOneString(t, h.rawDB(t), "SELECT solution FROM ticket_manual_solutions WHERE ticket_id=?", tkt.ID); got != strings.Repeat("a", 2000) {
-			t.Errorf("stored solution must be the trimmed value, got len %d", len(got))
-		}
-	})
-
-	t.Run("whitespace-only means absent and stores nothing", func(t *testing.T) {
-		h := newHarness(t)
-		tkt := h.seedTicket(t, "whitespace only", nil)
-		h.assignTicket(t, tkt.ID, h.admin.ID)
-		id := strconv.FormatInt(tkt.ID, 10)
-
-		rec := h.postForm(t, "/tickets/"+id+"/workflow/steps/1/complete",
-			url.Values{"solution": {"   \n\t  "}}, false)
-		mustHaveCompletionRoute(t, rec, http.StatusOK, "whitespace-only solution completes normally")
-		if n := countSolutions(t, h, tkt.ID); n != 0 {
-			t.Errorf("solution rows = %d, want 0 (whitespace-only is absent)", n)
-		}
-	})
-
-	t.Run("claim completion carrying a solution is a plan contradiction", func(t *testing.T) {
-		h := newHarness(t)
-		desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
-		if err != nil {
-			t.Fatalf("create desk: %v", err)
-		}
-		cat, err := h.categories.Create(t.Context(), "ClaimSolution")
-		if err != nil {
-			t.Fatalf("create category: %v", err)
-		}
-		h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{{
-			Type:         domain.StepAssignToDesk,
-			AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim},
-		}})
-		tkt := h.seedTicket(t, "claim with solution", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
-		h.staff(t, desk.ID)
-
-		rec := h.postForm(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10)+"/workflow/steps/1/complete",
-			url.Values{"reason": {"i take it"}, "solution": {"rack"}}, false)
-		mustHaveCompletionRoute(t, rec, http.StatusUnprocessableEntity, "non-manual step must not accept a solution")
-		assertNoWorkflowWrites(t, h, tkt.ID)
-	})
-
-	t.Run("forged assignee key on manual completion keeps its rejection", func(t *testing.T) {
-		h := newHarness(t)
-		tkt := h.seedTicket(t, "forged assignee", nil)
-		h.assignTicket(t, tkt.ID, h.admin.ID)
-
-		rec := h.postForm(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10)+"/workflow/steps/1/complete",
-			url.Values{"assignee_id": {"9999"}, "solution": {"rack"}}, false)
-		mustHaveCompletionRoute(t, rec, http.StatusUnprocessableEntity, "manual_task ignores forged metadata")
-		assertNoWorkflowWrites(t, h, tkt.ID)
-	})
-}
-
-// pendingManualFixture publishes a single manual_task step whose pinned
-// instruction carries markup-sensitive text and seeds a ticket whose REQUESTER
-// is a plain user-role user (readable in ScopeOwned) assigned to the harness
-// admin through the audited Assign path (Amendment 2 creation is
-// unassigned-only). Returns the ticket and its requester.
-func pendingManualFixture(t *testing.T, h *harness, instruction string) (*domain.Ticket, *domain.User) {
-	t.Helper()
-	cat, err := h.categories.Create(t.Context(), "PendingManual")
+	cat, err := h.categories.Create(t.Context(), "PendingPersonStep")
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{{
-		Type:       domain.StepManualTask,
-		ManualTask: &domain.ManualTaskStep{Instructions: instruction},
-	}})
+	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep(instruction)})
 	requester := seedUserRole(t, h.store, "Pending Rita", "pending-rita@tkt.test", domain.RoleUser)
 	tkt, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
-		Title: "pending manual presentation", Description: "d", CategoryID: cat.ID, Priority: domain.PriorityMedium,
+		Title: "pending person-step presentation", Description: "d", CategoryID: cat.ID, Priority: domain.PriorityMedium,
 	})
 	if err != nil {
-		t.Fatalf("seed pending manual ticket: %v", err)
+		t.Fatalf("seed pending person-step ticket: %v", err)
 	}
 	h.assignTicket(t, tkt.ID, h.admin.ID)
 	return tkt, requester
@@ -602,15 +595,15 @@ func pendingManualFixture(t *testing.T, h *harness, instruction string) (*domain
 // TestWorkflowChecklist_Presentation locks the checklist contract (issue #245):
 // each current row leads with the step's PINNED instruction verbatim and
 // escaped, uses no ordered-list numbering, never renders the generic `Mark the
-// current task as complete.` copy, offers the optional solution textarea on
-// manual tasks, and keeps GET rendering strictly read-only.
+// current task as complete.` copy, offers no answer input on a field-less person
+// step, and keeps GET rendering strictly read-only.
 func TestWorkflowChecklist_Presentation(t *testing.T) {
 	const pinnedInstruction = `Rack & stack <b>carefully</b> — check cables`
 	const genericCopy = "Mark the current task as complete."
 
-	t.Run("manual task leads with escaped pinned instruction and optional solution", func(t *testing.T) {
+	t.Run("person step leads with its escaped pinned instruction", func(t *testing.T) {
 		h := newHarness(t)
-		tkt, _ := pendingManualFixture(t, h, pinnedInstruction)
+		tkt, _ := pendingPersonStepFixture(t, h, pinnedInstruction)
 
 		before := auditCount(t, h, tkt.ID)
 		rec := h.get(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10), false)
@@ -638,11 +631,15 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 			t.Errorf("generic copy %q must never render: %.600s", genericCopy, body)
 		}
 
-		// Optional solution textarea labeled for the assignee + unchanged
-		// role-gated submit control.
-		for _, want := range []string{`name="solution"`, `Solution (optional)`, `>Complete</button>`} {
-			if !strings.Contains(body, want) {
-				t.Errorf("manual pending card must render %q, got: %.600s", want, body)
+		// An instructions-only person step asks for nothing: the card renders the
+		// role-gated submit control and NO answer inputs at all (S4: the person
+		// step is one step type, and the legacy solution field is gone).
+		if !strings.Contains(body, `>Complete</button>`) {
+			t.Errorf("person pending card must render the submit control, got: %.600s", body)
+		}
+		for _, unwanted := range []string{`name="solution"`, `Solution (optional)`, `name="answer_0"`} {
+			if strings.Contains(body, unwanted) {
+				t.Errorf("instructions-only card must not render %q, got: %.600s", unwanted, body)
 			}
 		}
 
@@ -650,9 +647,6 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 		// audits, no solutions.
 		if after := auditCount(t, h, tkt.ID); after != before {
 			t.Errorf("GET appended audit rows: before=%d after=%d", before, after)
-		}
-		if n := countSolutions(t, h, tkt.ID); n != 0 {
-			t.Errorf("GET persisted solution rows = %d, want 0", n)
 		}
 		if cur := scanOneInt(t, h.rawDB(t), "SELECT current_step_index FROM ticket_workflow_runs WHERE ticket_id=?", tkt.ID); cur != 0 {
 			t.Errorf("GET moved the run cursor to %d, want 0", cur)
@@ -665,10 +659,7 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create category: %v", err)
 		}
-		h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{{
-			Type:       domain.StepManualTask,
-			ManualTask: &domain.ManualTaskStep{Instructions: "Rack & stack"},
-		}})
+		h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep("Rack & stack")})
 		requester := seedUserRole(t, h.store, "Pending Nora", "pending-nora@tkt.test", domain.RoleUser)
 		tkt, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
 			Title: "pending unassigned presentation", Description: "d", CategoryID: cat.ID, Priority: domain.PriorityMedium,
@@ -676,8 +667,8 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed pending unassigned ticket: %v", err)
 		}
-		// Creation is unassigned-only and this workflow's first step is a
-		// manual_task, so no step ever assigns anyone.
+		// Creation is unassigned-only and this workflow's first step is a person
+		// step, so no step ever assigns anyone.
 		sess := seedSession(t, h.store, requester.ID)
 
 		// The requester (issue #334 S1) reads their own true state — the
@@ -726,7 +717,7 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 
 	t.Run("instruction comes from the pinned snapshot not the live draft", func(t *testing.T) {
 		h := newHarness(t)
-		tkt, _ := pendingManualFixture(t, h, pinnedInstruction)
+		tkt, _ := pendingPersonStepFixture(t, h, pinnedInstruction)
 
 		// Publish a NEWER version with different instructions while the run
 		// stays pinned to the original; the pending card must keep showing
@@ -741,10 +732,7 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 				catID = c.ID
 			}
 		}
-		h.publishWorkflow(t, catID, domain.WorkflowDefinition{{
-			Type:       domain.StepManualTask,
-			ManualTask: &domain.ManualTaskStep{Instructions: "NEW DRAFT INSTRUCTIONS"},
-		}})
+		h.publishWorkflow(t, catID, domain.WorkflowDefinition{personStep("NEW DRAFT INSTRUCTIONS")})
 
 		body := h.get(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10), false).Body.String()
 		if !strings.Contains(body, "Rack &amp; stack") {
@@ -757,7 +745,7 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 
 	t.Run("non-assignee sees no actionable control or solution textarea", func(t *testing.T) {
 		h := newHarness(t)
-		tkt, requester := pendingManualFixture(t, h, pinnedInstruction)
+		tkt, requester := pendingPersonStepFixture(t, h, pinnedInstruction)
 		// The REQUESTER can read the ticket (ScopeOwned) but is not the
 		// current assignee, so no completion control may render.
 		sess := seedSession(t, h.store, requester.ID)
@@ -847,4 +835,291 @@ func TestWorkflowChecklist_Presentation(t *testing.T) {
 func auditCount(t *testing.T, h *harness, ticketID int64) int64 {
 	t.Helper()
 	return scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM audit_events WHERE ticket_id=?", ticketID)
+}
+
+// TestTicketWorkflow_RequiredAnswerErrorNamesTheLabel proves the 422 body of a
+// completion that leaves a required answer empty names the operator's field by
+// its LABEL and the STEP they are on (L24). The field sits at position 0 inside
+// the SECOND step, so the old field-indexed sentence ("Step 1: field_0 is
+// required") is not confusable with the expected one, and the internal key never
+// reaches the operator.
+func TestTicketWorkflow_RequiredAnswerErrorNamesTheLabel(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Required label detail")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:  domain.FormActorRequester,
+			Fields: []domain.FormField{{Key: "topic", Label: "Topic", Kind: domain.FieldShortText}},
+		}},
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:  domain.FormActorRequester,
+			Fields: []domain.FormField{{Key: "field_0", Label: "Short summary", Kind: domain.FieldShortText, Required: true}},
+		}},
+	})
+	requester := seedUserRole(t, h.store, "Requester Lía", "lia@tkt.test", domain.RoleUser)
+	ticket, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
+		Title: "required label", Description: "d", CategoryID: category.ID, Priority: domain.PriorityMedium,
+	})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+	id := strconv.FormatInt(ticket.ID, 10)
+	session := h.sessionFor(t, requester.ID)
+
+	first := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{"answer_0": {"printer"}}, session)
+	if first.Code != http.StatusOK {
+		t.Fatalf("step 1 completion = %d, want 200 (body %.300s)", first.Code, first.Body.String())
+	}
+
+	rec := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/2/complete", url.Values{}, session)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("missing required answer = %d, want 422 (body %.300s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "Step 2: Short summary is required") {
+		t.Errorf("the 422 must name the field label and the step, got: %.1200s", body)
+	}
+	for _, gone := range []string{"field_0 is required", "Step 1: Short summary"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the 422 must not render %q, got: %.1200s", gone, body)
+		}
+	}
+}
+
+// TestTicketWorkflow_CompletedRunKeepsStepSummaryAndLastDesk (T7, S8): when the
+// run ends, the Steps card must not vanish with it. The ticket keeps a compact,
+// read-only record of the steps that ran — what each step was, who completed it
+// and when, with the answers already in the timeline — and the Desk property
+// keeps the desk that handled the ticket instead of falling back to "—".
+func TestTicketWorkflow_CompletedRunKeepsStepSummaryAndLastDesk(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Completed summary")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}},
+		personStep("Rack the switch"),
+	}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "completed summary", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	path := "/tickets/" + itoa(tkt.ID) + "/workflow/steps/"
+
+	// The claim moves the ticket to the acting administrator, who then completes
+	// the person step: the last authored step ends the run and resolves it.
+	if rec := h.postForm(t, path+"1/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("claim completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if rec := h.postForm(t, path+"2/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("person completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	rec := h.get(t, "/tickets/"+itoa(tkt.ID), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+
+	// The summary renders as its own compact, read-only state of the same card.
+	if !strings.Contains(body, `class="timeline-entry workflow-pending workflow-pending-finished"`) {
+		t.Errorf("the completed run must keep a read-only steps summary, got: %.2000s", body)
+	}
+	for _, want := range []string{
+		`workflow-checklist-count">2 of 2 done</span>`,
+		`<span class="workflow-checklist-name">A member of Network takes it</span>`,
+		`<span class="workflow-checklist-name">Rack the switch</span>`,
+		// Who completed each step, from the sealed audit trail.
+		`<span class="workflow-checklist-meta">Admin · <time datetime=`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the completed summary must contain %q, got: %.3000s", want, body)
+		}
+	}
+	// Read-only: no completion control survives the end of the run.
+	if strings.Contains(body, `action="`+path) || strings.Contains(body, `hx-post="`+path) {
+		t.Errorf("the completed summary must carry no completion control: %.3000s", body)
+	}
+
+	// The Desk property keeps the desk that handled the ticket.
+	if !strings.Contains(body, `<span class="prop-value">Network</span>`) {
+		t.Errorf("the Desk property must keep the last handling desk, got: %.1200s", body)
+	}
+	if strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a ticket that reached a desk must not render the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketWorkflow_CompletedRunWithoutRoutingKeepsEmptyDesk (T7, S8): a
+// workflow that never routes to a desk leaves no desk fact behind, and the Desk
+// property keeps saying "—" rather than inventing one.
+func TestTicketWorkflow_CompletedRunWithoutRoutingKeepsEmptyDesk(t *testing.T) {
+	h := newHarness(t)
+	cat, err := h.categories.Create(t.Context(), "No routing")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep("Sort the paperwork")}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "no routing", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	// The person step belongs to the assignee, so the ticket needs one.
+	h.assignTicket(t, tkt.ID, h.admin.ID)
+	if rec := h.postForm(t, "/tickets/"+itoa(tkt.ID)+"/workflow/steps/1/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("person completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	body := h.get(t, "/tickets/"+itoa(tkt.ID), false).Body.String()
+	if !strings.Contains(body, `workflow-checklist-count">1 of 1 done</span>`) {
+		t.Errorf("the completed summary must state the finished count, got: %.2000s", body)
+	}
+	if !strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a workflow with no routing step must keep the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketWorkflow_CompletedLeastLoadedRunKeepsDeskAndAutomaticStep (T7b
+// follow-up, T7 item 3): a run that ROUTES by least-loaded load and then ends
+// keeps the same two records a claim route does. The Desk property names the
+// routed desk, and the finished Steps summary shows the automatic step as
+// completed automatically — the routing row is the audit fact both read.
+func TestTicketWorkflow_CompletedLeastLoadedRunKeepsDeskAndAutomaticStep(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Least loaded completion")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	// saveWorkflow staffs every routed desk first, so the automatic step finds
+	// the administrator and the person step belongs to them.
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyLeastLoaded}},
+		personStep("Rack the switch"),
+	}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "least loaded summary", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+
+	if rec := h.postForm(t, "/tickets/"+itoa(tkt.ID)+"/workflow/steps/2/complete", url.Values{}, false); rec.Code != http.StatusOK {
+		t.Fatalf("person completion = %d, want 200 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	body := h.get(t, "/tickets/"+itoa(tkt.ID), false).Body.String()
+	for _, want := range []string{
+		`class="timeline-entry workflow-pending workflow-pending-finished"`,
+		`workflow-checklist-count">2 of 2 done</span>`,
+		`<span class="workflow-checklist-name">The least busy member of Network is assigned</span>`,
+		`class="workflow-checklist-meta">Completed automatically · <time`,
+		`<span class="workflow-checklist-name">Rack the switch</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the finished summary must contain %q, got: %.3000s", want, body)
+		}
+	}
+	if !strings.Contains(body, `<span class="prop-value">Network</span>`) {
+		t.Errorf("the Desk property must name the routed desk, got: %.1200s", body)
+	}
+	if strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a ticket routed by least-loaded must not render the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketWorkflow_PendingClaimKeepsDeskProperty pins the Desk property the
+// change must preserve: while a claim is still pending, every reader keeps
+// seeing the desk that is holding the ticket, with no empty value anywhere.
+func TestTicketWorkflow_PendingClaimKeepsDeskProperty(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Network")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Pending claim")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim}},
+		personStep("Rack the switch"),
+	}, domain.OnFinishResolve)
+	tkt := h.seedTicket(t, "pending claim desk", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+
+	body := h.get(t, "/tickets/"+itoa(tkt.ID), false).Body.String()
+	if !strings.Contains(body, `<span class="prop-value">Network</span>`) {
+		t.Errorf("a pending claim must keep the Desk property on its desk, got: %.1200s", body)
+	}
+	if strings.Contains(body, `prop-value-empty">—`) {
+		t.Errorf("a ticket held by a desk must not render the empty Desk value: %.1200s", body)
+	}
+}
+
+// TestTicketFormAnswerErrorsNameLabelAndStep proves every person-step answer
+// refusal on the browser route names the STEP the operator is on and the field's
+// visible LABEL, never the field's index or its internal key (L24, L25): the four
+// refusals sit on the second step, whose fields are a short text, a single
+// select and a required checkbox, so a wrong step number or a wrong field
+// identity is visible in the sentence.
+func TestTicketFormAnswerErrorsNameLabelAndStep(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Answer labels")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Read the request"}},
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{
+			{Key: "full_name", Label: "Full name", Kind: domain.FieldShortText, Required: true},
+			{Key: "kind", Label: "Kind", Kind: domain.FieldSingleSelect, Options: []string{"Bug", "Feature"}},
+			{Key: "terms", Label: "I accept the terms", Kind: domain.FieldCheckbox, Required: true},
+		}}},
+	})
+	requester := seedUserRole(t, h.store, "Requester Rosa", "rosa-answers@tkt.test", domain.RoleUser)
+	ticket, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
+		Title: "answer labels", Description: "d", CategoryID: category.ID, Priority: domain.PriorityMedium,
+	})
+	if err != nil {
+		t.Fatalf("create ticket: %v", err)
+	}
+	id := itoa(ticket.ID)
+	session := h.sessionFor(t, requester.ID)
+	if first := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{}, session); first.Code != http.StatusOK {
+		t.Fatalf("step 1 completion = %d, want 200 (body %.300s)", first.Code, first.Body.String())
+	}
+
+	for _, tc := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"missing required", url.Values{}, "Step 2: Full name is required"},
+		{"invalid option", url.Values{"answer_0": {"Ana Ruiz"}, "answer_1": {"Nope"}}, `Step 2: Kind has an invalid option &#34;Nope&#34;`},
+		{"invalid checkbox value", url.Values{"answer_0": {"Ana Ruiz"}, "answer_1": {"Bug"}, "answer_2": {"yes please"}}, "Step 2: I accept the terms has an invalid checkbox value"},
+		{"unticked", url.Values{"answer_0": {"Ana Ruiz"}, "answer_1": {"Bug"}}, "Step 2: I accept the terms must be ticked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/2/complete", tc.form, session)
+			if rec.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+			}
+			body := rec.Body.String()
+			if !strings.Contains(body, tc.want) {
+				t.Errorf("the 422 must carry %q, got: %.1200s", tc.want, body)
+			}
+			// The operator sees the label and the step, never the internal key or
+			// the field's position inside the step.
+			for _, gone := range []string{"full_name", "Step 1: "} {
+				if strings.Contains(body, gone) {
+					t.Errorf("the 422 must not render %q, got: %.1200s", gone, body)
+				}
+			}
+		})
+	}
+
+	// Every refusal wrote nothing: the run still waits on the second step.
+	if cur := scanOneInt(t, h.rawDB(t), "SELECT current_step_index FROM ticket_workflow_runs WHERE ticket_id=?", ticket.ID); cur != 1 {
+		t.Errorf("refused answers moved the run cursor to %d, want 1", cur)
+	}
 }

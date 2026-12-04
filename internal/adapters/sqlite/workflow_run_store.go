@@ -44,8 +44,11 @@ func (s *workflowRunStore) GetWorkflowExecution(ctx context.Context, ticketID in
 		}
 		return nil, err
 	}
-	var steps string
-	if err := s.db.QueryRowContext(ctx, `SELECT steps_json FROM workflow_versions WHERE id=?`, *t.WorkflowVersionID).Scan(&steps); err != nil {
+	var (
+		steps    string
+		onFinish string
+	)
+	if err := s.db.QueryRowContext(ctx, `SELECT steps_json, on_finish FROM workflow_versions WHERE id=?`, *t.WorkflowVersionID).Scan(&steps, &onFinish); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("sqlite: pinned workflow version %d not found", *t.WorkflowVersionID)
 		}
@@ -55,7 +58,10 @@ func (s *workflowRunStore) GetWorkflowExecution(ctx context.Context, ticketID in
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: parse pinned workflow: %w", err)
 	}
-	snap := &application.WorkflowExecutionSnapshot{Ticket: t, Run: run, Workflow: def}
+	// The snapshot carries the AUTHORED steps plus the version's on-finish
+	// setting: the views and the persisted answers read the authored indexes, and
+	// the runner appends the finish step itself when it walks the run.
+	snap := &application.WorkflowExecutionSnapshot{Ticket: t, Run: run, Workflow: def, OnFinish: domain.OnFinish(onFinish)}
 	// Notification policy facts for the two candidate recipients of a
 	// workflow-driven change (S10): the application decides who is notified, and
 	// it can only prove "can open the ticket" with the role and active state.

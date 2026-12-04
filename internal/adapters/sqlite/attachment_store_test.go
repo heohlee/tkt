@@ -216,7 +216,7 @@ func TestCreateTicketWithRunStoresAttachmentsAtomically(t *testing.T) {
 	ctx := context.Background()
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 
 	in := buildCreateInput(cat, vid, req, def, nil, 0, "active", domain.StateNew, nil)

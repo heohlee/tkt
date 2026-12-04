@@ -128,7 +128,9 @@ y el arreglo de cadenas `scopes`.
 ## GET /api/v1/categories
 
 **Alcance:** `catalog:read`. Sin cuerpo ni parámetros de consulta. **Respuesta:** 200.
-Solo lista categorías con un flujo publicado y ejecutable; publicarlo no basta.
+Solo lista categorías con un flujo guardado y ejecutable. Guardar un flujo es publicarlo, así
+que no hay borrador aparte; una categoría queda fuera cuando su flujo guardado no puede mover
+un ticket, por ejemplo porque una mesa a la que deriva no tiene a nadie que tome el trabajo.
 La lista no está paginada (`next_cursor` es null).
 
 ```json
@@ -146,7 +148,7 @@ La lista no está paginada (`next_cursor` es null).
 
 `id` es entero; `name` es una cadena; `folder_path` es el arreglo de nombres de carpeta desde el nivel superior hasta la categoría (vacío en el nivel superior). `requester_form` es null
 si no existe; de lo contrario, contiene el **primer formulario del solicitante** del flujo
-publicado. Su entero `position` empieza en uno. Cada campo tiene las cadenas `name`, `label`
+guardado. Su entero `position` empieza en uno. Cada campo tiene las cadenas `name`, `label`
 y `type`, el booleano `required` y el arreglo de cadenas `options`. Los tipos son `short_text`,
 `long_text`, `checkbox` y `single_select`. Falta de alcance: 403.
 
@@ -202,7 +204,16 @@ la cadena `description`, los arreglos `comments` y `timeline`, y el objeto anula
   "description":"The office network is unavailable.",
   "comments":[{"id":7,"author":{"id":12,"name":"Monitoring"},"visibility":"public","body":"Only the second floor is affected.","created_at":"2026-10-23T09:01:00Z"}],
   "timeline":[{"action":"created","field":null,"from":null,"to":null,"actor":{"id":12,"name":"Monitoring"},"at":"2026-10-23T09:00:00Z"}],
-  "workflow":{"current_position":1,"pending_step":{"position":1,"kind":"form","fields":[{"name":"location","label":"Location","type":"short_text","required":true,"options":[]}]}}
+  "workflow": {
+    "current_position": 1,
+    "on_finish": "resolve",
+    "pending_step": {
+      "position": 1,
+      "actor": "requester",
+      "instructions": "Describe the problem",
+      "fields": [{"name":"location","label":"Location","type":"short_text","required":true,"options":[]}]
+    }
+  }
 }
 ```
 
@@ -213,12 +224,31 @@ la cadena `visibility` (`public` o `internal`), la cadena `body` y la fecha UTC 
 UTC RFC 3339 `at`. Los comentarios están separados de la cronología de auditoría; los eventos
 automáticos pueden tener actor null. Esta proyección no incluye el identificador de la clave.
 
-`workflow` es null si no hay ejecución de flujo. Si existe, `current_position` empieza en uno;
-`pending_step` es null salvo que el usuario pueda actuar sobre el paso activo actual. Un paso
-pendiente tiene el entero `position`, la cadena `kind` (`form` o `manual_task`) y `fields` con
-la misma estructura que los campos de categoría. El acceso a toda la cola no convierte al
-usuario en solicitante ni responsable. Falta de alcance: 403; identificador mal formado,
-inexistente o fuera del acceso permitido: 404.
+`workflow` es null si no hay ejecución de flujo. Si existe, siempre trae el entero
+`current_position` (empieza en uno), la cadena `on_finish` y `pending_step`.
+
+`on_finish` es lo que la versión del flujo del ticket hace cuando se completa su último paso, y
+es un ajuste, nunca un paso: `leave_open`, `resolve` o `close`. El ticket permanece en la
+versión con la que se creó.
+
+`pending_step` es null salvo que el usuario pueda actuar sobre el paso activo actual; el acceso
+a toda la cola no convierte al usuario en solicitante ni en responsable. De lo contrario, es el
+paso que espera:
+
+- un paso de persona, con el entero `position`, la cadena `actor` (`requester` o `assignee`), la
+  cadena `instructions` (puede estar vacía) y `fields` con la misma estructura que los campos de
+  categoría. Un paso que solo pide sus instrucciones tiene `fields` vacío.
+- un reclamo sobre una mesa, con el entero `position`, la cadena `actor` `"claim"`, la cadena
+  `desk` con el nombre de la mesa, y `instructions` y `fields` vacíos, porque un reclamo no pide
+  nada. Solo se devuelve a quien puede tomarlo: una cuenta activa de rol Agente o superior que
+  pertenece a esa mesa. Una clave nunca pertenece a una persona y un usuario de servicio nunca
+  es miembro de una mesa, así que ningún cliente REST recibe un `pending_step` de reclamo; sí lo
+  recibe un cliente MCP que actúa como persona (ver `docs-es/mcp.md`).
+
+Cuando la ejecución termina, `pending_step` es null y `current_position` es uno más allá de su
+último paso.
+
+Falta de alcance: 403; identificador mal formado, inexistente o fuera del acceso permitido: 404.
 
 ## POST /api/v1/tickets
 
@@ -227,7 +257,7 @@ servicio siempre es el solicitante; no se admiten campos para elegir solicitante
 
 | Campo del cuerpo | Tipo | Significado |
 | --- | --- | --- |
-| `category_id` | entero | Categoría existente con un flujo publicado y ejecutable. |
+| `category_id` | entero | Categoría existente con un flujo guardado y ejecutable. |
 | `title` | cadena | Obligatorio, no vacío; se recortan los espacios de los extremos. |
 | `description` | cadena, opcional | Descripción; vacía por defecto. |
 | `priority` | cadena | Obligatoria: `low`, `medium`, `high` o `critical`. |
@@ -246,9 +276,9 @@ El estado y el responsable dependen de los primeros pasos automáticos del flujo
 no recibe respuestas de formularios: se consulta el detalle y se completa por separado el
 formulario pendiente del solicitante. Un usuario de servicio Agente **sin `tickets:all`
 puede crear el ticket, pero no leerlo después**; el 201 confirma la creación, no concede lectura.
-Categoría inexistente: 404; título vacío o falta de flujo publicado: 422 `validation`;
-prioridad inválida: 422 `rejected`; un flujo cuyo primer paso automático asigna por menor carga a
-una mesa sin miembros: 409 `conflict`, sin crear nada.
+Categoría inexistente: 404; título vacío o categoría sin un flujo guardado y ejecutable: 422
+`validation`; prioridad inválida: 422 `rejected`; un flujo cuyo primer paso automático asigna por
+menor carga a una mesa sin miembros: 409 `conflict`, sin crear nada.
 
 `GET /api/v1/categories` lista solo las categorías que se pueden ejecutar ahora, pero la creación no
 consulta esa lista. Una categoría cuyo primer paso de mesa es un reclamo sobre una mesa sin
@@ -264,24 +294,51 @@ posición supuesta.
 
 | Campo del cuerpo | Tipo | Significado |
 | --- | --- | --- |
-| `answers` | arreglo, opcional | Objetos con el entero `position` y el arreglo de cadenas `values`. Las posiciones de respuesta son **índices de campos que empiezan en cero**, no nombres de campos ni posiciones de pasos. |
-| `solution` | cadena o null, opcional | Solución exclusiva de tareas manuales; se recortan los espacios de los extremos, con un máximo de 2.000 bytes. Se rechaza una solución no vacía en otro tipo de paso. |
+| `answers` | arreglo, opcional | Objetos con el entero `position` y el arreglo de cadenas `values`. Las posiciones de respuesta son **índices de campos que empiezan en cero**, no nombres de campos ni posiciones de pasos. Se omite `answers` en un paso sin campos y en un reclamo. |
 
 ```json
 {"answers":[{"position":0,"values":["Second floor"]}]}
 ```
 
-Se rechazan posiciones duplicadas, desconocidas o ambiguas (más de un valor). Los campos de
-texto reciben una cadena; una selección recibe un valor exacto de `options`. Para marcar una
-casilla se envía `"on"` o `"true"`; omitirla o enviar un valor vacío la deja sin marcar. Una
-casilla obligatoria debe estar marcada. El flujo valida los campos obligatorios y sus tipos.
-Solo el solicitante registrado puede completar su
-formulario; las acciones del responsable requieren ser el responsable registrado. Los usuarios
-de servicio no pueden tomar tickets y `tickets:all` no evita estas comprobaciones de identidad.
+El paso pendiente es un paso de persona o un reclamo sobre una mesa. Un paso de persona dice
+quién actúa en `pending_step.actor` y trae las `instructions` y los `fields` que pide. Sus
+respuestas se validan contra esos campos:
+
+- Se rechazan posiciones duplicadas, desconocidas o ambiguas (más de un valor).
+- Los campos de texto reciben una cadena; una selección recibe un valor exacto de `options`.
+- Para marcar una casilla se envía `"on"` o `"true"`; omitirla o enviar un valor vacío la deja
+  sin marcar. Una casilla obligatoria debe estar marcada.
+- Un campo obligatorio vacío se rechaza.
+
+Un paso de persona que solo pide sus instrucciones no tiene campos, así que se completa con un
+cuerpo vacío:
+
+```json
+{}
+```
+
+Un reclamo también se completa con un cuerpo vacío. Solo puede tomarlo una cuenta activa de
+rol Agente o superior que pertenece a la mesa del paso. Quien no puede — una cuenta inactiva
+o de rol Usuario, o un agente que nunca se sumó a esa mesa — recibe 403 antes de planificar
+nada, y el ticket conserva su estado, su responsable y su posición en el flujo. El flujo vuelve
+a comprobar los mismos datos dentro de la transacción de escritura, así que un cambio de
+miembros en el medio también se rechaza ahí: ese rechazo es el 422 `rejected` que ya responde
+otra escritura desactualizada del flujo. Enviar `answers` a un reclamo se rechaza.
+El flujo también rechaza que
+complete otra persona: solo el solicitante registrado completa un
+paso del solicitante y solo el responsable registrado completa un paso del responsable, y
+`tickets:all` no evita ninguna de las dos comprobaciones de identidad.
+
 **Respuesta:** 200, el detalle completo mostrado antes, con el avance del flujo y la cronología
-actualizada; esta respuesta no requiere además `tickets:read`.
-Ticket inexistente o fuera del acceso permitido: 404; actor incorrecto: 403; respuestas
-inválidas: 422 `validation`; posición desactualizada, inválida o inactiva: 422 `rejected`, no 409.
+actualizada; esta respuesta no requiere además `tickets:read`. El ajuste `on_finish` del ticket
+se aplica cuando se completa el último paso.
+Ticket inexistente o fuera del acceso permitido: 404; quien llama no puede completar el paso
+— un paso de persona cuyo actor es otra persona, o un reclamo de quien no es miembro activo de
+rol Agente o superior de la mesa del paso: 403; respuestas duplicadas, desconocidas, ambiguas o
+con un campo obligatorio
+vacío: 422 `validation`; posición desactualizada, inválida o inactiva: 422 `rejected`, no 409;
+un paso automático siguiente que deriva a una mesa sin nadie que lo tome: 409 `conflict`, sin
+escribir nada.
 
 ## POST /api/v1/tickets/{id}/transition
 
@@ -379,5 +436,6 @@ curl -sS "$TKT_URL/api/v1/tickets/42/comments" \
   -d '{"body":"Only the second floor is affected.","visibility":"public"}'
 ```
 
-Si la categoría pide información del solicitante, se consulta el ticket nuevo y se completa
-su formulario pendiente mediante el endpoint de flujo antes de esperar la intervención del equipo.
+Si la categoría pide información del solicitante, se consulta el ticket nuevo, se leen el
+`actor`, las `instructions` y los `fields` del paso pendiente, y se completa mediante el endpoint
+de flujo antes de esperar la intervención del equipo.

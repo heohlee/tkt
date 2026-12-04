@@ -52,7 +52,7 @@ Sign in as root.
 3. **Desks** and **Categories**: a desk is a team of agents, folders group categories, and a
    category groups requests that follow one workflow, whose steps send them to a desk.
    Create a desk, then a category (in a folder if you like), open the category's workflow,
-   add a step and publish it.
+   add a step and save it: saving publishes the version new tickets run on.
 4. **Users**: create the accounts that work on tickets, give them the **Agent** role, and add them
    to the desk. People who only report problems need the **User** role and no desk.
 5. **Settings → Security**: the minimum password length and the two self-service switches (change
@@ -62,11 +62,11 @@ Sign in as root.
    The **TKT address** is read from Instance; [Deployment](deployment.md#the-public-base-url)
    explains the address.
 
-Verify by opening **New ticket**: the published category is in the picker.
+Verify by opening **New ticket**: the saved category is in the picker.
 
 ## 4. Create a first ticket
 
-Sign out, sign in as someone with the **User** role, open **New ticket**, pick the published
+Sign out, sign in as someone with the **User** role, open **New ticket**, pick the saved
 category, write a title and a description, and submit.
 
 Verify that the ticket appears in that person's list and that the desk members see it in their

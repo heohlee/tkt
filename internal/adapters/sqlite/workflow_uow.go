@@ -29,26 +29,20 @@ var _ application.WorkflowUnitOfWork = (*workflowUnitOfWork)(nil)
 
 func newWorkflowUnitOfWork(db *sql.DB) *workflowUnitOfWork { return &workflowUnitOfWork{db: db} }
 
-// A least_loaded step that cannot resolve an assignee inside the transaction
-// (design S6) — the desk's candidate pool is empty (no active agent|admin|root
-// member), or selection fails — returns domain.WorkflowUnrunnableError, and the
-// entire submit rolls back with no partial rows.
-//
-// The contract sentinel is deliberately NOT declared here any more. It lives in
-// the domain beside ErrNotFound, ErrDuplicate and ErrReferenced, because those
-// are the contract failures the HTTP layer is expected to map. While this one
-// existed only in this package it reached mapError as an unknown error, fell
-// through to the default arm, and answered a bare 500 "Internal server error":
-// the admin who published a workflow that cannot run saw nothing, and the
-// requester who could not file a ticket saw nothing useful.
+// conflictError is the ONE constructor of the typed plan-staleness failure this
+// file refuses plans with. Its message names the fact that did not hold. The
+// same sentinel covers the least_loaded refusal: a step whose desk pool holds no
+// active agent|admin|root member cannot be planned, so domain.WorkflowUnrunnableError
+// rolls the whole submit back with no partial rows (design S6).
+func conflictError(msg string) error { return domain.NewWorkflowPositionConflictError(msg) }
 
 // CreateTicketWithRun persists the ticket (pinned to the exact expected current
-// version), the created audit, the fresh active run, and the runner-planned
-// initial automatic operations as ONE atomic unit (design S5 all-or-nothing).
-// It re-reads the category's current version and immutable steps_json inside the
-// immediate transaction, rechecks every expected identity/user fact, and refuses
-// a stale plan with NO writes. On any failure (including an intermediate op) the
-// whole transaction rolls back — ticket, audit, run, answers, and cursor/state.
+// CreateTicketWithRun persists the ticket (pinned to the exact expected current
+// version), the created audit, the fresh active run, and the runner-planned initial
+// automatic operations as ONE atomic unit (design S5 all-or-nothing). It re-reads
+// the category's current version and immutable steps_json inside the immediate
+// transaction and rechecks every expected fact before the first write, so a stale
+// or forged plan leaves NO rows behind.
 func (u *workflowUnitOfWork) CreateTicketWithRun(ctx context.Context, in application.CreateTicketWithRunInput) (*domain.Ticket, error) {
 	tx, err := beginImmediate(ctx, u.db, "create ticket with run")
 	if err != nil {
@@ -56,10 +50,9 @@ func (u *workflowUnitOfWork) CreateTicketWithRun(ctx context.Context, in applica
 	}
 	defer tx.Rollback()
 
-	// Re-read the category's current version and its immutable steps_json. The
-	// adapter never reads draft_json for creation (availability = a published
-	// version exists, design S5 / WorkflowVersionStore).
-	curVersion, _, err := currentVersionTx(ctx, tx, in.CategoryID)
+	// Availability = a published version exists (design S5); creation never reads
+	// draft_json.
+	curVersion, _, _, err := currentVersionTx(ctx, tx, in.CategoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -69,34 +62,28 @@ func (u *workflowUnitOfWork) CreateTicketWithRun(ctx context.Context, in applica
 	// Recheck every duplicated identity fact; reject a mismatch rather than
 	// silently choosing one value.
 	if curVersion == 0 || curVersion != in.ExpectedVersionID {
-		return nil, domain.NewWorkflowPositionConflictError("workflow version changed")
+		return nil, conflictError("workflow version changed")
 	}
 	if in.Ticket.CategoryID != in.CategoryID {
-		return nil, domain.NewWorkflowPositionConflictError("workflow identity mismatch")
+		return nil, conflictError("workflow identity mismatch")
 	}
 	if in.Ticket.WorkflowVersionID == nil || *in.Ticket.WorkflowVersionID != in.ExpectedVersionID {
-		return nil, domain.NewWorkflowPositionConflictError("workflow version mismatch")
+		return nil, conflictError("workflow version mismatch")
 	}
-	// The plan's capture of the immutable workflow must equal the persisted
-	// steps_json: apply only the exact snapshot the runner planned. recheckSnapshot
-	// reloads the pinned/current version's immutable bytes and compares canonical
-	// (design S5).
+	// Apply only the exact snapshot the runner planned: recheckSnapshot proves the
+	// plan's canonical bytes equal the persisted steps_json (design S5).
 	storedDef, err := recheckSnapshot(ctx, tx, in.ExpectedVersionID, in.Workflow)
 	if err != nil {
 		return nil, err
 	}
 
-	// Recheck requester/assignee user existence/active/role preconditions the
-	// fixed plan depends on (design S5). A missing/user/inactive-assignee
-	// precondition rolls the whole create back.
-	if err := recheckTicketUsersTx(ctx, tx, in.Ticket); err != nil {
+	// Recheck requester/assignee user preconditions the fixed plan depends on
+	// (design S5). A failed one rolls the whole create back.
+	if err := recheckTicketUsersTx(ctx, tx, in.Ticket, userErrorsDomain); err != nil {
 		return nil, err
 	}
 
-	// Recheck the create operation grammar and result facts BEFORE any write, and
-	// enforce that every audit/answer ticket id is a ZERO placeholder (creation
-	// owns the id): a caller-supplied wrong nonzero id is rejected, never silently
-	// overwritten.
+	// Recheck the create operation grammar and result facts BEFORE any write.
 	if err := validateCreateWorkflowOperations(ctx, tx, in.Ticket, storedDef, in); err != nil {
 		return nil, err
 	}
@@ -146,15 +133,13 @@ func (u *workflowUnitOfWork) CreateTicketWithRun(ctx context.Context, in applica
 }
 
 // ApplyWorkflowPlan reloads the ticket, its run, the pinned immutable workflow
-// snapshot, and the relevant user/desk-membership preconditions inside one
-// immediate transaction, then rejects ANY mismatch with a typed
-// ErrWorkflowPositionConflict and ZERO writes (design S5 load-plan-recheck). It
-// also rejects contradictory duplicated plan facts instead of overwriting them
-// silently: the fixed operations must reproduce exactly the declared next
-// state/assignee/completion facts. Only then does it apply the fixed
-// data-only operations and the ticket-write + cursor CAS. The returned
-// WorkflowExecutionResult is REFRESHED from persisted state after the writes —
-// never the caller-provided Result.
+// snapshot and the relevant user preconditions inside one immediate transaction,
+// then rejects ANY mismatch with a typed conflict and ZERO writes (design S5
+// load-plan-recheck) — including contradictory duplicated plan facts, which are
+// never overwritten silently: the fixed operations must reproduce exactly the
+// declared next state/assignee/completion facts. Only then does it apply the fixed
+// data-only operations and the ticket-write + cursor CAS. The returned result is
+// REFRESHED from persisted state, never the caller-provided Result.
 func (u *workflowUnitOfWork) ApplyWorkflowPlan(ctx context.Context, in application.WorkflowMutationPlan) (application.WorkflowExecutionResult, error) {
 	tx, err := beginImmediate(ctx, u.db, "apply workflow plan")
 	if err != nil {
@@ -180,14 +165,12 @@ func (u *workflowUnitOfWork) ApplyWorkflowPlan(ctx context.Context, in applicati
 		ticket.WorkflowVersionID = &pin.Int64
 	}
 
-	// Detachment recheck (issue #55, design D4): the persisted pin must still
-	// equal the plan's expected version. A detached ticket (NULL pin — e.g. the
-	// requester rejected the resolution mid-flight) fails any in-flight plan as
-	// a typed conflict BEFORE the definition reload, which would otherwise
-	// misreport the detached pin as a data error ("pinned workflow version 0
-	// not found") instead of a plan-staleness conflict.
+	// Detachment recheck (issue #55): the persisted pin must still equal the plan's
+	// expected version. It runs BEFORE the definition reload, which would otherwise
+	// misreport a detached ticket (NULL pin) as a data error instead of a
+	// plan-staleness conflict.
 	if ticket.WorkflowVersionID == nil || *ticket.WorkflowVersionID != in.ExpectedVersionID {
-		return application.WorkflowExecutionResult{}, domain.NewWorkflowPositionConflictError("workflow version mismatch")
+		return application.WorkflowExecutionResult{}, conflictError("workflow version mismatch")
 	}
 
 	run, err := scanRunRow(ctx, tx, in.TicketID)
@@ -195,16 +178,14 @@ func (u *workflowUnitOfWork) ApplyWorkflowPlan(ctx context.Context, in applicati
 		return application.WorkflowExecutionResult{}, err
 	}
 
-	// Reload and recheck the pinned immutable workflow snapshot by the ticket's
-	// pinned version id (never draft_json), comparing the plan's canonical bytes to
-	// the persisted steps exactly. An invalid persisted definition is a data error
-	// that propagates and never escapes.
+	// Reload and recheck the pinned immutable workflow snapshot (never draft_json).
+	// An invalid persisted definition is a data error that propagates untouched.
 	storedDef, err := recheckSnapshot(ctx, tx, pinnedID(ticket), in.Workflow)
 	if err != nil {
 		return application.WorkflowExecutionResult{}, err
 	}
 
-	// Recheck every expected immutable fact and the plan's internal consistency
+	// Recheck every remaining expected fact and the plan's internal consistency
 	// BEFORE any write; any mismatch is a typed conflict with zero rows changed.
 	if err := validateMutationPlan(ctx, tx, ticket, run, storedDef, in); err != nil {
 		return application.WorkflowExecutionResult{}, err
@@ -283,43 +264,44 @@ func pinnedID(t *domain.Ticket) int64 {
 	return *t.WorkflowVersionID
 }
 
-// stepsByVersionTx reads the IMMUTABLE steps_json for a given workflow version id
-// (never draft_json). A missing version is a data/consistency error.
-func stepsByVersionTx(ctx context.Context, tx *sql.Tx, versionID int64) (string, error) {
-	var steps string
-	err := tx.QueryRowContext(ctx, `SELECT steps_json FROM workflow_versions WHERE id=?`, versionID).Scan(&steps)
+// stepsByVersionTx reads the IMMUTABLE authored steps_json and the on-finish
+// setting for a given workflow version id. A missing version is a
+// data/consistency error.
+func stepsByVersionTx(ctx context.Context, tx *sql.Tx, versionID int64) (string, domain.OnFinish, error) {
+	var steps, onFinish string
+	err := tx.QueryRowContext(ctx, `SELECT steps_json, on_finish FROM workflow_versions WHERE id=?`, versionID).Scan(&steps, &onFinish)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("sqlite: pinned workflow version %d not found", versionID)
+		return "", "", fmt.Errorf("sqlite: pinned workflow version %d not found", versionID)
 	}
 	if err != nil {
-		return "", fmt.Errorf("sqlite: read pinned workflow: %w", err)
+		return "", "", fmt.Errorf("sqlite: read pinned workflow: %w", err)
 	}
-	return steps, nil
+	return steps, domain.OnFinish(onFinish), nil
 }
 
 // recheckSnapshot is the SHARED snapshot recheck used by BOTH CreateTicketWithRun
-// and ApplyWorkflowPlan (task 5.4). Inside the caller's immediate transaction it
-// reloads the immutable steps_json pinned to versionID and verifies the plan's
-// captured Workflow canonicalizes to EXACTLY the persisted bytes. A non-empty
-// mismatch is a typed ErrWorkflowPositionConflict; an unparsable/stale persisted
-// definition is an infrastructure error (never flattened to a conflict). It
-// returns the parsed definition the caller then rechecks operations against. It
-// takes only concrete plan/version arguments — no callback or generic transaction
-// API.
+// and ApplyWorkflowPlan. Inside the caller's immediate transaction it reloads the
+// immutable steps_json pinned to versionID and verifies the plan's captured
+// Workflow canonicalizes to EXACTLY the persisted bytes. A mismatch is a typed
+// conflict; an unparsable or invalid persisted definition is a data error (never
+// flattened to a conflict). It returns the parsed definition the caller then
+// rechecks operations against.
 func recheckSnapshot(ctx context.Context, tx *sql.Tx, versionID int64, plan domain.WorkflowDefinition) (domain.WorkflowDefinition, error) {
-	steps, err := stepsByVersionTx(ctx, tx, versionID)
+	steps, onFinish, err := stepsByVersionTx(ctx, tx, versionID)
 	if err != nil {
 		return domain.WorkflowDefinition{}, err
 	}
-	storedDef, err := domain.ParseWorkflowDefinition([]byte(steps))
+	authored, err := domain.ParseWorkflowDefinition([]byte(steps))
 	if err != nil {
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: parse stored workflow: %w", err)
 	}
 	// An invalid persisted definition is a DATA/validation error, never a position
-	// conflict (it is not plan staleness).
-	if iss := storedDef.Validate(); len(iss) > 0 {
+	// conflict (it is not plan staleness). The AUTHORED steps are what was saved,
+	// so those are what must be valid; the finish step is appended after.
+	if iss := authored.Validate(); len(iss) > 0 {
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: invalid stored workflow: %v", iss)
 	}
+	storedDef := authored.WithFinish(onFinish)
 	storedCanon, err := storedDef.MarshalCanonical()
 	if err != nil {
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: canonicalize stored workflow: %w", err)
@@ -329,63 +311,55 @@ func recheckSnapshot(ctx context.Context, tx *sql.Tx, versionID int64, plan doma
 		return domain.WorkflowDefinition{}, fmt.Errorf("sqlite: canonicalize plan workflow: %w", err)
 	}
 	if !bytes.Equal(storedCanon, planCanon) {
-		return domain.WorkflowDefinition{}, domain.NewWorkflowPositionConflictError("workflow definition mismatch")
+		return domain.WorkflowDefinition{}, conflictError("workflow definition mismatch")
 	}
 	return storedDef, nil
 }
 
-// validateMutationPlan reloads nothing (the caller passes already-reloaded state)
-// but rechecks EVERY expected immutable fact and validates the plan's operation/
-// result consistency BEFORE any write. Any mismatch is a typed
-// ErrWorkflowPositionConflict; DB/precondition errors propagate untouched.
+// validateMutationPlan rechecks EVERY expected immutable fact and the plan's
+// operation/result consistency BEFORE any write. Any mismatch is a typed
+// conflict; DB/precondition errors propagate untouched.
 func validateMutationPlan(ctx context.Context, tx *sql.Tx, ticket *domain.Ticket, run *application.WorkflowRun, storedDef domain.WorkflowDefinition, in application.WorkflowMutationPlan) error {
-	conflict := func(msg string) error { return domain.NewWorkflowPositionConflictError(msg) }
-
-	// Pinned workflow version id must match the plan's expected version.
+	// The persisted pin must still equal the plan's expected version — the
+	// detachment guard (issue #55). The pinned steps_json was already re-read and
+	// proved canonically equal to the plan's snapshot by recheckSnapshot inside
+	// this same transaction, so it is not re-proved here.
 	if ticket.WorkflowVersionID == nil || *ticket.WorkflowVersionID != in.ExpectedVersionID {
-		return conflict("workflow version mismatch")
-	}
-	// The pinned immutable steps_json must match the plan's snapshot canonical
-	// content exactly.
-	storedCanon, err := storedDef.MarshalCanonical()
-	if err != nil {
-		return fmt.Errorf("sqlite: canonicalize pinned workflow: %w", err)
-	}
-	planCanon, err := in.Workflow.MarshalCanonical()
-	if err != nil {
-		return fmt.Errorf("sqlite: canonicalize plan workflow: %w", err)
-	}
-	if !bytes.Equal(storedCanon, planCanon) {
-		return conflict("workflow definition mismatch")
+		return conflictError("workflow version mismatch")
 	}
 	// Requester / assignee CURRENT identity (nil-safe).
 	if !sameIntPtr(ticket.RequesterUserID, in.RequesterUserID) {
-		return conflict("workflow requester mismatch")
+		return conflictError("workflow requester mismatch")
 	}
 	if !sameIntPtr(ticket.UserID, in.AssigneeUserID) {
-		return conflict("workflow assignee mismatch")
+		return conflictError("workflow assignee mismatch")
 	}
 	// Run cursor/status + ticket state match the plan's expected facts.
 	if run.CurrentStepIndex != in.ExpectedCursor || run.Status != in.ExpectedRunStatus {
-		return conflict("workflow position conflict")
+		return conflictError("workflow position conflict")
 	}
 	if ticket.State != in.TicketBeforeState {
-		return conflict("workflow position conflict")
+		return conflictError("workflow position conflict")
 	}
-	// Relevant user preconditions: requester active, current assignee active
-	// agent+, and the submitting actor active. Any identity/user mismatch here
-	// is a TYPED ErrWorkflowPositionConflict with no writes (a stale plan whose
-	// expected identity facts no longer hold); genuine infrastructure/database
-	// errors still propagate untouched (they are not flattened to a conflict).
-	if err := recheckApplyUsersTx(ctx, tx, ticket); err != nil {
+	// User preconditions: requester active, current assignee active agent+, and
+	// the submitting actor active. A mismatch is a TYPED position conflict with
+	// no writes (the plan is stale); genuine database errors still propagate
+	// untouched (they are never flattened to a conflict).
+	if err := recheckTicketUsersTx(ctx, tx, ticket, userErrorsPlanConflict); err != nil {
 		return err
 	}
 	if in.ActorUserID != 0 {
-		if err := requireApplyActiveActorTx(ctx, tx, in.ActorUserID); err != nil {
+		if err := recheckActiveUserTx(ctx, tx, in.ActorUserID, "actor", userErrorsPlanConflict); err != nil {
 			return err
 		}
 	}
 	return validateWorkflowOperations(ctx, tx, ticket, run, storedDef, in)
+}
+
+// unknownOperationError reports a sealed-operation value this adapter does not
+// know: an application/adaptation contract bug, never a plan conflict.
+func unknownOperationError(op application.WorkflowOperation) error {
+	return fmt.Errorf("sqlite: unknown workflow operation %T", op)
 }
 
 // validateWorkflowOperations checks each sealed operation against the PINNED
@@ -397,14 +371,12 @@ func validateMutationPlan(ctx context.Context, tx *sql.Tx, ticket *domain.Ticket
 // step, a transition a claim or terminal step) — applying operation values here
 // is still pure validation; EXECUTION never dispatches by step.Type.
 func validateWorkflowOperations(ctx context.Context, tx *sql.Tx, ticket *domain.Ticket, run *application.WorkflowRun, def domain.WorkflowDefinition, in application.WorkflowMutationPlan) error {
-	conflict := func(msg string) error { return domain.NewWorkflowPositionConflictError(msg) }
+	conflict := conflictError
 	ops := in.Operations
 
 	// Every plan audit/answer timestamp is monotonic (>= run start, nondecreasing
-	// in literal order) before any group semantics are considered (PR5 final-gate: no
-	// fabricated chronology). Because a FormAnswerOperation is always immediately
-	// followed by its same-completion WorkflowStepOperation, the nondecreasing rule
-	// also guarantees the form answer never post-dates the workflow_step audit.
+	// in literal order) before any group semantics are considered (no fabricated
+	// chronology).
 	if err := validateOpsMonotonic(conflict, run.StartedAt, ops); err != nil {
 		return err
 	}
@@ -422,9 +394,8 @@ func validateWorkflowOperations(ctx context.Context, tx *sql.Tx, ticket *domain.
 	}
 
 	// Active run: the first operation MUST target the current (pending) step — a
-	// skipped current step is a contradiction. Empty operations are valid ONLY as a
-	// terminal already-state no-op (the run completes over an already-terminal final
-	// step); a pending human/automatic step can never be "completed" by an empty plan.
+	// skipped current step is a contradiction. Empty operations are handled by
+	// validateEmptyOpsActiveRun (a terminal already-state no-op only).
 	cur := run.CurrentStepIndex
 	if cur >= len(def) {
 		return conflict("workflow step index out of range")
@@ -500,8 +471,8 @@ func validateEmptyOpsActiveRun(conflict func(string) error, ticket *domain.Ticke
 }
 
 // validateOpsMonotonic enforces that every operation's audit/answer timestamp is
-// >= run start and nondecreasing in literal order. Because a FormAnswerOperation is
-// always immediately followed by its same-completion WorkflowStepOperation, the
+// >= run start and nondecreasing in literal order. Because a FormAnswerOperation
+// is always immediately followed by its same-completion WorkflowStepOperation, the
 // nondecreasing rule also guarantees the form answer does not post-date the
 // workflow_step audit.
 func validateOpsMonotonic(conflict func(string) error, start time.Time, ops []application.WorkflowOperation) error {
@@ -520,7 +491,7 @@ func validateOpsMonotonic(conflict func(string) error, start time.Time, ops []ap
 		case application.LeastLoadedAssignmentOperation:
 			continue // refused before persistence; carries no timestamp here
 		default:
-			return fmt.Errorf("sqlite: unknown workflow operation %T", op)
+			return unknownOperationError(op)
 		}
 		if at.Before(start) {
 			return conflict("workflow operation before run start")
@@ -557,8 +528,7 @@ func terminalNoopValid(s domain.WorkflowStep, state domain.State) bool {
 // new/in_progress and exactly one (->closed) from resolved. A
 // wrong-but-domain-legal transition — a Ticket.Transition that is legal but whose
 // OUTCOME is not the step's (e.g. a resolve producing in_progress/cancelled, or a
-// partial close) — is rejected with a typed conflict. The terminal already-state
-// no-op (zero transitions) is handled by the enclosing loop, never here.
+// partial close) — is rejected with a typed conflict too.
 func validateTerminalMatrix(conflict func(string) error, stepType domain.StepType, startState, finalState domain.State, n int) error {
 	if startState == domain.StateCancelled {
 		return conflict("transition from cancelled terminal step")
@@ -580,38 +550,65 @@ func validateTerminalMatrix(conflict func(string) error, stepType domain.StepTyp
 	return nil
 }
 
+// stepIndexGuard requires an operation to target the step whose group is being
+// corroborated: a plan never interleaves two steps' operations.
+func stepIndexGuard(conflict func(string) error, op application.WorkflowOperation, expectedIdx int) error {
+	oi, err := opStepIndex(op)
+	if err != nil {
+		return err
+	}
+	if oi != expectedIdx {
+		return conflict("workflow step group interleaved")
+	}
+	return nil
+}
+
+// routingTail consumes the new->in_progress transition a claim or least_loaded
+// routing step requires exactly when the ticket is still new, and forbids one
+// otherwise. label names the routing group in the failure message; n is the
+// number of operations the routing group already consumed.
+func routingTail(conflict func(string) error, t *domain.Ticket, step domain.WorkflowStep, ticketID int64, label string, expectedIdx, n int, ops []application.WorkflowOperation) (int, error) {
+	if t.State != domain.StateNew {
+		if n < len(ops) {
+			if _, ok := ops[n].(application.TransitionOperation); ok {
+				return 0, conflict(label + " transition on non-new step")
+			}
+		}
+		return n, nil
+	}
+	if n >= len(ops) {
+		return 0, conflict(label + " on new missing in-progress transition")
+	}
+	tr, ok := ops[n].(application.TransitionOperation)
+	if !ok {
+		return 0, conflict(label + " group mismatch")
+	}
+	if err := stepIndexGuard(conflict, ops[n], expectedIdx); err != nil {
+		return 0, err
+	}
+	if err := validateTransitionOp(conflict, t, step, ticketID, tr); err != nil {
+		return 0, err
+	}
+	return n + 1, nil
+}
+
 // corroborateGroup validates ONE pinned step's exact operation group prefix and
 // simulates its writes on the ticket copy. The exact group depends on the pinned
 // step type:
 //
 //	claim:      [ClaimAssignment] [new->in_progress Transition if ticket is new]
 //	form:       [FormAnswer, WorkflowStep]
-//	manual:     [WorkflowStep]
 //	resolve:    [Transition]  (exactly one)
 //	close:      [Transition, (Transition)]  (one or two ordered transitions)
 //	least_load: [LeastLoaded, (new->in_progress Transition if new)] (resolved in-tx)
 //
 // It returns the number of operations consumed by THIS group's prefix only — the
-// enclosing loop continues with any contiguous automatic groups. A terminal
-// already-state no-op (zero transitions) is handled by the enclosing loop, not
-// here. All consumed operations must carry the expected step index (no
-// interleaving), and the group shape is exact for what IS present (no extra or
-// duplicated operations inside the group). This is pure validation — EXECUTION
-// never dispatches by step.Type; the sealed operation values are applied only in
-// applyWorkflowOperations.
+// enclosing loop continues with any contiguous automatic groups and owns the
+// terminal already-state no-op. All consumed operations must carry the expected
+// step index (no interleaving) and the group shape is exact for what IS present.
 func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) error, t *domain.Ticket, step domain.WorkflowStep, run *application.WorkflowRun, in application.WorkflowMutationPlan, expectedIdx int, ops []application.WorkflowOperation) (int, error) {
 	if len(ops) == 0 {
 		return 0, conflict("workflow operation group missing")
-	}
-	requireIdx := func(op application.WorkflowOperation) error {
-		oi, err := opStepIndex(op)
-		if err != nil {
-			return err
-		}
-		if oi != expectedIdx {
-			return conflict("workflow step group interleaved")
-		}
-		return nil
 	}
 
 	switch step.Type {
@@ -620,16 +617,10 @@ func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) err
 			return 0, conflict("claim at non-claim step")
 		}
 		if step.AssignToDesk.Strategy == domain.StrategyLeastLoaded {
-			// least_loaded is an automatic assignment the adapter resolves via the
-			// deterministic global-load query INSIDE this same immediate transaction
-			// (design S6); the selected person is a persistence-derived fact.
 			return corroborateLeastLoadedGroup(ctx, tx, conflict, t, step, in.TicketID, expectedIdx, ops)
 		}
 		if step.AssignToDesk.Strategy != domain.StrategyClaim {
 			return 0, conflict("unknown assignment strategy")
-		}
-		if len(ops) == 0 {
-			return 0, conflict("claim group missing")
 		}
 		// The exact claim group is [ClaimAssignment] plus the exact new->in_progress
 		// Transition when the ticket is new. A ClaimAssignmentOperation is ALWAYS
@@ -637,41 +628,17 @@ func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) err
 		// claim (same-person included) and the visible contextual completion — its
 		// structured workflow_assignment row IS the timeline entry, so no separate
 		// workflow_step audit exists in the group.
-		n := 0
 		c, ok := ops[0].(application.ClaimAssignmentOperation)
 		if !ok {
 			return 0, conflict("claim assignment missing")
 		}
-		if err := requireIdx(ops[0]); err != nil {
+		if err := stepIndexGuard(conflict, ops[0], expectedIdx); err != nil {
 			return 0, err
 		}
 		if err := validateClaimOp(ctx, tx, conflict, t, step, run, in, c); err != nil {
 			return 0, err
 		}
-		n++
-		// A claim on a NEW ticket MUST carry the exact new->in_progress transition; a
-		// claim on an in_progress/later ticket MUST NOT carry one.
-		if t.State == domain.StateNew {
-			if n >= len(ops) {
-				return 0, conflict("claim on new missing in-progress transition")
-			}
-			tr, ok := ops[n].(application.TransitionOperation)
-			if !ok {
-				return 0, conflict("claim group mismatch")
-			}
-			if err := requireIdx(ops[n]); err != nil {
-				return 0, err
-			}
-			if err := validateTransitionOp(conflict, t, step, in.TicketID, tr); err != nil {
-				return 0, err
-			}
-			n++
-		} else if n < len(ops) {
-			if _, ok := ops[n].(application.TransitionOperation); ok {
-				return 0, conflict("claim transition on non-new step")
-			}
-		}
-		return n, nil
+		return routingTail(conflict, t, step, in.TicketID, "claim", expectedIdx, 1, ops)
 
 	case domain.StepForm:
 		// Exact group prefix [FormAnswer, WorkflowStep]; the enclosing loop consumes
@@ -683,7 +650,7 @@ func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) err
 		if !ok {
 			return 0, conflict("form group mismatch")
 		}
-		if err := requireIdx(ops[0]); err != nil {
+		if err := stepIndexGuard(conflict, ops[0], expectedIdx); err != nil {
 			return 0, err
 		}
 		if err := validateFormAnswerOp(conflict, t, step, run, in, fa); err != nil {
@@ -693,7 +660,7 @@ func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) err
 		if !ok {
 			return 0, conflict("form group mismatch")
 		}
-		if err := requireIdx(ops[1]); err != nil {
+		if err := stepIndexGuard(conflict, ops[1], expectedIdx); err != nil {
 			return 0, err
 		}
 		if err := validateWorkflowStepOp(conflict, step, run, in, ws); err != nil {
@@ -701,58 +668,8 @@ func corroborateGroup(ctx context.Context, tx *sql.Tx, conflict func(string) err
 		}
 		return 2, nil
 
-	case domain.StepManualTask:
-		// Exact group [WorkflowStep]; the enclosing loop consumes only this one op
-		// and continues with any contiguous automatic groups.
-		if len(ops) == 0 {
-			return 0, conflict("manual group missing")
-		}
-		ws, ok := ops[0].(application.WorkflowStepOperation)
-		if !ok {
-			return 0, conflict("manual group mismatch")
-		}
-		if err := requireIdx(ops[0]); err != nil {
-			return 0, err
-		}
-		if err := validateWorkflowStepOp(conflict, step, run, in, ws); err != nil {
-			return 0, err
-		}
-		return 1, nil
-
 	case domain.StepResolve, domain.StepClose:
-		// Exact terminal transition group consumed as the remainder: resolve is
-		// exactly ONE transition; close follows the Ticket.Transition matrix (one or
-		// two ordered transitions). A terminal step is final, so no operation may
-		// follow it. The terminal already-state no-op (zero transitions) is handled by
-		// the enclosing loop, not here. The EXACT terminal outcome matrix (design
-		// S7) is enforced via validateTerminalMatrix, rejecting every
-		// wrong-but-domain-legal transition (a legal Ticket.Transition whose outcome
-		// is NOT the step's).
-		n := 0
-		startState := t.State
-		for n < len(ops) {
-			tr, ok := ops[n].(application.TransitionOperation)
-			if !ok {
-				break
-			}
-			if err := requireIdx(ops[n]); err != nil {
-				return 0, err
-			}
-			if err := validateTransitionOp(conflict, t, step, in.TicketID, tr); err != nil {
-				return 0, err
-			}
-			n++
-		}
-		if n == 0 {
-			return 0, conflict("terminal group missing transition")
-		}
-		if err := validateTerminalMatrix(conflict, step.Type, startState, t.State, n); err != nil {
-			return 0, err
-		}
-		if n != len(ops) {
-			return 0, conflict("terminal group mismatch")
-		}
-		return n, nil
+		return corroborateTerminalGroup(conflict, t, step, in.TicketID, expectedIdx, ops, "terminal", true)
 
 	default:
 		return 0, conflict("workflow step audit at terminal/unknown step")
@@ -793,13 +710,8 @@ func validateResultFacts(conflict func(string) error, t *domain.Ticket, run *app
 	if in.Result.Run.CurrentStepIndex != in.NextCursor || in.Result.Run.Status != in.NextRunStatus {
 		return conflict("workflow result run facts mismatch")
 	}
-	completed := in.NextRunStatus == "completed"
-	hasCompletedAt := in.Result.Run.CompletedAt != nil
-	if completed != hasCompletedAt {
-		return conflict("workflow completion facts mismatch")
-	}
-	if in.Result.Run.CompletedAt != nil && in.Result.Run.CompletedAt.Before(run.StartedAt) {
-		return conflict("workflow completion before run start")
+	if err := validateCompletionFacts(conflict, in.NextRunStatus, in.Result.Run.CompletedAt, run.StartedAt); err != nil {
+		return err
 	}
 	if in.Result.Ticket.State != t.State {
 		return conflict("workflow result ticket facts mismatch")
@@ -817,10 +729,9 @@ func validateResultFacts(conflict func(string) error, t *domain.Ticket, run *app
 // placeholder (creation assigns the ticket id) — a wrong nonzero id is rejected
 // with a typed conflict, never silently overwritten by the create.
 func validateCreateWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, def domain.WorkflowDefinition, in application.CreateTicketWithRunInput) error {
-	conflict := func(msg string) error { return domain.NewWorkflowPositionConflictError(msg) }
+	conflict := conflictError
 	// The created audit is validated FULLY (actor/id/action/nil-convention/plan
-	// time) BEFORE any stamping or persistence; a wrong fact is rejected with a
-	// typed conflict, never silently overwritten by the create.
+	// time) BEFORE any stamping or persistence — see validateCreatedAudit.
 	if err := validateCreatedAudit(conflict, t, in.CreatedAudit, in.StartedAt); err != nil {
 		return err
 	}
@@ -846,8 +757,7 @@ func validateCreateWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain
 	// Empty operations: MUST NOT early-return on cursor alone. The current step is
 	// validated against its type — a terminal automatic step either completes as an
 	// already-state no-op or requires its exact transition(s); a least_loaded step
-	// is the PR5 unresolved refusal; a human-pending step is a valid create-time
-	// wait (cursor unchanged, active).
+	// cannot resolve; a human-pending step is a valid create-time wait.
 	if len(ops) == 0 {
 		return validateEmptyOpsCreate(conflict, *t, def, in, cur)
 	}
@@ -868,8 +778,8 @@ func validateCreateWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain
 		}
 		// Creation only auto-advances automatic steps. A least_loaded step resolves its
 		// deterministic selection INSIDE this same transaction (design S6); an empty
-		// desk pool rolls back the whole create. A human step (claim/form/manual)
-		// always stops the walk.
+		// desk pool rolls back the whole create. A human step (claim/form) always
+		// stops the walk.
 		step := def[idx]
 		switch v := ops[i].(type) {
 		case application.LeastLoadedAssignmentOperation:
@@ -889,7 +799,7 @@ func validateCreateWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain
 			if v.Audit.TicketID != 0 {
 				return conflict("transition audit ticket id must be zero placeholder")
 			}
-			n, err := corroborateAutomaticGroup(conflict, &copyTicket, step, idx, ops[i:])
+			n, err := corroborateTerminalGroup(conflict, &copyTicket, step, 0, idx, ops[i:], "automatic step", false)
 			if err != nil {
 				return err
 			}
@@ -939,13 +849,8 @@ func validateCreatedAudit(conflict func(string) error, t *domain.Ticket, a domai
 
 // validateEmptyOpsCreate handles the create empty-operation path without an
 // early-return: it validates the CURRENT step against its type so a terminal
-// automatic step can never be left "waiting" by empty ops. Resolve/close complete
-// the run as a no-op ONLY from an already-terminal state (resolve from
-// resolved/closed; close from closed); from new/in_progress (and resolved for
-// close) the step REQUIRES its exact transition(s) and cancelled always rejects. A
-// least_loaded step is the PR5 unresolved refusal. A human-pending step is a valid
-// create-time wait (cursor unchanged, active). NextCursor/NextRunStatus/
-// NextTicketState/CompletedAt must agree with the chosen outcome.
+// automatic step can never be left "waiting" by empty ops. A human-pending step is
+// a valid create-time wait (cursor unchanged, active).
 func validateEmptyOpsCreate(conflict func(string) error, t domain.Ticket, def domain.WorkflowDefinition, in application.CreateTicketWithRunInput, cur int) error {
 	if cur < 0 || cur >= len(def) {
 		return conflict("workflow step index out of range")
@@ -970,26 +875,10 @@ func validateEmptyOpsCreate(conflict func(string) error, t domain.Ticket, def do
 	if step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil && step.AssignToDesk.Strategy != domain.StrategyClaim {
 		return domain.NewWorkflowUnrunnableError("")
 	}
-	// Human-pending (claim/form/manual) create-time wait. The run starts awaiting
-	// the FIRST human step and must stay there untouched: the initial waiting
-	// facts are EXACT — ExpectedCursor and NextCursor both stay 0, ExpectedRunStatus
-	// and NextRunStatus both stay active, CompletedAt is nil, and NextTicketState
-	// equals the current state (no state or assignee mutation). A cursor >0 or a
-	// moved/advanced cursor, a completed status or completion time, or any forged
-	// waiting fact is a typed conflict with total rollback (design S5).
-	return validateHumanPendingCreate(conflict, t, in, cur)
-}
-
-// validateHumanPendingCreate enforces the exact initial waiting facts for an empty
-// create plan whose current step is a human step (claim/form/manual). The run
-// begins awaiting the first human step and does not advance or complete: cursor
-// stays 0 (ExpectedCursor==0 and NextCursor==0), ExpectedRunStatus/NextRunStatus
-// stay active, CompletedAt is nil, and NextTicketState equals the current ticket
-// state (no state or assignee mutation). Any forged dimension — a nonzero planned
-// cursor, an advancing NextCursor, a completed status, a completion timestamp, or
-// an inconsistent next state — is rejected with a typed ErrWorkflowPositionConflict
-// and zero writes.
-func validateHumanPendingCreate(conflict func(string) error, t domain.Ticket, in application.CreateTicketWithRunInput, cur int) error {
+	// Human-pending (claim/form) create-time wait: the run starts awaiting the FIRST
+	// human step and must stay there untouched. Every initial waiting fact is EXACT —
+	// cursor 0, active, no completion time, no state or assignee mutation — so a
+	// forged waiting fact is a typed conflict with total rollback (design S5).
 	if cur != 0 {
 		return conflict("workflow position conflict")
 	}
@@ -1021,25 +910,35 @@ func validateCreateResultFacts(conflict func(string) error, t domain.Ticket, in 
 	if in.NextRunStatus != "active" && in.NextRunStatus != "completed" {
 		return conflict("workflow run status mismatch")
 	}
-	completed := in.NextRunStatus == "completed"
-	hasCompletedAt := in.CompletedAt != nil
-	if completed != hasCompletedAt {
+	return validateCompletionFacts(conflict, in.NextRunStatus, in.CompletedAt, in.StartedAt)
+}
+
+// validateCompletionFacts rechecks the declared run status against the declared
+// completion timestamp: a completed run carries one, any other status carries none,
+// and it is never before the run start. Creation and apply declare those two facts
+// separately, so the rule lives here once.
+func validateCompletionFacts(conflict func(string) error, nextStatus string, completedAt *time.Time, startedAt time.Time) error {
+	if (nextStatus == "completed") != (completedAt != nil) {
 		return conflict("workflow completion facts mismatch")
 	}
-	if in.CompletedAt != nil && in.CompletedAt.Before(in.StartedAt) {
+	if completedAt != nil && completedAt.Before(startedAt) {
 		return conflict("workflow completion before run start")
 	}
 	return nil
 }
 
-// corroborateAutomaticGroup validates one automatic terminal step's exact
-// transition group (one for resolve; one or two for close) on the ticket copy and
-// returns the number of operations consumed. Creation audits must use the zero
-// ticket-id placeholder, enforced via expectedTicketID=0.
-func corroborateAutomaticGroup(conflict func(string) error, t *domain.Ticket, step domain.WorkflowStep, expectedIdx int, ops []application.WorkflowOperation) (int, error) {
-	if len(ops) == 0 {
-		return 0, conflict("automatic operation group missing")
-	}
+// corroborateTerminalGroup validates ONE terminal step's exact transition group on
+// the ticket copy (one transition for resolve; one or two ordered ones for close)
+// and returns the number of operations consumed. A terminal step is final, so the
+// EXACT outcome matrix (validateTerminalMatrix) is enforced and a
+// wrong-but-domain-legal transition is refused too.
+//
+// label names the group in the failure message. strictIdx marks a plan whose group
+// must own every remaining operation and never interleave steps (apply); without it
+// the group ends at the first different step index, which is where a creation plan
+// continues with the next group. ticketID is the id the transition audits must
+// carry (0 = creation placeholder).
+func corroborateTerminalGroup(conflict func(string) error, t *domain.Ticket, step domain.WorkflowStep, ticketID int64, expectedIdx int, ops []application.WorkflowOperation, label string, strictIdx bool) (int, error) {
 	n := 0
 	startState := t.State
 	for n < len(ops) {
@@ -1047,30 +946,28 @@ func corroborateAutomaticGroup(conflict func(string) error, t *domain.Ticket, st
 		if !ok {
 			break
 		}
-		oi, err := opStepIndex(ops[n])
-		if err != nil {
+		if strictIdx {
+			if err := stepIndexGuard(conflict, ops[n], expectedIdx); err != nil {
+				return 0, err
+			}
+		} else if oi, err := opStepIndex(ops[n]); err != nil {
 			return 0, err
-		}
-		if oi != expectedIdx {
+		} else if oi != expectedIdx {
 			break
 		}
-		if err := validateTransitionOp(conflict, t, step, 0, tr); err != nil {
+		if err := validateTransitionOp(conflict, t, step, ticketID, tr); err != nil {
 			return 0, err
 		}
 		n++
 	}
 	if n == 0 {
-		return 0, conflict("automatic step group missing transition")
+		return 0, conflict(label + " group missing transition")
 	}
-	// resolve is exactly ONE transition to resolved; close is two ordered
-	// transitions (new -> resolved -> closed) at creation. A wrong-but-domain-legal
-	// automatic transition or a partial close is rejected (exact matrix). A terminal
-	// automatic step is final.
 	if err := validateTerminalMatrix(conflict, step.Type, startState, t.State, n); err != nil {
 		return 0, err
 	}
 	if n != len(ops) {
-		return 0, conflict("automatic step group mismatch")
+		return 0, conflict(label + " group mismatch")
 	}
 	return n, nil
 }
@@ -1094,22 +991,11 @@ func planHasLeastLoaded(ops []application.WorkflowOperation) bool {
 // Transition if the ticket is new)] — it resolves the deterministic selection via
 // leastLoadedAssigneeTx INSIDE the caller's immediate transaction and applies the
 // selected person + state to the ticket copy, then returns the number of
-// operations consumed by THIS group only (the enclosing loop continues with any
-// contiguous automatic groups). An empty desk pool returns
-// domain.WorkflowUnrunnableError so the whole submit rolls back (design S6). expectedTicketID is the ticket id the
-// transition audit must carry (0 = create placeholder). Pure validation — EXECUTION
-// happens in applyWorkflowOperations and never dispatches by step.Type.
+// operations consumed by THIS group only. An empty desk pool returns
+// domain.WorkflowUnrunnableError so the whole submit rolls back (design S6).
+// expectedTicketID is the ticket id the transition audit must carry (0 = create
+// placeholder).
 func corroborateLeastLoadedGroup(ctx context.Context, tx *sql.Tx, conflict func(string) error, t *domain.Ticket, step domain.WorkflowStep, expectedTicketID int64, expectedIdx int, ops []application.WorkflowOperation) (int, error) {
-	requireIdx := func(op application.WorkflowOperation) error {
-		oi, err := opStepIndex(op)
-		if err != nil {
-			return err
-		}
-		if oi != expectedIdx {
-			return conflict("workflow step group interleaved")
-		}
-		return nil
-	}
 	if len(ops) == 0 {
 		return 0, conflict("least_loaded group missing")
 	}
@@ -1117,7 +1003,7 @@ func corroborateLeastLoadedGroup(ctx context.Context, tx *sql.Tx, conflict func(
 	if !ok {
 		return 0, conflict("least_loaded group mismatch")
 	}
-	if err := requireIdx(ops[0]); err != nil {
+	if err := stepIndexGuard(conflict, ops[0], expectedIdx); err != nil {
 		return 0, err
 	}
 	if l.DeskID != step.AssignToDesk.DeskID {
@@ -1135,30 +1021,7 @@ func corroborateLeastLoadedGroup(ctx context.Context, tx *sql.Tx, conflict func(
 	// assignee id, which the plan cannot know before the transaction).
 	assign := selected
 	t.UserID = &assign
-	n := 1
-	// A least_loaded assignment on a NEW ticket MUST carry the exact new->in_progress
-	// transition (the runner plans it); an in_progress/later ticket MUST NOT carry one.
-	if t.State == domain.StateNew {
-		if n >= len(ops) {
-			return 0, conflict("least_loaded on new missing in-progress transition")
-		}
-		tr, ok := ops[n].(application.TransitionOperation)
-		if !ok {
-			return 0, conflict("least_loaded group mismatch")
-		}
-		if err := requireIdx(ops[n]); err != nil {
-			return 0, err
-		}
-		if err := validateTransitionOp(conflict, t, step, expectedTicketID, tr); err != nil {
-			return 0, err
-		}
-		n++
-	} else if n < len(ops) {
-		if _, ok := ops[n].(application.TransitionOperation); ok {
-			return 0, conflict("least_loaded transition on non-new step")
-		}
-	}
-	return n, nil
+	return routingTail(conflict, t, step, expectedTicketID, "least_loaded", expectedIdx, 1, ops)
 }
 
 // opStepIndex extracts the targeted step index from a sealed operation. An
@@ -1176,7 +1039,7 @@ func opStepIndex(op application.WorkflowOperation) (int, error) {
 	case application.LeastLoadedAssignmentOperation:
 		return v.StepIndex, nil
 	default:
-		return 0, fmt.Errorf("sqlite: unknown workflow operation %T", op)
+		return 0, unknownOperationError(op)
 	}
 }
 
@@ -1242,14 +1105,11 @@ func validateTransitionOp(conflict func(string) error, t *domain.Ticket, step do
 }
 
 // validateClaimOp corroborates a known claim against the pinned assign_to_desk
-// claim step. It ALWAYS rechecks the claimant is active, holds an agent/admin/root
-// role, and is a member of the current pinned desk — the same authorization for a
-// same-person claim and an A→B reassignment alike. It checks every assignment
-// audit fact (action/field/ticket/actor/name/from/to/time and that the trimmed
-// Reason equals the audit Reason exactly). A reassignment reason remains required
-// ONLY when the claim actually changes the assignee (A→B); a same-person claim
-// needs no fake reason. A same-person claim applies as a mutation/audit no-op for
-// the user field: it never re-writes the user or its audit on the copy.
+// claim step. It ALWAYS rechecks that the claimant is active, holds an
+// agent/admin/root role, and is a member of the current pinned desk — the same
+// authorization for a same-person claim and an A→B reassignment alike — and it
+// checks every assignment audit fact (action/desk/field/ticket/actor/name/from/to/
+// time) with no fabricated reason or note.
 func validateClaimOp(ctx context.Context, tx *sql.Tx, conflict func(string) error, t *domain.Ticket, step domain.WorkflowStep, run *application.WorkflowRun, in application.WorkflowMutationPlan, v application.ClaimAssignmentOperation) error {
 	if step.Type != domain.StepAssignToDesk || step.AssignToDesk == nil {
 		return conflict("claim at non-claim step")
@@ -1327,23 +1187,15 @@ func validateClaimOp(ctx context.Context, tx *sql.Tx, conflict func(string) erro
 	return nil
 }
 
-// validateWorkflowStepOp corroborates a human step-completion audit against a
-// NON-terminal human step (form, manual) and validates the exact human
-// actor/id/ticket/time facts. The action is the CLOSED semantic vocabulary:
-// workflow_requester_form / workflow_assignee_form for a form step (matching the
-// pinned form actor) and workflow_manual_task for a manual task. The legacy
-// workflow_step action is never accepted on a new event.
+// validateWorkflowStepOp corroborates a human step-completion audit against the
+// pinned form step. The action is the CLOSED semantic vocabulary —
+// workflow_requester_form / workflow_assignee_form, matching the pinned form actor
+// — never the legacy workflow_step or workflow_manual_task actions.
 func validateWorkflowStepOp(conflict func(string) error, step domain.WorkflowStep, run *application.WorkflowRun, in application.WorkflowMutationPlan, v application.WorkflowStepOperation) error {
 	a := v.Audit
-	want := domain.ActionWorkflowManualTask
-	if step.Type == domain.StepForm {
-		if step.Form == nil {
-			return conflict("workflow step audit at non-form step")
-		}
-		want = domain.ActionWorkflowAssigneeForm
-		if step.Form.Actor == domain.FormActorRequester {
-			want = domain.ActionWorkflowRequesterForm
-		}
+	want := domain.ActionWorkflowAssigneeForm
+	if step.Form.Actor == domain.FormActorRequester {
+		want = domain.ActionWorkflowRequesterForm
 	}
 	if a.Action != want {
 		return conflict("workflow step audit action mismatch")
@@ -1365,11 +1217,6 @@ func validateWorkflowStepOp(conflict func(string) error, step domain.WorkflowSte
 	}
 	if a.CreatedAt.Before(run.StartedAt) {
 		return conflict("workflow step before run start")
-	}
-	switch step.Type {
-	case domain.StepForm, domain.StepManualTask:
-	default:
-		return conflict("workflow step audit at terminal/unknown step")
 	}
 	return nil
 }
@@ -1416,16 +1263,12 @@ func validateFormAnswerOp(conflict func(string) error, t *domain.Ticket, step do
 // validatePositionalAnswers decodes a typed positional answer array and rechecks
 // it against the pinned form schema. The accepted values mirror the runner output:
 // checkbox → bool, short_text/long_text/single_select → string (already
-// trimmed/canonical by the runner).
+// trimmed/canonical by the runner). Malformed or trailing-garbage JSON, an object,
+// null, a wrong scalar, a wrong count, a missing required answer, or an unknown
+// option is a typed conflict — never silently persisted.
 func validatePositionalAnswers(conflict func(string) error, fields []domain.FormField, raw []byte) error {
 	var arr []json.RawMessage
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if err := d.Decode(&arr); err != nil {
-		return conflict("form answers malformed")
-	}
-	// Reject trailing content after the array as well.
-	if d.More() {
+	if err := json.Unmarshal(raw, &arr); err != nil {
 		return conflict("form answers malformed")
 	}
 	if len(arr) != len(fields) {
@@ -1477,65 +1320,104 @@ func validatePositionalAnswers(conflict func(string) error, fields []domain.Form
 	return nil
 }
 
-// recheckApplyUsersTx verifies the ticket's requester (active) and current
-// assignee (active agent+) during an Apply recheck. Any user-precondition
-// mismatch relative to the plan's expected identity facts is a TYPED
-// ErrWorkflowPositionConflict (never a NotFound/Inactive/Validation error);
-// genuine infrastructure/database errors still propagate untouched.
-func recheckApplyUsersTx(ctx context.Context, tx *sql.Tx, ticket *domain.Ticket) error {
-	if ticket.RequesterUserID != nil {
-		if err := requireApplyActiveUserTx(ctx, tx, *ticket.RequesterUserID, "requester"); err != nil {
-			return err
-		}
-	}
-	if ticket.UserID != nil {
-		if err := requireApplyActiveAgentTx(ctx, tx, *ticket.UserID); err != nil {
-			return err
-		}
-	}
-	return nil
+// userErrorStyle selects how a failed user precondition is reported. Both styles
+// prove the same facts; only the error differs, because a plan whose expected
+// user facts no longer hold is STALE (the surfaces answer a conflict), while a
+// create or a claim naming a missing/inactive/wrong-role user is invalid data
+// (the surfaces answer the domain's public errors).
+type userErrorStyle int
+
+const (
+	userErrorsDomain userErrorStyle = iota
+	userErrorsPlanConflict
+)
+
+// userFacts are the persisted facts a plan's user preconditions depend on.
+type userFacts struct {
+	exists bool
+	active bool
+	role   domain.Role
 }
 
-// requireApplyActiveUserTx is the conflict-typed counterpart used by the Apply
-// recheck: a missing or inactive requester/actor is a typed position conflict.
-func requireApplyActiveUserTx(ctx context.Context, tx *sql.Tx, id int64, kind string) error {
-	var active int
-	err := tx.QueryRowContext(ctx, `SELECT active FROM users WHERE id = ?`, id).Scan(&active)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.NewWorkflowPositionConflictError("workflow " + kind + " missing")
-	}
-	if err != nil {
-		return fmt.Errorf("sqlite: read %s user: %w", kind, err)
-	}
-	if active != 1 {
-		return domain.NewWorkflowPositionConflictError("workflow " + kind + " inactive")
-	}
-	return nil
-}
-
-// requireApplyActiveActorTx requires an active submitting actor during the Apply
-// recheck, mapping a missing/inactive actor to a typed position conflict.
-func requireApplyActiveActorTx(ctx context.Context, tx *sql.Tx, id int64) error {
-	return requireApplyActiveUserTx(ctx, tx, id, "actor")
-}
-
-// requireApplyActiveAgentTx requires an active agent+ current assignee during
-// the Apply recheck, mapping missing/inactive/wrong-role to a typed conflict.
-func requireApplyActiveAgentTx(ctx context.Context, tx *sql.Tx, id int64) error {
+// readUserFactsTx loads one user's persisted existence/active/role facts inside
+// the caller's transaction. A missing user is (exists=false, nil): each caller
+// names that fact itself.
+func readUserFactsTx(ctx context.Context, tx *sql.Tx, id int64) (userFacts, error) {
 	var active int
 	var role string
 	err := tx.QueryRowContext(ctx, `SELECT active, role FROM users WHERE id = ?`, id).Scan(&active, &role)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.NewWorkflowPositionConflictError("workflow assignee missing")
+		return userFacts{}, nil
 	}
+	if err != nil {
+		return userFacts{}, err
+	}
+	return userFacts{exists: true, active: active == 1, role: domain.Role(role)}, nil
+}
+
+// recheckTicketUsersTx rechecks the ticket's requester (active) and current
+// assignee (active agent+) — the persisted preconditions every fixed plan
+// depends on (design S5/S6). Creation and the apply recheck walk the same two
+// facts; style decides how a failure is reported.
+func recheckTicketUsersTx(ctx context.Context, tx *sql.Tx, t *domain.Ticket, style userErrorStyle) error {
+	if t.RequesterUserID != nil {
+		if err := recheckActiveUserTx(ctx, tx, *t.RequesterUserID, "requester", style); err != nil {
+			return err
+		}
+	}
+	if t.UserID != nil {
+		if err := recheckActiveAgentTx(ctx, tx, *t.UserID, style); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recheckActiveUserTx requires an existing, active user. kind names the fact in
+// the message ("requester", "actor").
+func recheckActiveUserTx(ctx context.Context, tx *sql.Tx, id int64, kind string, style userErrorStyle) error {
+	f, err := readUserFactsTx(ctx, tx, id)
+	if err != nil {
+		return fmt.Errorf("sqlite: read %s user: %w", kind, err)
+	}
+	switch {
+	case !f.exists:
+		if style == userErrorsPlanConflict {
+			return conflictError("workflow " + kind + " missing")
+		}
+		return &domain.NotFoundError{Kind: "user", ID: id}
+	case !f.active:
+		if style == userErrorsPlanConflict {
+			return conflictError("workflow " + kind + " inactive")
+		}
+		return domain.NewInactiveUserError(kind)
+	}
+	return nil
+}
+
+// recheckActiveAgentTx requires an existing, active user holding an agent+ role:
+// the assignment-target rule (design S5).
+func recheckActiveAgentTx(ctx context.Context, tx *sql.Tx, id int64, style userErrorStyle) error {
+	f, err := readUserFactsTx(ctx, tx, id)
 	if err != nil {
 		return fmt.Errorf("sqlite: read assignee user: %w", err)
 	}
-	if active != 1 {
-		return domain.NewWorkflowPositionConflictError("workflow assignee inactive")
-	}
-	if !domain.Role(role).AtLeast(domain.RoleAgent) {
-		return domain.NewWorkflowPositionConflictError("workflow assignee wrong role")
+	switch {
+	case !f.exists:
+		if style == userErrorsPlanConflict {
+			return conflictError("workflow assignee missing")
+		}
+		return &domain.NotFoundError{Kind: "user", ID: id}
+	case !f.active:
+		if style == userErrorsPlanConflict {
+			return conflictError("workflow assignee inactive")
+		}
+		return domain.NewInactiveUserError("user")
+	case !f.role.AtLeast(domain.RoleAgent):
+		if style == userErrorsPlanConflict {
+			return conflictError("workflow assignee wrong role")
+		}
+		return &domain.ValidationError{Field: "user", Message: domain.ErrMsgAssignTargetRole}
 	}
 	return nil
 }
@@ -1543,19 +1425,11 @@ func requireApplyActiveAgentTx(ctx context.Context, tx *sql.Tx, id int64) error 
 // claimantEligibleTx reports whether a user exists, is active, and holds an
 // agent+ role (the assignment-target eligibility rule).
 func claimantEligibleTx(ctx context.Context, tx *sql.Tx, userID int64) (bool, error) {
-	var active int
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT active, role FROM users WHERE id=?`, userID).Scan(&active, &role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	f, err := readUserFactsTx(ctx, tx, userID)
 	if err != nil {
 		return false, fmt.Errorf("sqlite: read claimant: %w", err)
 	}
-	if active != 1 || !domain.Role(role).AtLeast(domain.RoleAgent) {
-		return false, nil
-	}
-	return true, nil
+	return f.exists && f.active && f.role.AtLeast(domain.RoleAgent), nil
 }
 
 // deskMemberTx reports whether userID is an active member of deskID (the
@@ -1612,8 +1486,8 @@ func sameIntPtr(a, b *int64) bool {
 	return *a == *b
 }
 
-// refreshWorkflowResult reads the persisted ticket and run back AFTER the writes
-// (blocker 5: the result is refreshed state, never the caller-provided Result).
+// refreshWorkflowResult reads the persisted ticket and run back AFTER the writes:
+// the result is refreshed state, never the caller-provided Result.
 func refreshWorkflowResult(ctx context.Context, db *sql.DB, ticketID int64) (application.WorkflowExecutionResult, error) {
 	t, err := scanTicketFrom(db.QueryRowContext(ctx, `SELECT `+ticketColumns+` FROM tickets t WHERE t.id=?`, ticketID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1632,21 +1506,22 @@ func refreshWorkflowResult(ctx context.Context, db *sql.DB, ticketID int64) (app
 // currentVersionTx reads the category's current published version id and its
 // immutable steps_json. A category with no current version returns (0, "", nil)
 // — availability is the caller's check (create rechecks it inside the tx).
-func currentVersionTx(ctx context.Context, tx *sql.Tx, categoryID int64) (int64, string, error) {
+func currentVersionTx(ctx context.Context, tx *sql.Tx, categoryID int64) (int64, string, domain.OnFinish, error) {
 	var (
-		cur   int64
-		steps string
+		cur      int64
+		steps    string
+		onFinish string
 	)
-	err := tx.QueryRowContext(ctx, `SELECT wv.id, wv.steps_json FROM category_workflows cw
+	err := tx.QueryRowContext(ctx, `SELECT wv.id, wv.steps_json, wv.on_finish FROM category_workflows cw
 		JOIN workflow_versions wv ON wv.id = cw.current_version_id AND wv.category_id = cw.category_id
-		WHERE cw.category_id = ?`, categoryID).Scan(&cur, &steps)
+		WHERE cw.category_id = ?`, categoryID).Scan(&cur, &steps, &onFinish)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", nil
+		return 0, "", "", nil
 	}
 	if err != nil {
-		return 0, "", fmt.Errorf("sqlite: read current version: %w", err)
+		return 0, "", "", fmt.Errorf("sqlite: read current version: %w", err)
 	}
-	return cur, steps, nil
+	return cur, steps, domain.OnFinish(onFinish), nil
 }
 
 // createTicketWithRunTx inserts the workflow-pinned ticket inside the caller's
@@ -1693,11 +1568,10 @@ func insertRunTx(ctx context.Context, tx *sql.Tx, ticketID int64, cursor int, st
 }
 
 // applyCursorCAS advances the run cursor/status and completion timestamp via a
-// compare-and-swap on the expected cursor/status. It is the SHARED cursor CAS used
-// by BOTH CreateTicketWithRun and ApplyWorkflowPlan (task 5.4). Unchanged rows
-// mean the expected cursor/status no longer holds — a typed position conflict with
-// no writes (design S5 concurrency: the first commit advances; a stale plan fails).
-// Concrete values only: no callback or generic transaction API.
+// compare-and-swap on the expected cursor/status — the SHARED cursor CAS used by
+// BOTH CreateTicketWithRun and ApplyWorkflowPlan. Unchanged rows mean the expected
+// cursor/status no longer holds: a typed position conflict with no writes (design
+// S5 concurrency: the first commit advances; a stale plan fails).
 func applyCursorCAS(ctx context.Context, tx *sql.Tx, ticketID int64, expectedCursor int, expectedStatus string, nextCursor int, nextStatus string, completedAt *time.Time) error {
 	res, err := tx.ExecContext(ctx, `UPDATE ticket_workflow_runs
 		SET current_step_index = ?, status = ?, completed_at = ?
@@ -1712,7 +1586,7 @@ func applyCursorCAS(ctx context.Context, tx *sql.Tx, ticketID int64, expectedCur
 		return fmt.Errorf("sqlite: update run rows: %w", err)
 	}
 	if n == 0 {
-		return domain.NewWorkflowPositionConflictError("workflow position conflict")
+		return conflictError("workflow position conflict")
 	}
 	return nil
 }
@@ -1751,60 +1625,6 @@ func scanRunRow(ctx context.Context, q rowQuerier, ticketID int64) (*application
 		r.CompletedAt = &v
 	}
 	return &r, nil
-}
-
-// recheckTicketUsersTx verifies the ticket's requester and assignee users exist,
-// are active, and (for an assignee) hold an agent+ role — the persisted
-// preconditions the fixed plan depends on (design S5/S6). Failures roll back.
-func recheckTicketUsersTx(ctx context.Context, tx *sql.Tx, t *domain.Ticket) error {
-	if t.RequesterUserID != nil {
-		if err := requireActiveUserTx(ctx, tx, *t.RequesterUserID, "requester"); err != nil {
-			return err
-		}
-	}
-	if t.UserID != nil {
-		if err := requireActiveAgentTx(ctx, tx, *t.UserID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// requireActiveUserTx ensures a user exists and is active (for a requester).
-func requireActiveUserTx(ctx context.Context, tx *sql.Tx, id int64, kind string) error {
-	var active int
-	err := tx.QueryRowContext(ctx, `SELECT active FROM users WHERE id = ?`, id).Scan(&active)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &domain.NotFoundError{Kind: "user", ID: id}
-	}
-	if err != nil {
-		return fmt.Errorf("sqlite: read %s user: %w", kind, err)
-	}
-	if active != 1 {
-		return domain.NewInactiveUserError(kind)
-	}
-	return nil
-}
-
-// requireActiveAgentTx ensures a user exists, is active, and holds an agent+
-// role (the assignment-target rule, design S5).
-func requireActiveAgentTx(ctx context.Context, tx *sql.Tx, id int64) error {
-	var active int
-	var role string
-	err := tx.QueryRowContext(ctx, `SELECT active, role FROM users WHERE id = ?`, id).Scan(&active, &role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &domain.NotFoundError{Kind: "user", ID: id}
-	}
-	if err != nil {
-		return fmt.Errorf("sqlite: read assignee user: %w", err)
-	}
-	if active != 1 {
-		return domain.NewInactiveUserError("user")
-	}
-	if !domain.Role(role).AtLeast(domain.RoleAgent) {
-		return &domain.ValidationError{Field: "user", Message: domain.ErrMsgAssignTargetRole}
-	}
-	return nil
 }
 
 // applyWorkflowOperations applies the sealed, ordered, data-only operation list
@@ -1853,15 +1673,6 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 			if err := appendAuditEventsTx(ctx, tx, v.Audit); err != nil {
 				return err
 			}
-			// Amendment 2 (WA.4): the optional manual-task solution persists in
-			// ticket_manual_solutions ONLY when non-empty, reusing the operation's
-			// audit actor-user-id/created-at facts so completion, cursor, audit,
-			// and solution commit or roll back together in this one unit.
-			if v.Solution != "" {
-				if err := insertManualSolutionTx(ctx, tx, t.ID, v.StepIndex, v.Solution, v.Audit.ActorUserID, v.Audit.CreatedAt); err != nil {
-					return err
-				}
-			}
 			t.UpdatedAt = v.Audit.CreatedAt
 			lastAt = v.Audit.CreatedAt
 		case application.FormAnswerOperation:
@@ -1871,7 +1682,7 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 			t.UpdatedAt = v.SubmittedAt
 			lastAt = v.SubmittedAt
 		case application.ClaimAssignmentOperation:
-			if err := requireActiveAgentTx(ctx, tx, v.AssigneeUserID); err != nil {
+			if err := recheckActiveAgentTx(ctx, tx, v.AssigneeUserID, userErrorsDomain); err != nil {
 				return err
 			}
 			// The claim's contextual workflow_assignment row IS its visible completion
@@ -1886,17 +1697,6 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 				return err
 			}
 		case application.LeastLoadedAssignmentOperation:
-			// Deterministic selection inside the SAME immediate transaction (design
-			// S6): the selected person + assignment audit + (separately-planned)
-			// state transition + cursor persist as one atomic unit. An empty desk
-			// pool fails the whole submit with no partial writes.
-			selected, err := leastLoadedAssigneeTx(ctx, tx, v.DeskID)
-			if err != nil {
-				return err
-			}
-			if selected == 0 {
-				return domain.NewWorkflowUnrunnableError("")
-			}
 			// The deterministic selection resolves INSIDE the SAME immediate transaction
 			// (design S6): the selected person's contextual workflow_assignment row +
 			// (separately-planned) state transition + cursor persist as one atomic unit.
@@ -1904,6 +1704,13 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 			// least_loaded completion writes EXACTLY ONE structured row — including a
 			// same-person selection (from==to, no fake reason). The from fact is read
 			// BEFORE the user field is set so the row records the true prior assignee.
+			selected, err := leastLoadedAssigneeTx(ctx, tx, v.DeskID)
+			if err != nil {
+				return err
+			}
+			if selected == 0 {
+				return domain.NewWorkflowUnrunnableError("")
+			}
 			field := "user"
 			from := ""
 			if t.UserID != nil {
@@ -1912,8 +1719,8 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 			to := strconv.FormatInt(selected, 10)
 			desk := v.DeskID
 			// Seal the operation's zero-based pinned step index onto the
-			// adapter-built assignment row (PR10): the selection resolves inside
-			// this transaction, but its correlation key was planned up front.
+			// adapter-built assignment row: the selection resolves inside this
+			// transaction, but its correlation key was planned up front.
 			idx := v.StepIndex
 			a := domain.AuditEvent{TicketID: t.ID, Actor: "workflow", ActorUserID: nil, Action: domain.ActionWorkflowAssignment, Field: &field, FromValue: &from, ToValue: &to, DeskID: &desk, StepIndex: &idx, CreatedAt: lastAt}
 			if err := appendAuditEventsTx(ctx, tx, a); err != nil {
@@ -1921,10 +1728,9 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 			}
 			t.UserID = &selected
 			t.UpdatedAt = lastAt
-			// The application decided the rows this step produces for whichever
-			// member it selects; the recipient is the selection made right above, so
-			// the rows join the same transaction (S10 automatic least_loaded routing,
-			// S11).
+			// The rows the plan decided for whichever member this step selects are
+			// completed HERE, where the recipient exists (S10 automatic least_loaded
+			// routing, S11).
 			//
 			// S10 "never the person who performed the action": the selection can
 			// land back on the agent whose completion triggered the routing (a
@@ -1976,7 +1782,7 @@ func applyWorkflowOperations(ctx context.Context, tx *sql.Tx, t *domain.Ticket, 
 				}
 			}
 		default:
-			return fmt.Errorf("sqlite: unknown workflow operation %T", op)
+			return unknownOperationError(op)
 		}
 	}
 	return nil
@@ -2035,22 +1841,6 @@ func insertAnswerTx(ctx context.Context, tx *sql.Tx, ticketID int64, stepIndex i
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_form_answers (ticket_id, step_index, answers_json, submitted_by_user_id, submitted_at)
 		VALUES (?, ?, ?, ?, ?)`, ticketID, stepIndex, string(answers), submittedBy, formatTime(at)); err != nil {
 		return fmt.Errorf("sqlite: insert form answer: %w", err)
-	}
-	return nil
-}
-
-// insertManualSolutionTx persists one completed manual task's optional solution
-// (Amendment 2 migration 0009), keyed by the sealed persisted step index and
-// attributed with the SAME actor-user-id/timestamp facts as its completion
-// audit. The actor id is mandatory: a manual completion audit without a human
-// actor fails closed rather than writing an unattributable solution.
-func insertManualSolutionTx(ctx context.Context, tx *sql.Tx, ticketID int64, stepIndex int, solution string, actorUserID *int64, at time.Time) error {
-	if actorUserID == nil {
-		return fmt.Errorf("sqlite: manual solution requires the completion audit's human actor id")
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_manual_solutions (ticket_id, step_index, solution, created_by_user_id, created_at)
-		VALUES (?, ?, ?, ?, ?)`, ticketID, stepIndex, solution, *actorUserID, formatTime(at)); err != nil {
-		return fmt.Errorf("sqlite: insert manual solution: %w", err)
 	}
 	return nil
 }

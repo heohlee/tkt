@@ -9,6 +9,7 @@ import (
 
 	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
+	"github.com/heohlee/tkt/internal/i18n"
 )
 
 func wf(s ...domain.WorkflowStep) domain.WorkflowDefinition { return s }
@@ -21,13 +22,33 @@ func least(d int64) domain.WorkflowStep {
 func fm(a domain.FormActor, f ...domain.FormField) domain.WorkflowStep {
 	return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: a, Fields: f}}
 }
-func man() domain.WorkflowStep {
-	return domain.WorkflowStep{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}
+func fieldlessPersonStep() domain.WorkflowStep {
+	return personStep("do")
 }
+
+// pinnedVersion models the version an execution snapshot carries. A fixture that
+// ends its definition with a terminal step is expressing the version's ON-FINISH
+// setting (S5): that step is not authored, so it is stripped into OnFinish and
+// the runner appends it again itself. Every step index in the expectations
+// therefore stays exactly the same.
+func pinnedVersion(def domain.WorkflowDefinition) (domain.WorkflowDefinition, domain.OnFinish) {
+	if len(def) == 0 {
+		return def, domain.OnFinishLeaveOpen
+	}
+	switch def[len(def)-1].Type {
+	case domain.StepResolve:
+		return def[:len(def)-1], domain.OnFinishResolve
+	case domain.StepClose:
+		return def[:len(def)-1], domain.OnFinishClose
+	}
+	return def, domain.OnFinishLeaveOpen
+}
+
 func snap(st domain.State, cur int, def domain.WorkflowDefinition) application.WorkflowExecutionSnapshot {
 	n := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
 	t := &domain.Ticket{ID: 1, State: st, CreatedAt: n, UpdatedAt: n, RequesterUserID: ptr(int64(1))}
-	return application.WorkflowExecutionSnapshot{Ticket: t, Run: &application.WorkflowRun{TicketID: 1, CurrentStepIndex: cur, Status: "active", StartedAt: n}, Workflow: def}
+	authored, onFinish := pinnedVersion(def)
+	return application.WorkflowExecutionSnapshot{Ticket: t, Run: &application.WorkflowRun{TicketID: 1, CurrentStepIndex: cur, Status: "active", StartedAt: n}, Workflow: authored, OnFinish: onFinish}
 }
 func TestWorkflowRunner_PositionConflict(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
@@ -101,15 +122,20 @@ func TestWorkflowRunner_LifecycleAndAssignment(t *testing.T) {
 			t.Fatalf("least op %+v", pl.Operations[0])
 		}
 	})
-	t.Run("manual advances", func(t *testing.T) {
-		s := snap(domain.StateNew, 0, wf(man()))
+	t.Run("person form advances with no answers", func(t *testing.T) {
+		s := snap(domain.StateNew, 0, wf(fieldlessPersonStep()))
 		s.Ticket.UserID = ptr(int64(1))
 		pl, err := r.PlanComplete(context.Background(), s, application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 1})
-		if err != nil || pl.NextCursor != 1 || len(pl.Operations) != 1 {
-			t.Fatalf("manual %v %+v", err, pl.Operations)
+		if err != nil || pl.NextCursor != 1 || len(pl.Operations) != 2 {
+			t.Fatalf("person step %v %+v", err, pl.Operations)
 		}
-		if _, ok := pl.Operations[0].(application.WorkflowStepOperation); !ok {
-			t.Fatalf("manual op %+v", pl.Operations[0])
+		fa, ok := pl.Operations[0].(application.FormAnswerOperation)
+		if !ok || string(fa.AnswersJSON) != "[]" {
+			t.Fatalf("instructions-only answer = %+v, want the empty array", pl.Operations[0])
+		}
+		ws, ok := pl.Operations[1].(application.WorkflowStepOperation)
+		if !ok || ws.Audit.Action != domain.ActionWorkflowAssigneeForm {
+			t.Fatalf("person completion audit = %+v", pl.Operations[1])
 		}
 	})
 	t.Run("terminal resolve from new completes", func(t *testing.T) {
@@ -211,7 +237,7 @@ func TestWorkflowRunner_FormDecoding(t *testing.T) {
 	t.Run("required checkbox error names the field", func(t *testing.T) {
 		_, err := r.PlanComplete(context.Background(), s0, application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 1, RawAnswers: application.RawPositionalValues{{Position: 0, Values: []string{"hi"}}}})
 		var v *domain.ValidationError
-		if !errors.As(err, &v) || v.Field != "agree" || v.Message != "Step 2: agree must be ticked" {
+		if !errors.As(err, &v) || v.Field != "agree" || v.Message != "Step 1: Agree must be ticked" {
 			t.Fatalf("required checkbox must reject with a field-named message, got %#v", err)
 		}
 	})
@@ -245,4 +271,134 @@ func TestWorkflowRunner_FormDecoding(t *testing.T) {
 			t.Fatalf("pinned")
 		}
 	})
+}
+
+// TestWorkflowRunner_RequiredAnswerNamesTheLabelAndTheStep pins the message the
+// operator reads when a required answer is missing (L24): it names the field by
+// its label and the step the operator is standing on, never the field's
+// zero-based position inside that step or its internal key. The summary of the
+// error is the English wording the API returns, and the catalogue key plus its
+// args are what a localized surface renders.
+func TestWorkflowRunner_RequiredAnswerNamesTheLabelAndTheStep(t *testing.T) {
+	r := application.NewWorkflowRunner(fixedClock())
+	// The field sits at position 0 INSIDE a step that is the SECOND step, so a
+	// field-indexed message and a step-indexed one cannot be confused.
+	for _, tc := range []struct {
+		name  string
+		field domain.FormField
+	}{
+		{"short text", domain.FormField{Key: "field_0", Label: "Short summary", Kind: domain.FieldShortText, Required: true}},
+		{"single select", domain.FormField{Key: "field_0", Label: "Region", Kind: domain.FieldSingleSelect, Required: true, Options: []string{"EU", "US"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := wf(claim(1), fm(domain.FormActorRequester, tc.field))
+			_, err := r.PlanComplete(context.Background(), snap(domain.StateNew, 1, def), application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 2})
+			var v *domain.ValidationError
+			if !errors.As(err, &v) {
+				t.Fatalf("a missing required answer must reject, got %#v", err)
+			}
+			want := "Step 2: " + tc.field.Label + " is required"
+			if v.Key != "error.answers.required" {
+				t.Errorf("required answer key = %q, want error.answers.required", v.Key)
+			}
+			if v.Message != want {
+				t.Errorf("required answer message = %q, want %q", v.Message, want)
+			}
+			if len(v.Args) != 2 || v.Args[0] != 2 || v.Args[1] != tc.field.Label {
+				t.Errorf("required answer args = %#v, want the step number 2 and the label %q", v.Args, tc.field.Label)
+			}
+			// The field key stays the anchoring identity for anything that needs to
+			// point at the control; it is simply never the sentence.
+			if v.Field != tc.field.Key {
+				t.Errorf("required answer field = %q, want the anchoring key %q", v.Field, tc.field.Key)
+			}
+			if got := i18n.New(i18n.Spanish).Tf(v.Key, v.Args...); got != "Paso 2: falta completar "+tc.field.Label {
+				t.Errorf("localized required answer = %q, want the label in the Spanish sentence", got)
+			}
+		})
+	}
+}
+
+// TestWorkflowRunner_AnswerRejectionsNameTheLabelAndTheStep pins the sibling
+// refusals (L25): an invalid option, an invalid checkbox value and an unticked
+// required checkbox name the field by its label and the one-based step the
+// operator is standing on, never the field's index inside that step or its
+// internal key. The Spanish sentences are gender-neutral (L26): they never use
+// an article or an adjective that has to agree with the label's grammatical
+// gender, so they read the same for "Region" and for "Fecha".
+func TestWorkflowRunner_AnswerRejectionsNameTheLabelAndTheStep(t *testing.T) {
+	r := application.NewWorkflowRunner(fixedClock())
+	// The field sits at position 0 INSIDE a step that is the SECOND step, so a
+	// field-indexed message and a step-indexed one cannot be confused.
+	for _, tc := range []struct {
+		name  string
+		field domain.FormField
+		raw   []string
+		key   string
+		en    string
+		es    string
+		args  []any
+	}{
+		{
+			name:  "invalid option",
+			field: domain.FormField{Key: "field_0", Label: "Region", Kind: domain.FieldSingleSelect, Required: true, Options: []string{"EU", "US"}},
+			raw:   []string{"Mars"},
+			key:   "error.answers.invalid_option",
+			en:    `Step 2: Region has an invalid option "Mars"`,
+			es:    `Paso 2: Region no es una opción válida ("Mars")`,
+			args:  []any{2, "Region", "Mars"},
+		},
+		{
+			name:  "invalid checkbox value",
+			field: domain.FormField{Key: "field_0", Label: "Signature", Kind: domain.FieldCheckbox},
+			raw:   []string{"maybe"},
+			key:   "error.answers.invalid_checkbox",
+			en:    "Step 2: Signature has an invalid checkbox value",
+			es:    "Paso 2: Signature no tiene un valor de casilla válido",
+			args:  []any{2, "Signature"},
+		},
+		{
+			name:  "unticked required checkbox",
+			field: domain.FormField{Key: "field_0", Label: "Signature", Kind: domain.FieldCheckbox, Required: true},
+			key:   "error.answers.must_be_ticked",
+			en:    "Step 2: Signature must be ticked",
+			es:    "Paso 2: falta marcar Signature",
+			args:  []any{2, "Signature"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := wf(claim(1), fm(domain.FormActorRequester, tc.field))
+			raw := application.RawPositionalValues{}
+			if tc.raw != nil {
+				raw = append(raw, application.RawPositionalValue{Position: 0, Values: tc.raw})
+			}
+			_, err := r.PlanComplete(context.Background(), snap(domain.StateNew, 1, def), application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 1, ExpectedPosition: 2, RawAnswers: raw})
+			var v *domain.ValidationError
+			if !errors.As(err, &v) {
+				t.Fatalf("the rejected answer must carry a validation error, got %#v", err)
+			}
+			if v.Key != tc.key {
+				t.Errorf("key = %q, want %q", v.Key, tc.key)
+			}
+			if v.Message != tc.en {
+				t.Errorf("message = %q, want %q", v.Message, tc.en)
+			}
+			if len(v.Args) != len(tc.args) {
+				t.Fatalf("args = %#v, want %#v", v.Args, tc.args)
+			}
+			for i := range tc.args {
+				if v.Args[i] != tc.args[i] {
+					t.Errorf("args[%d] = %#v, want %#v", i, v.Args[i], tc.args[i])
+				}
+			}
+			// The field key stays the anchoring identity for anything that has to
+			// point at the control; it is simply never the sentence.
+			if v.Field != tc.field.Key {
+				t.Errorf("field = %q, want the anchoring key %q", v.Field, tc.field.Key)
+			}
+			if got := i18n.New(i18n.Spanish).Tf(v.Key, v.Args...); got != tc.es {
+				t.Errorf("localized = %q, want %q", got, tc.es)
+			}
+		})
+	}
 }

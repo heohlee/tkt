@@ -4,9 +4,9 @@
  * (returns to manual in_progress with workflow detached).
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { base, createUserAsAdmin, loginAs, loginAsSeeded, logout } from "./helpers/auth.js";
-import { createTicketViaUi } from "./helpers/navigation.js";
+import { createCategoryViaUi, createTicketViaUi } from "./helpers/navigation.js";
 import {
   assertNoHorizontalOverflow,
   assertNothingClipped,
@@ -19,6 +19,14 @@ import {
   pickerButton,
   transitionAction,
 } from "./helpers/ticket.js";
+import {
+  addStepField,
+  addWorkflowStep,
+  openWorkflowBuilder,
+  saveWorkflow,
+  setStepActor,
+  setStepInstructions,
+} from "./helpers/workflow.js";
 import { startServer, stopServer } from "../server-lifecycle.js";
 
 // ---------- Lifecycle ----------
@@ -35,34 +43,49 @@ test.describe("Ticket confirmation", () => {
 
   /**
    * Create a requester-owned ticket driven to `resolved`, then return it to the
-   * requester. With a `solution`, the admin also assigns the ticket to
-   * themselves and completes the pinned manual step WITH that solution, so the
-   * ticket carries a historical completion before it is resolved.
+   * requester. With a `workNote`, the admin first publishes a category whose one
+   * person step asks the assignee for that note, then assigns the ticket to
+   * themselves and answers the step, so the ticket carries a historical
+   * completion — its answers and the person responsible — before it is resolved.
+   * S4: one person step with optional fields, and the answer is the completion.
    */
   async function requesterOwnedResolvedTicket(
-    page: import("@playwright/test").Page,
+    page: Page,
     requesterEmail: string,
     requesterPassword: string,
-    solution: string | null = null,
+    workNote: string | null = null,
   ): Promise<string> {
     // The caller is logged in as admin (to create the user); log out first so
     // the requester session is clean before they create their own ticket.
     await logout(page);
+    let category = "General";
+    if (workNote !== null) {
+      await loginAsSeeded(page);
+      category = "Confirmation notes " + Date.now().toString(36).slice(2, 8);
+      const categoryID = await createCategoryViaUi(page, category);
+      await openWorkflowBuilder(page, categoryID);
+      const step = await addWorkflowStep(page, "form");
+      await setStepActor(step, "assignee");
+      await setStepInstructions(step, "Record what you changed");
+      await addStepField(step, { label: "What was the fix", kind: "long_text" });
+      await saveWorkflow(page);
+      await logout(page);
+    }
     // Requester (role user) creates the ticket → they become the requester.
     await loginAs(page, requesterEmail, requesterPassword);
     const title = "Confirmation probe " + Date.now().toString(36).slice(2, 8);
     const id = await createTicketViaUi(page, {
       title,
       description: "probe",
-      category: "General",
+      category,
       priority: "high",
     });
     // Admin drives new → in_progress → resolved (the requester can't transition).
     await logout(page);
     await loginAsSeeded(page);
-    if (solution !== null) {
-      // A manual-task step requires the current assignee, so claim the ticket
-      // first, then complete the pinned step with the visible solution.
+    if (workNote !== null) {
+      // A person step asks its actor: as the assignee, the admin claims the
+      // ticket first, then answers the step through its own form.
       await page.goto(base() + `/tickets/${id}`);
       await assertHtmxSwap(
         page,
@@ -77,11 +100,11 @@ test.describe("Ticket confirmation", () => {
         },
       );
       const pending = page.locator("#workflow-pending");
-      await expect(pending.getByLabel("Solution (optional)")).toBeVisible();
+      await expect(pending.getByLabel("What was the fix")).toBeVisible();
       await assertHtmxSwap(
         page,
         async () => {
-          await pending.getByLabel("Solution (optional)").fill(solution);
+          await pending.getByLabel("What was the fix").fill(workNote);
           await pending.getByRole("button", { name: "Complete" }).click();
         },
         {
@@ -91,7 +114,9 @@ test.describe("Ticket confirmation", () => {
           hxTarget: "#ticket-detail",
         },
       );
-      await expect(page.locator("#workflow-pending")).toHaveCount(0);
+      // The run ends with that step and the card stays as its read-only summary
+      // (T7, S8), which is the history the rejected reopen has to keep.
+      await expect(page.locator("#workflow-pending")).toHaveClass(/workflow-pending-finished/);
     }
     for (const target of ["in_progress", "resolved"] as const) {
       await page.goto(base() + `/tickets/${id}`);
@@ -249,16 +274,24 @@ test.describe("Ticket confirmation", () => {
       password: requesterPassword,
     });
 
-    const solution = "Replaced the failed disk and restarted the worker";
+    const workNote = "Replaced the failed disk and restarted the worker";
     const id = await requesterOwnedResolvedTicket(
       page,
       requesterEmail,
       requesterPassword,
-      solution,
+      workNote,
     );
 
     await page.goto(base() + `/tickets/${id}`);
     await expect(page.locator(".resolution-confirmation")).toBeVisible();
+    // While the ticket still carries its workflow, the completed step's answers
+    // stay in the activity under the labels the step asked them with (S4).
+    const pinnedHistory = page.locator("#timeline .timeline-entry.timeline-form", {
+      hasText: workNote,
+    });
+    await expect(pinnedHistory).toHaveCount(1);
+    await expect(pinnedHistory.locator("dt")).toHaveText("What was the fix");
+    await expect(pinnedHistory.locator("dd").first()).toHaveText(workNote);
     const rejectBtn = page.getByRole("button", { name: /No, I still need help/i });
     await expect(rejectBtn).toBeVisible();
 
@@ -276,26 +309,29 @@ test.describe("Ticket confirmation", () => {
     );
     expect(resp.status()).toBe(200);
 
-    // State `in_progress`; panel gone; no workflow pending card (manual).
+    // State `in_progress`; panel gone; the detached ticket keeps no run card.
     await expect(page.getByText("In Progress").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator(".resolution-confirmation")).toHaveCount(0);
     await expect(page.locator("#workflow-pending")).toHaveCount(0);
 
-    // Issue #264: the detached reopen must keep the historical completion's
-    // solution and its responsible person, and the retained assignee, for the
-    // requester — before and after a reload.
+    // Issue #264: the detached reopen must keep the historical completion row and
+    // the person responsible, and the retained assignee, for the requester,
+    // before and after a reload. The answers themselves went with the pinned
+    // definition the detach released (S4), and the row never fabricates a detail
+    // it cannot honestly recover
+    // (Go: TestTimelineDetachedManualEventRendersByItsLabel).
     const assertReopenedHistory = async () => {
-      const completedTask = page.locator("#timeline .timeline-entry.timeline-manual", {
-        hasText: solution,
+      const completedTask = page.locator("#timeline .timeline-entry.timeline-event", {
+        hasText: "submitted work details",
       });
       await expect(completedTask).toHaveCount(1);
       // One grammar (issue #386, S3): the head line carries the actor and the
       // verb, with no nested body block.
       await expect(completedTask.locator(".timeline-entry-head .narrative")).toHaveText(
-        "Alice Admin completed the task",
+        "Alice Admin submitted work details",
       );
-      await expect(completedTask.getByText("Solution", { exact: true })).toHaveCount(1);
-      await expect(completedTask.locator("dd").first()).toHaveText(solution);
+      await expect(completedTask.locator("dt")).toHaveCount(0);
+      await expect(completedTask).not.toHaveClass(/timeline-form/);
       // The requester reads the assignee, never a picker (issue #263, S6).
       await expect(page.locator("#assign-user-value")).toHaveText("Alice Admin");
       await expect(page.locator("#workflow-pending")).toHaveCount(0);

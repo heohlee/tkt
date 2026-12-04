@@ -20,8 +20,8 @@ func TestCountCleanup(t *testing.T) {
 		if strings.Contains(body, `class="workflow-pane-count"`) {
 			t.Error("workflow step count remains")
 		}
-		if !strings.Contains(body, `class="workflow-step-rail"`) {
-			t.Error("workflow step rail missing")
+		if !strings.Contains(body, `class="workflow-step-list"`) {
+			t.Error("workflow step list missing")
 		}
 	})
 	t.Run("folders", func(t *testing.T) {

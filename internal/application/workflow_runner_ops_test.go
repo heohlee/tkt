@@ -133,14 +133,18 @@ func TestWorkflowRunner_OrderedOperations(t *testing.T) {
 			},
 		},
 		{
-			name:  "manual workflow step only",
-			s:     snapWith(domain.StateInProgress, 0, wf(man()), nil, ptr(int64(9))),
+			name:  "instructions-only person step completes with no answers",
+			s:     snapWith(domain.StateInProgress, 0, wf(fieldlessPersonStep()), nil, ptr(int64(9))),
 			cmd:   cmdFor(9, nil),
-			kinds: []string{"WorkflowStepOperation"},
+			kinds: []string{"FormAnswerOperation", "WorkflowStepOperation"},
 			verify: func(t *testing.T, pl application.WorkflowMutationPlan) {
-				ws := pl.Operations[0].(application.WorkflowStepOperation)
-				if ws.StepIndex != 0 || ws.Audit.Actor != actorName(9) || ws.Audit.Action != domain.ActionWorkflowManualTask || ws.Audit.ActorUserID == nil || *ws.Audit.ActorUserID != 9 {
-					t.Fatalf("manual step %+v", ws)
+				fa, ok := pl.Operations[0].(application.FormAnswerOperation)
+				if !ok || fa.StepIndex != 0 || string(fa.AnswersJSON) != "[]" || fa.SubmittedByUserID != 9 {
+					t.Fatalf("instructions-only answer %+v", fa)
+				}
+				ws := pl.Operations[1].(application.WorkflowStepOperation)
+				if ws.StepIndex != 0 || ws.Audit.Actor != actorName(9) || ws.Audit.Action != domain.ActionWorkflowAssigneeForm || ws.Audit.ActorUserID == nil || *ws.Audit.ActorUserID != 9 {
+					t.Fatalf("person step %+v", ws)
 				}
 			},
 		},
@@ -242,7 +246,8 @@ func TestWorkflowRunner_OrderedOperations(t *testing.T) {
 }
 
 // TestWorkflowRunner_ActorAndClaim proves strict actor identity: forms and
-// manual steps accept only their required human (admin/root have no bypass),
+// field-less person steps accept only their required human (admin/root have no
+// bypass),
 // claim always assigns the actor, and identity never comes from RawAnswers.
 func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
@@ -251,8 +256,8 @@ func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 	reqForm := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), nil)
 	reqFormAssigned := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), ptr(int64(2)))
 	asgForm := snapWith(domain.StateInProgress, 0, wf(fm(domain.FormActorAssignee, fields...)), nil, ptr(int64(9)))
-	manual := snapWith(domain.StateInProgress, 0, wf(man()), nil, ptr(int64(9)))
-	manualFree := snapWith(domain.StateInProgress, 0, wf(man()), nil, nil)
+	person := snapWith(domain.StateInProgress, 0, wf(fieldlessPersonStep()), nil, ptr(int64(9)))
+	personStepUnassigned := snapWith(domain.StateInProgress, 0, wf(fieldlessPersonStep()), nil, nil)
 	claimVerify := func(t *testing.T, pl application.WorkflowMutationPlan) {
 		ca, ok := pl.Operations[0].(application.ClaimAssignmentOperation)
 		if !ok || ca.AssigneeUserID != 7 {
@@ -287,9 +292,9 @@ func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 			}
 		}},
 		{name: "non-assignee cannot complete assignee form", s: asgForm, cmd: cmdFor(2, raw), forbid: true},
-		{name: "manual only current assignee", s: manual, cmd: cmdFor(9, nil)},
-		{name: "admin cannot complete manual", s: manual, cmd: cmdFor(2, nil), forbid: true},
-		{name: "manual unassigned rejected", s: manualFree, cmd: cmdFor(2, nil), forbid: true},
+		{name: "person step only current assignee", s: person, cmd: cmdFor(9, nil)},
+		{name: "admin cannot complete the person step", s: person, cmd: cmdFor(2, nil), forbid: true},
+		{name: "unassigned person step rejected", s: personStepUnassigned, cmd: cmdFor(2, nil), forbid: true},
 		{name: "claim always assigns actor", s: snapWith(domain.StateNew, 0, wf(claim(1)), nil, nil), cmd: cmdFor(7, application.RawPositionalValues{{Position: 0, Values: []string{"999"}}}), verify: claimVerify},
 		{name: "raw answers cannot impersonate", s: reqForm, cmd: cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"hacker"}}}), verify: rawVerify},
 	}
@@ -310,19 +315,19 @@ func TestWorkflowRunner_ActorAndClaim(t *testing.T) {
 	}
 }
 
-// TestWorkflowRunner_ManualTaskOnResolvedRejected proves task 6.2's contract that
-// a manual_task completion must NOT advance a resolved/closed ticket: the read-only
+// TestWorkflowRunner_PersonStepOnResolvedRejected proves task 6.2's contract that
+// a person-step completion must NOT advance a resolved/closed ticket: the read-only
 // lifecycle guard rejects it with a typed domain.ValidationError before any plan is
 // produced (so nothing persists and the run cursor never moves). A blocked ticket
-// can only be completed by its own terminal resolve/close step, not by a manual_task.
-func TestWorkflowRunner_ManualTaskOnResolvedRejected(t *testing.T) {
+// can only be closed by the workflow's on-finish setting, never by a step completion.
+func TestWorkflowRunner_PersonStepOnResolvedRejected(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
-	// The pinned step is a manual_task whose current assignee is the actor (so the
-	// assignee-only check would otherwise pass); only the resolved-state guard rejects.
-	manual := snapWith(domain.StateResolved, 0, wf(man()), nil, ptr(int64(9)))
-	pl, err := r.PlanComplete(context.Background(), manual, cmdFor(9, nil))
+	// The pinned step is a field-less person step whose current assignee is the actor
+	// (so the assignee-only check would otherwise pass); only the resolved-state guard rejects.
+	person := snapWith(domain.StateResolved, 0, wf(fieldlessPersonStep()), nil, ptr(int64(9)))
+	pl, err := r.PlanComplete(context.Background(), person, cmdFor(9, nil))
 	if err == nil {
-		t.Fatal("manual completion on a resolved ticket must be rejected")
+		t.Fatal("a person-step completion on a resolved ticket must be rejected")
 	}
 	var ve *domain.ValidationError
 	if !errors.As(err, &ve) {
@@ -332,7 +337,7 @@ func TestWorkflowRunner_ManualTaskOnResolvedRejected(t *testing.T) {
 		t.Fatalf("validation field = %q want \"state\"", ve.Field)
 	}
 	if len(pl.Operations) != 0 {
-		t.Fatalf("rejected manual completion produced %d ops, want 0 (nothing persists)", len(pl.Operations))
+		t.Fatalf("rejected person-step completion produced %d ops, want 0 (nothing persists)", len(pl.Operations))
 	}
 }
 
@@ -347,7 +352,7 @@ func TestWorkflowRunner_SnapshotImmutability(t *testing.T) {
 	def := domain.WorkflowDefinition{
 		claim(1),
 		fm(domain.FormActorRequester, domain.FormField{Key: "k", Label: "L", Kind: domain.FieldShortText, Required: true}),
-		man(),
+		fieldlessPersonStep(),
 	}
 	s := snapWith(domain.StateNew, 0, def, ptr(int64(1)), ptr(int64(1)))
 	s.Run.StartedAt = time.Date(2026, 8, 20, 9, 0, 0, 0, time.UTC)
@@ -430,7 +435,7 @@ func TestWorkflowRunner_NoFunctionsDeep(t *testing.T) {
 		{"least loaded", snapWith(domain.StateNew, 0, wf(least(5)), nil, nil), cmdFor(7, nil)},
 		{"terminal resolve", snapWith(domain.StateNew, 0, wf(res()), nil, nil), cmdFor(1, nil)},
 		{"terminal close", snapWith(domain.StateNew, 0, wf(clo()), nil, nil), cmdFor(1, nil)},
-		{"auto chain", snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...), least(5), man(), res()), ptr(int64(1)), nil), cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"x"}}})},
+		{"auto chain", snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...), least(5), fieldlessPersonStep(), res()), ptr(int64(1)), nil), cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"x"}}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pl, err := r.PlanComplete(context.Background(), tc.s, tc.cmd)
@@ -469,131 +474,4 @@ func assertNoFunctions(t *testing.T, v reflect.Value) {
 			assertNoFunctions(t, v.Index(i))
 		}
 	}
-}
-
-// TestWorkflowRunner_SolutionPortSurface (Amendment 2 WA.2): the optional
-// manual-task solution is a plain data field on the completion command, on the
-// sealed WorkflowStepOperation, and on the read-side WorkflowStepContext — the
-// operation-group grammar stays EXACTLY [WorkflowStep] with no new group kind,
-// so the field is the entire port surface.
-func TestWorkflowRunner_SolutionPortSurface(t *testing.T) {
-	cmd := application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 7, ExpectedPosition: 1, Solution: "rack the server"}
-	if cmd.Solution != "rack the server" {
-		t.Fatalf("command solution = %q", cmd.Solution)
-	}
-	idx := 0
-	op := application.WorkflowStepOperation{
-		StepIndex: idx,
-		Audit:     domain.AuditEvent{TicketID: 1, Actor: "human-7", Action: domain.ActionWorkflowManualTask, StepIndex: &idx},
-		Solution:  cmd.Solution,
-	}
-	if op.Solution != "rack the server" || op.StepIndex != 0 {
-		t.Fatalf("step operation solution/index = %q/%d", op.Solution, op.StepIndex)
-	}
-	stepCtx := application.WorkflowStepContext{Kind: "manual", Instruction: "do", Solution: op.Solution}
-	if stepCtx.Solution != "rack the server" {
-		t.Fatalf("step context solution = %q", stepCtx.Solution)
-	}
-}
-
-// TestWorkflowRunner_SolutionManualStamping (Amendment 2 WA.3): the manual
-// branch stamps the submitted solution — trimmed — onto the sealed
-// WorkflowStepOperation; absent/whitespace-only submissions complete normally
-// with an EMPTY op solution; actor authority is unchanged (current assignee
-// only). The runner never persists anything itself: stamping is data-only.
-func TestWorkflowRunner_SolutionManualStamping(t *testing.T) {
-	r := application.NewWorkflowRunner(fixedClock())
-	assignee := int64(9)
-	for _, tc := range []struct {
-		name      string
-		submitted string
-		wantOp    string
-	}{
-		{"trimmed solution stamps onto the sealed op", "  rack the server\t ", "rack the server"},
-		{"whitespace-only solution completes empty", "   \t ", ""},
-		{"absent solution completes normally", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := snapWith(domain.StateInProgress, 0, wf(man()), ptr(int64(1)), &assignee)
-			cmd := cmdFor(assignee, nil)
-			cmd.Solution = tc.submitted
-			pl, err := r.PlanComplete(context.Background(), s, cmd)
-			if err != nil {
-				t.Fatalf("plan manual completion with solution %q: %v", tc.submitted, err)
-			}
-			ws, ok := pl.Operations[0].(application.WorkflowStepOperation)
-			if !ok {
-				t.Fatalf("first op = %T, want WorkflowStepOperation", pl.Operations[0])
-			}
-			if ws.Solution != tc.wantOp {
-				t.Fatalf("op.Solution = %q, want %q", ws.Solution, tc.wantOp)
-			}
-			if ws.StepIndex != 0 || ws.Audit.Action != domain.ActionWorkflowManualTask ||
-				ws.Audit.ActorUserID == nil || *ws.Audit.ActorUserID != assignee ||
-				ws.Audit.Actor != actorName(assignee) || !ws.Audit.CreatedAt.Equal(fixedClock().Now()) {
-				t.Fatalf("completion audit facts changed by solution stamping: %+v", ws.Audit)
-			}
-		})
-	}
-	t.Run("actor authority unchanged: non-assignee carrying a solution stays forbidden", func(t *testing.T) {
-		s := snapWith(domain.StateInProgress, 0, wf(man()), ptr(int64(1)), &assignee)
-		cmd := cmdFor(7, nil)
-		cmd.Solution = "sneaky solution"
-		if _, err := r.PlanComplete(context.Background(), s, cmd); err == nil {
-			t.Fatal("non-assignee must stay forbidden")
-		} else {
-			wantForbidden(t, err)
-		}
-	})
-}
-
-// TestWorkflowRunner_SolutionFormContradiction (Amendment 2 WA.3): a form-step
-// operation carrying a non-empty solution is a plan CONTRADICTION rejected with
-// a typed error and zero mutations before any write; whitespace-only collapses
-// to none; position-conflict precedence is unchanged.
-func TestWorkflowRunner_SolutionFormContradiction(t *testing.T) {
-	r := application.NewWorkflowRunner(fixedClock())
-	fields := []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText}}
-
-	t.Run("non-empty solution on a form step rejects before any write", func(t *testing.T) {
-		s := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), nil)
-		cmd := cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"api-01"}}})
-		cmd.Solution = "form steps take no solution"
-		pl, err := r.PlanComplete(context.Background(), s, cmd)
-		if err == nil {
-			t.Fatal("form-step completion with a solution must be rejected")
-		}
-		var verr *domain.ValidationError
-		if !errors.As(err, &verr) || verr.Field != "solution" {
-			t.Fatalf("want typed ValidationError{field: solution}, got %v", err)
-		}
-		if len(pl.Operations) != 0 {
-			t.Fatalf("rejected plan carries %d operations, want zero mutations", len(pl.Operations))
-		}
-	})
-
-	t.Run("whitespace-only solution on a form step completes without one", func(t *testing.T) {
-		s := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), nil)
-		cmd := cmdFor(1, application.RawPositionalValues{{Position: 0, Values: []string{"api-01"}}})
-		cmd.Solution = " \n "
-		pl, err := r.PlanComplete(context.Background(), s, cmd)
-		if err != nil {
-			t.Fatalf("whitespace-only solution must not reject: %v", err)
-		}
-		for _, op := range pl.Operations {
-			if ws, ok := op.(application.WorkflowStepOperation); ok && ws.Solution != "" {
-				t.Fatalf("form-step op carries solution %q, want empty", ws.Solution)
-			}
-		}
-	})
-
-	t.Run("stale position with a solution stays a position conflict", func(t *testing.T) {
-		s := snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, fields...)), ptr(int64(1)), nil)
-		cmd := cmdFor(1, nil)
-		cmd.Solution = "late solution"
-		cmd.ExpectedPosition = 5
-		if _, err := r.PlanComplete(context.Background(), s, cmd); !errors.Is(err, domain.ErrWorkflowPositionConflict) {
-			t.Fatalf("want position conflict precedence, got %v", err)
-		}
-	})
 }

@@ -60,15 +60,16 @@ func rows0048(t *testing.T, s *Store, query string) []string {
 }
 
 // preserved0048 lists every row 0048 must leave untouched. Categories are read
-// without desk_id, the only column the migration removes.
+// without desk_id, the only column 0048 removes.
+//
+// Workflow rows are NOT here: this test runs the whole embedded set, and 0049
+// deliberately wipes workflow data (S2) and detaches the pins. Their removal is
+// asserted separately below.
 var preserved0048 = []string{
 	`SELECT id, name, description, keywords, folder_id, created_at FROM categories ORDER BY id`,
 	`SELECT * FROM desks ORDER BY id`,
 	`SELECT * FROM folders ORDER BY id`,
-	`SELECT * FROM tickets ORDER BY id`,
-	`SELECT * FROM workflow_versions ORDER BY id`,
-	`SELECT * FROM category_workflows ORDER BY category_id`,
-	`SELECT * FROM ticket_workflow_runs ORDER BY ticket_id`,
+	`SELECT id, number, title, description, requester_name, requester_email, category_id, priority, state, user_id, created_at, updated_at, resolved_at, closed_at FROM tickets ORDER BY id`,
 	`SELECT * FROM sla_policies ORDER BY category_id, priority`,
 	`SELECT * FROM ticket_sla ORDER BY ticket_id`,
 	`SELECT rowid, name, keywords, description, desk, folders FROM category_suggest_fts ORDER BY rowid`,
@@ -99,7 +100,7 @@ func TestMigration0048ArchivesCategoryDesks(t *testing.T) {
 	if err := s.DeskStore().Update(ctx, network); err != nil {
 		t.Fatal(err)
 	}
-	version := seedPublished(t, s, printers.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Handle"}}})
+	version := seedPublished(t, s, printers.ID, domain.WorkflowDefinition{personStep("Handle")})
 	tk := seedTicket(t, s, domain.Ticket{Number: 1, Title: "Jammed", CategoryID: printers.ID,
 		Priority: domain.PriorityHigh, State: domain.StateNew, CreatedAt: testClock, UpdatedAt: testClock})
 	mustExec(t, s, `UPDATE tickets SET workflow_version_id = ? WHERE id = ?`, version, tk.ID)
@@ -141,6 +142,20 @@ func TestMigration0048ArchivesCategoryDesks(t *testing.T) {
 	}
 	if n := countRows(t, s, `SELECT COUNT(*) FROM schema_migrations WHERE version=48`); n != 1 {
 		t.Fatalf("version 48 count = %d", n)
+	}
+	// 0049 wipes the workflow data this fixture arranged (S2), and detaches the
+	// pin the ticket carried.
+	for _, q := range []string{
+		`SELECT COUNT(*) FROM workflow_versions`,
+		`SELECT COUNT(*) FROM category_workflows`,
+		`SELECT COUNT(*) FROM ticket_workflow_runs`,
+	} {
+		if n := countRows(t, s, q); n != 0 {
+			t.Fatalf("%s = %d after the workflow wipe, want 0", q, n)
+		}
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM tickets WHERE workflow_version_id IS NOT NULL`); n != 0 {
+		t.Fatalf("pinned tickets = %d after the workflow wipe, want 0", n)
 	}
 
 	// Suggestion and SLA matrix triggers still fire on the rebuilt shape.

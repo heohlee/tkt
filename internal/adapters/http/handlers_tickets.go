@@ -2090,6 +2090,12 @@ type detailData struct {
 	// technical cursor.
 	Pending workflowChecklist
 	Claim   workflowClaim
+	// Desk is the Desk property's value (T7, S8): the desk that handled this
+	// ticket — the pending claim's desk, or else the desk of the last routing
+	// step the pinned definition already reached, correlated from its
+	// contextual workflow_assignment audit row. Empty renders the em dash,
+	// which is the honest answer for a ticket no desk ever took.
+	Desk string
 	// SLA is the pre-formatted milestones panel (issue #211), present ONLY for
 	// a non-`user` actor on a ticket with a frozen commitment. A nil panel
 	// hides the section entirely: a requester never receives the projection,
@@ -2325,21 +2331,25 @@ type workflowClaim struct {
 // (issue #438, S4/S7): empty except for the one reader who can complete the
 // current step.
 type workflowChecklist struct {
-	Active  bool
-	Done    int
-	Total   int
-	Percent int
-	CanAct  bool
-	Badge   string
-	Rows    []workflowChecklistRow
+	Active bool
+	// Finished marks the run's own end: the same card renders the pinned
+	// steps as a read-only record, so a completed workflow leaves a summary on
+	// the ticket instead of disappearing with the run (T7, S8).
+	Finished bool
+	Done     int
+	Total    int
+	Percent  int
+	CanAct   bool
+	Badge    string
+	Rows     []workflowChecklistRow
 }
 
 // workflowChecklistRow is one step row. State is done | current | next and
 // Glyph is its marker. A done row carries the completion Actor (empty for the
 // automatic sentinel, which never renders) and At. A current row carries its
 // control facts (Kind, Fields, CanAct) plus an optional Blocked hint; Kind is
-// manual, form or claim, and a claim renders the claim control instead of a
-// completion form. A next row carries only its honest Meta label.
+// form or claim, and a claim renders the claim control instead of a completion
+// form. A next row carries only its honest Meta label.
 type workflowChecklistRow struct {
 	Position  int
 	Name      string
@@ -2351,8 +2361,13 @@ type workflowChecklistRow struct {
 	Meta      string
 	Kind      string
 	Fields    []domain.FormField
-	CanAct    bool
-	Blocked   string
+	// Instructions is the person step's own text, shown ABOVE the fields it
+	// collects (L48): the row's Name keeps only its first line, so the whole
+	// instruction needs its own line on the form. Empty for a step with no
+	// fields — an instructions-only step already reads as its own name.
+	Instructions string
+	CanAct       bool
+	Blocked      string
 }
 
 // ticketID resolves and validates the {id} path parameter; 0 + false on a
@@ -2421,6 +2436,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	deskNames := map[int64]string{}
 	claim := h.claimFor(r, run, actor, deskNames)
 	pending := h.checklistFor(r, run, actor, view.Ticket, view.AuditEvents, view.AssignedUser, claim, deskNames)
+	desk := h.handledDeskFor(r, view.AuditEvents, claim, deskNames)
 	// Requester-confirmation presentation flags (D7): identity mirror + the
 	// resolved carve-out on the comment form; the services stay the
 	// enforcement points for both.
@@ -2574,6 +2590,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 		CanComment:    canComment,
 		Pending:       pending,
 		Claim:         claim,
+		Desk:          desk,
 		SLA:           slaPanel,
 		RequesterView: actor.Role == domain.RoleUser,
 		BackHref:      listReturnHref(queueOrigin, r.Host),
@@ -2593,9 +2610,13 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 // one row per pinned step, reader-facing names, the completed rows attributed
 // from the append-only audit trail by the sealed step index, the current row
 // with its control, and the pending rows labelled honestly. It returns
-// Active=false (no checklist) for legacy unpinned tickets and
-// non-active/completed runs, so the Timeline omits it exactly as before. The
-// persisted actor predicate decides CanAct: manual_task/form[assignee] require
+// Active=false (no checklist) for legacy unpinned tickets and absent runs, so
+// the Timeline omits it exactly as before. A COMPLETED run
+// keeps the same card as a read-only summary instead (T7, S8): Finished=true,
+// every authored step done with the actor and instant its completion audit
+// sealed, and no control at all — the answers they left already live in the
+// timeline, so the summary only says what happened. The
+// persisted actor predicate decides CanAct: form[assignee] requires
 // the current assignee, form[requester] the ticket requester, and a claim is
 // server-enforced on submit (membership is rechecked by the unit of work).
 // Automatic steps (least_loaded and the resolve/close terminal steps) render
@@ -2603,11 +2624,15 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 // caller's shared per-render desk cache, so a desk is named once for the whole
 // detail, and claim is the SAME projection the Assignment panel renders.
 func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.WorkflowExecutionSnapshot, actor domain.User, t *domain.Ticket, events []domain.AuditEvent, assignee *domain.User, claim workflowClaim, deskNames map[int64]string) workflowChecklist {
-	if snap == nil || snap.Run == nil || snap.Run.Status != "active" {
+	if snap == nil || snap.Run == nil {
 		return workflowChecklist{}
 	}
+	finished := snap.Run.Status == "completed"
 	cur := snap.Run.CurrentStepIndex
-	if cur < 0 || cur >= len(snap.Workflow) {
+	if !finished && (snap.Run.Status != "active" || cur < 0 || cur >= len(snap.Workflow)) {
+		return workflowChecklist{}
+	}
+	if len(snap.Workflow) == 0 {
 		return workflowChecklist{}
 	}
 	tr := i18n.New(requestLocale(r))
@@ -2621,7 +2646,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		}
 		row.Name = checklistStepName(tr, step, desk)
 		switch {
-		case i < cur:
+		case finished || i < cur:
 			row.State, row.Glyph = "done", "✓"
 			if ev, ok := completions[i]; ok {
 				row.Completed = true
@@ -2644,9 +2669,19 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		rows = append(rows, row)
 	}
 	total := len(snap.Workflow)
-	percent := 0
-	if total > 0 {
-		percent = (100*cur + total/2) / total
+	progress := cur
+	if finished {
+		progress = total
+	}
+	percent := (100*progress + total/2) / total
+	if finished {
+		return workflowChecklist{
+			Finished: true,
+			Done:     total,
+			Total:    total,
+			Percent:  percent,
+			Rows:     rows,
+		}
 	}
 	// S4/S7: the card is badged only for the actor who can complete the
 	// current step, and the badge names what the step asks of them — a claim is
@@ -2674,7 +2709,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 // action (application.StepCompletionAction). Occurrence order is not the
 // correlation key (domain/audit.go): a contextual workflow_assignment completes
 // only an assign_to_desk step, a requester/assignee form action only its
-// matching form step, and a manual-task action only a manual step. An event
+// matching form step, and a legacy manual-task action only the step it sealed. An event
 // that merely bears the index with the wrong action for that step type is never
 // the completion.
 //
@@ -2711,6 +2746,14 @@ func completionAuditsByStep(steps []domain.WorkflowStep, events []domain.AuditEv
 func checklistStepName(tr i18n.Translator, step domain.WorkflowStep, desk string) string {
 	switch step.Type {
 	case domain.StepForm:
+		// A person step's instructions ARE its task (S4, admin-authored content
+		// shown verbatim — S11), whether or not the step also collects fields
+		// (L48): the row names the step by the first line, and the form shows the
+		// whole text. The canned label survives only for a step with no
+		// instructions at all.
+		if heading := application.PersonStepHeading(step); heading != "" {
+			return heading
+		}
 		if step.Form != nil && step.Form.Actor == domain.FormActorRequester {
 			return tr.T("tickets.checklist.step.form_requester")
 		}
@@ -2720,12 +2763,6 @@ func checklistStepName(tr i18n.Translator, step domain.WorkflowStep, desk string
 			return tr.Tf("tickets.checklist.step.claim", desk)
 		}
 		return tr.Tf("tickets.checklist.step.least_loaded", desk)
-	case domain.StepManualTask:
-		if step.ManualTask != nil && step.ManualTask.Instructions != "" {
-			// Instructions are admin-authored content: never translated (S11).
-			return step.ManualTask.Instructions
-		}
-		return tr.T("tickets.checklist.step.agent_work")
 	case domain.StepResolve:
 		return tr.T("tickets.checklist.step.resolve")
 	case domain.StepClose:
@@ -2754,36 +2791,16 @@ func checklistPendingMeta(tr i18n.Translator, step domain.WorkflowStep) string {
 // catalogue.
 func (h *TicketHandlers) fillChecklistCurrent(tr i18n.Translator, row *workflowChecklistRow, step domain.WorkflowStep, desk string, actor domain.User, t *domain.Ticket, assignee *domain.User, claim workflowClaim) {
 	switch step.Type {
-	case domain.StepManualTask:
-		row.Kind = "manual"
-		if t.UserID != nil && *t.UserID == actor.ID {
-			row.CanAct = true
-		}
-		if t.UserID == nil {
-			// A support-internal blocker is not the requester's truth (issue
-			// #334 S1): their own state is that the request was received and is
-			// queued. Leaving Blocked empty also keeps the amber nobody-copy
-			// class off the requester's Steps area. Staff keep today's copy.
-			if actor.Role == domain.RoleUser {
-				row.Meta = tr.T("tickets.checklist.meta.requester_received")
-				return
-			}
-			row.Meta = tr.T("tickets.checklist.meta.nobody_assigned")
-			row.Blocked = tr.T("tickets.checklist.meta.blocked_no_agent")
-			return
-		}
-		if assignee != nil {
-			row.Meta = tr.Tf("tickets.checklist.meta.assigned_to", assignee.Name)
-		} else {
-			row.Meta = tr.T("tickets.checklist.meta.assigned")
-		}
-		if *t.UserID == actor.ID {
-			row.Meta += " " + tr.T("tickets.checklist.meta.you")
-		}
 	case domain.StepForm:
 		row.Kind = "form"
 		if step.Form != nil {
 			row.Fields = step.Form.Fields
+			// The person who must act reads the instructions above the fields they
+			// answer (L48). An instructions-only step asks for nothing, and its
+			// whole text is already the row's name, so it does not repeat it.
+			if len(step.Form.Fields) > 0 {
+				row.Instructions = application.PersonStepInstructions(step)
+			}
 			if step.Form.Actor == domain.FormActorRequester {
 				row.CanAct = t.RequesterUserID != nil && *t.RequesterUserID == actor.ID
 			} else {
@@ -2800,10 +2817,27 @@ func (h *TicketHandlers) fillChecklistCurrent(tr i18n.Translator, row *workflowC
 			} else {
 				row.Meta = tr.T("tickets.checklist.meta.waiting_on_requester")
 			}
-		} else if assignee != nil {
-			row.Meta = tr.Tf("tickets.checklist.meta.waiting_on", assignee.Name)
+			return
+		}
+		// An ASSIGNEE step nobody holds can never be completed: say who is owed it.
+		if t.UserID == nil {
+			// A support-internal blocker is not the requester's truth (issue #334
+			// S1): their own state is that the request was received and is queued.
+			if actor.Role == domain.RoleUser {
+				row.Meta = tr.T("tickets.checklist.meta.requester_received")
+				return
+			}
+			row.Meta = tr.T("tickets.checklist.meta.nobody_assigned")
+			row.Blocked = tr.T("tickets.checklist.meta.blocked_no_agent")
+			return
+		}
+		if assignee != nil {
+			row.Meta = tr.Tf("tickets.checklist.meta.assigned_to", assignee.Name)
 		} else {
-			row.Meta = tr.T("tickets.checklist.meta.waiting_on_assignee")
+			row.Meta = tr.T("tickets.checklist.meta.assigned")
+		}
+		if *t.UserID == actor.ID {
+			row.Meta += " " + tr.T("tickets.checklist.meta.you")
 		}
 	case domain.StepAssignToDesk:
 		if step.AssignToDesk != nil && step.AssignToDesk.Strategy == domain.StrategyClaim {
@@ -2830,10 +2864,21 @@ func (h *TicketHandlers) fillChecklistCurrent(tr i18n.Translator, row *workflowC
 // caller: a Steps row says "the desk" while the Assignment panel says
 // "Unknown desk", exactly as each did before they shared this read.
 func (h *TicketHandlers) deskNameFor(r *http.Request, step domain.WorkflowStep, cache map[int64]string) (string, bool) {
-	if step.AssignToDesk == nil || h.desks == nil {
+	if step.AssignToDesk == nil {
 		return "", false
 	}
-	id := step.AssignToDesk.DeskID
+	return h.deskNameByID(r, step.AssignToDesk.DeskID, cache)
+}
+
+// deskNameByID is the single desk read behind every desk label of one detail
+// render: the Steps rows, the claim projection and the Desk property all name a
+// desk through the caller's shared cache, so a desk is read at most once per
+// page and the three can never disagree. ok is false for a nil desk service and
+// for a missing or unreadable desk.
+func (h *TicketHandlers) deskNameByID(r *http.Request, id int64, cache map[int64]string) (string, bool) {
+	if h.desks == nil {
+		return "", false
+	}
 	if name, seen := cache[id]; seen {
 		return name, name != ""
 	}
@@ -2843,6 +2888,37 @@ func (h *TicketHandlers) deskNameFor(r *http.Request, step domain.WorkflowStep, 
 	}
 	cache[id] = name
 	return name, name != ""
+}
+
+// handledDeskFor names the desk that handled this ticket for the Desk property
+// (T7, S8): the desk of the pending claim, else the desk of the last routing
+// step the pinned definition reached, read from its contextual
+// workflow_assignment audit row — the one row that carries the desk
+// (domain/audit.go), written by both a claim and the automatic least-loaded
+// route. It answers "" when no desk fact exists, so the property keeps its em
+// dash instead of inventing one, and it derives every fact from data the detail
+// already read. A desk the session can no longer read degrades to the shared
+// "unknown desk" wording, exactly like the claim projection.
+func (h *TicketHandlers) handledDeskFor(r *http.Request, events []domain.AuditEvent, claim workflowClaim, deskNames map[int64]string) string {
+	if claim.Active {
+		return claim.DeskName
+	}
+	var deskID int64
+	found := false
+	// The trail is created_at ASC, so the last contextual assignment it carries
+	// is the latest desk this ticket was routed through.
+	for _, ev := range events {
+		if ev.Action == domain.ActionWorkflowAssignment && ev.DeskID != nil {
+			deskID, found = *ev.DeskID, true
+		}
+	}
+	if !found {
+		return ""
+	}
+	if name, ok := h.deskNameByID(r, deskID, deskNames); ok {
+		return name
+	}
+	return i18n.T(requestLocale(r), "tickets.degrade.unknown_desk")
 }
 
 // deskLabel names a routing step's desk for the reader, degrading to "the desk"
@@ -3336,18 +3412,14 @@ func (h *TicketHandlers) renderAgentQueueClaimError(w http.ResponseWriter, r *ht
 	return true
 }
 
-// maxSolutionLength is the Amendment 2 transport bound for a trimmed
-// manual-task solution; the SQLite CHECK mirrors it as defense in depth.
-const maxSolutionLength = 2000
-
 // completeWorkflow implements the ONLY completion route
 // POST /tickets/{id}/workflow/steps/{position}/complete (design S9). The
 // {position} is one-based and maps to the zero-based cursor through the
 // WorkflowRunner; stale/missing/non-positive/mismatched positions return the
 // typed ErrWorkflowPositionConflict mapped to 422 with NO writes. The closed
 // input grammar is validated against the current pinned step before any
-// write: a claim posts only a reason, a manual step posts no metadata, and a
-// form posts raw answer_<zeroPos> values (unknown/duplicate/extra/ambiguous
+// write: a claim posts only a reason, a person step posts no assignee or
+// reason, and a form posts raw answer_<zeroPos> values (unknown/duplicate/extra/ambiguous
 // rejected). Planning and persistence reuse the runner + unit-of-work
 // contracts.
 func (h *TicketHandlers) completeWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -3383,16 +3455,6 @@ func (h *TicketHandlers) completeWorkflow(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Amendment 2 (WB.4): the OPTIONAL plain-text solution is extracted and
-	// bounded BEFORE planning — trimmed by the handler so whitespace-only
-	// arrives empty, and a trimmed value above 2,000 characters is a typed
-	// 422 ValidationError{Field: "solution"} with zero writes.
-	solution := strings.TrimSpace(r.Form.Get("solution"))
-	if len(solution) > maxSolutionLength {
-		h.renderDetailError(w, r, id, &domain.ValidationError{Field: "solution", Message: domain.ErrMsgSolutionTooLong, Key: "error.solution_too_long"})
-		return
-	}
-
 	raw, err := workflowFormAnswers(snap, r.Form)
 	if err != nil {
 		h.renderDetailError(w, r, id, err)
@@ -3400,7 +3462,7 @@ func (h *TicketHandlers) completeWorkflow(w http.ResponseWriter, r *http.Request
 	}
 	cmd := application.CompleteWorkflowCommand{
 		TicketID: id, ActorUserID: actor.ID, ActorName: actor.Name,
-		ExpectedPosition: pos, RawAnswers: raw, Solution: solution,
+		ExpectedPosition: pos, RawAnswers: raw,
 	}
 	plan, err := h.runner.PlanComplete(r.Context(), *snap, cmd)
 	if err != nil {
@@ -3447,11 +3509,6 @@ func workflowFormAnswers(snap *application.WorkflowExecutionSnapshot, form url.V
 	}
 	step := snap.Workflow[cur]
 	switch step.Type {
-	case domain.StepManualTask:
-		if hasWorkflowMeta(form) {
-			return nil, &domain.ValidationError{Field: "answers", Message: "manual_task ignores metadata", Key: "error.workflow_manual_metadata"}
-		}
-		return nil, nil
 	case domain.StepAssignToDesk:
 		if step.AssignToDesk == nil {
 			return nil, &domain.ValidationError{Field: "type", Message: "assign_to_desk requires config"}
@@ -3459,7 +3516,7 @@ func workflowFormAnswers(snap *application.WorkflowExecutionSnapshot, form url.V
 		if step.AssignToDesk.Strategy != domain.StrategyClaim {
 			return nil, &domain.ValidationError{Field: "state", Message: "automatic step", Key: "error.workflow_automatic_step"}
 		}
-		if hasWorkflowMeta(form) || form.Has("reason") || form.Has("solution") {
+		if hasWorkflowMeta(form) || form.Has("reason") {
 			return nil, &domain.ValidationError{Field: "claim", Message: "claim posts no form values", Key: "error.workflow_claim_form"}
 		}
 		return nil, nil
@@ -3472,8 +3529,8 @@ func workflowFormAnswers(snap *application.WorkflowExecutionSnapshot, form url.V
 }
 
 // hasWorkflowMeta reports whether the submitted form carries any workflow-
-// mutation field beyond the allowed plain reason (design S9: claim/manual
-// post no assignee id or raw answers).
+// mutation field beyond the allowed plain reason (design S9: a claim or person
+// step posts no assignee id or raw answers).
 func hasWorkflowMeta(form url.Values) bool {
 	for k := range form {
 		if strings.HasPrefix(k, "answer_") || k == "assignee_id" || k == "user_id" {

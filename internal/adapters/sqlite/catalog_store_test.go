@@ -111,9 +111,7 @@ func TestCatalogStoreOfferedCategoryCount(t *testing.T) {
 		Type:         domain.StepAssignToDesk,
 		AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim},
 	}})
-	if _, issues, err := store.WorkflowStore().Publish(ctx, published.ID, canon, nil); err != nil || len(issues) != 0 {
-		t.Fatalf("publish = %v, issues %v", err, issues)
-	}
+	publishFixture(t, store, published.ID, canon)
 	if total, offered := deskCounts(); total != 1 || offered != 1 {
 		t.Fatalf("published desk counts = total %d/offered %d, want 1/1", total, offered)
 	}
@@ -128,16 +126,12 @@ func TestCatalogStoreOfferedCategoryCount(t *testing.T) {
 		t.Fatalf("unrunnable desk counts = total %d/offered %d, want 1/1", total, offered)
 	}
 
-	// A draft-only category changes neither count.
-	draftOnly := &domain.Category{Name: "Drafts", Description: "Drafts", CreatedAt: testClock}
-	createCategory(t, store, draftOnly)
-	if err := store.WorkflowStore().UpsertDraft(ctx, draftOnly.ID, mustCanon(t, domain.WorkflowDefinition{{
-		Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "draft only"},
-	}})); err != nil {
-		t.Fatalf("upsert draft: %v", err)
-	}
+	// A saved workflow that names no desk changes neither count.
+	deskless := &domain.Category{Name: "Deskless work", Description: "Deskless work", CreatedAt: testClock}
+	createCategory(t, store, deskless)
+	seedSaved(t, store, deskless.ID, personDef("do it"), domain.OnFinishLeaveOpen)
 	if total, offered := deskCounts(); total != 1 || offered != 1 {
-		t.Fatalf("draft-only desk counts = total %d/offered %d, want 1/1", total, offered)
+		t.Fatalf("deskless-workflow desk counts = total %d/offered %d, want 1/1", total, offered)
 	}
 }
 

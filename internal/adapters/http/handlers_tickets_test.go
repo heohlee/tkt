@@ -1519,7 +1519,7 @@ func TestWorkflowChecklist_AttributionUsesTheCompletingActionAndEarliestTie(t *t
 	}
 	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyLeastLoaded}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Handle the ticket"}},
+		personStep("Handle the ticket"),
 	})
 	tkt := h.seedTicket(t, "checklist attribution", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 

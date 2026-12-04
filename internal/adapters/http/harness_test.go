@@ -409,7 +409,7 @@ func newHarnessWithAdmin(t *testing.T, seedAdmin bool) *harness {
 		renderer: renderer,
 		mux:      mux, mw: mw,
 		handler: NewAPIHandlers(application.NewAPIAccessService(s.APIAccessStore(), s.UserStore(), clock, nil), clock).
-			WithReads(APIReadServices{Tickets: ticketSvc, Search: searchSvc, Categories: catSvc, Users: usersSvc, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), clock).WithFolders(s.FolderStore()), Workflows: workflowSvc, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore()}).
+			WithReads(APIReadServices{Tickets: ticketSvc, Search: searchSvc, Categories: catSvc, Users: usersSvc, Catalog: application.NewCatalogService(s.CatalogStore(), s.CategoryStore(), clock).WithFolders(s.FolderStore()), Workflows: workflowSvc, Versions: s.WorkflowVersionStore(), Runs: s.WorkflowRunStore(), Desks: s.DeskStore()}).
 			WithWrites(APIWriteServices{Comments: commentSvc, Runner: application.NewWorkflowRunner(clock).WithFollowers(followSvc), Workflow: s.WorkflowUnitOfWork()}).
 			Branch(oauthHandlers.Branch(mw.Wrap(NewBodyLimitMiddleware().Wrap(mux)))),
 	}
@@ -432,10 +432,10 @@ func newHarnessWithAdmin(t *testing.T, seedAdmin bool) *harness {
 	h.bugCategory = bugs
 	// Publish a simple valid workflow for the default Bugs category so every
 	// ticket-seeding test exercises the REAL workflow-aware create path (design
-	// S5 availability = a published version exists). The manual-task fixture is
+	// S5 availability = a published version exists). The person-step fixture is
 	// human-pending, so created tickets stay "new" with an active run — exactly
 	// the shape unrelated create tests already expect.
-	h.publishWorkflow(t, bugs.ID, simpleManualDef())
+	h.publishWorkflow(t, bugs.ID, simplePersonStepDef())
 	return h
 }
 
@@ -688,15 +688,23 @@ func (h *harness) staff(t *testing.T, deskID int64) {
 	}
 }
 
-// publishWorkflow publishes a simple valid workflow for a category so that the
-// category becomes available for new tickets (design S5 availability = a
-// published version exists). Tests that merely arrange a working create use
-// this; tests that exercise workflow-create semantics use explicit fixtures.
-// It returns the published immutable version id.
+// publishWorkflow SAVES a simple valid workflow for a category (saving IS
+// publishing, S3) so that the category becomes available for new tickets. Tests
+// that merely arrange a working create use this; tests that exercise
+// workflow-create semantics use explicit fixtures. It returns the saved
+// immutable version id.
 //
-// Every desk the definition routes to is staffed FIRST, so a fixture cannot
-// publish a workflow its own tickets could never move through.
+// Every desk the definition routes to is staffed FIRST, so a fixture cannot save
+// a workflow its own tickets could never move through.
 func (h *harness) publishWorkflow(t *testing.T, catID int64, def domain.WorkflowDefinition) int64 {
+	t.Helper()
+	return h.saveWorkflow(t, catID, def, domain.OnFinishLeaveOpen)
+}
+
+// saveWorkflow is publishWorkflow with an explicit on-finish setting, through the
+// same guarded save the builder uses: a fixture saves version 1 of a category
+// that has none.
+func (h *harness) saveWorkflow(t *testing.T, catID int64, def domain.WorkflowDefinition, onFinish domain.OnFinish) int64 {
 	t.Helper()
 	for _, st := range def {
 		if st.Type == domain.StepAssignToDesk && st.AssignToDesk != nil {
@@ -707,14 +715,24 @@ func (h *harness) publishWorkflow(t *testing.T, catID int64, def domain.Workflow
 	if err != nil {
 		t.Fatalf("canonical workflow: %v", err)
 	}
-	vid, iss, err := h.store.WorkflowStore().Publish(t.Context(), catID, b, nil)
+	current, err := h.store.WorkflowVersionStore().GetCurrentVersion(t.Context(), catID)
 	if err != nil {
-		t.Fatalf("publish workflow: %v", err)
+		t.Fatalf("read current workflow version: %v", err)
 	}
-	if len(iss) > 0 {
-		t.Fatalf("publish workflow rejected: %v", iss)
+	var expected int64
+	if current != nil {
+		expected = current.VersionNo
 	}
-	return vid
+	if _, iss, err := h.store.WorkflowStore().SaveVersion(t.Context(), catID, b, onFinish, expected, nil); err != nil {
+		t.Fatalf("save workflow: %v", err)
+	} else if len(iss) > 0 {
+		t.Fatalf("save workflow rejected: %v", iss)
+	}
+	saved, err := h.store.WorkflowVersionStore().GetCurrentVersion(t.Context(), catID)
+	if err != nil || saved == nil {
+		t.Fatalf("read saved workflow version: %v", err)
+	}
+	return saved.VersionID
 }
 
 // loginCookie returns a fresh session token for email/password (or "" on

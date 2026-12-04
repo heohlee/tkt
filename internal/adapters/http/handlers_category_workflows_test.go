@@ -2,19 +2,28 @@ package httpadapter
 
 import (
 	"context"
+	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
 	"github.com/heohlee/tkt/internal/i18n"
 )
+
+// The builder is ONE native form over one wire format (S8): the page carries the
+// whole definition as JSON and saves it in a single POST, and saving IS
+// publishing (S3). These tests drive the real routes through the SQLite-backed
+// HTTP harness: what the browser posts, what the server stores, and what the
+// operator sees when a save is refused. Layout and copy contracts live in
+// workflow_builder_render_test.go.
 
 func TestCategoryWorkflowBuilder_UsesUsersHeaderFoundationAndCategoryIdentity(t *testing.T) {
 	h := newHarness(t)
@@ -31,11 +40,12 @@ func TestCategoryWorkflowBuilder_UsesUsersHeaderFoundationAndCategoryIdentity(t 
 	for _, want := range []string{
 		`class="page-foundation category-workflow-page"`,
 		`<nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/categories">Catalog</a><span aria-hidden="true"> / </span><span>Hardware</span></nav>`,
-		`class="page-title">Category workflow</h1>`,
-		`<button class="page-action" type="submit" form="workflow-form" name="action" value="save">Save</button>`,
-		`class="page-action page-action-primary" type="submit" form="workflow-form" name="action" value="publish">Publish</button>`,
-		`<form method="post" action="/categories/`,
-		`id="workflow-form"`,
+		`class="page-title">Configure workflow</h1>`,
+		`<form method="post" action="/categories/` + strconv.FormatInt(category.ID, 10) + `/workflow" id="workflow-form"`,
+		`name="definition"`,
+		`name="expected_version"`,
+		`name="on_finish" value="leave_open" checked`,
+		`data-workflow-save disabled>Save</button>`,
 		`/static/users.css`,
 		// The elevation ladder is defined once in the inline token block; the
 		// external users.css resolves the same custom properties on this page.
@@ -48,10 +58,11 @@ func TestCategoryWorkflowBuilder_UsesUsersHeaderFoundationAndCategoryIdentity(t 
 			t.Errorf("workflow header must contain %q, got: %s", want, body)
 		}
 	}
-	// Issue #380: the heading and the builder name the job already, so the
-	// "one ordered path" subtitle is gone.
-	if strings.Contains(body, "Build one ordered path for this category.") {
-		t.Errorf("the workflow header must not carry the repeated subtitle, got: %s", body)
+	// The retired draft/publish pair has no place on a save-is-publish screen.
+	for _, gone := range []string{`name="action" value="publish"`, `>Publish</button>`, "Build one ordered path for this category."} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the workflow header must not carry %q, got: %s", gone, body)
+		}
 	}
 
 	usersBody := h.get(t, "/users", false).Body.String()
@@ -140,49 +151,540 @@ func cssRuleForSelectors(css string, selectors ...string) string {
 	return ""
 }
 
-// These integration contracts intentionally exercise the public builder routes
-// through the real SQLite-backed HTTP harness. The form's draft value is the
-// complete ordered client draft; no server-side builder state is trusted.
-func TestCategoryWorkflowBuilder_MasterDetailSelectionPresentation(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Master detail")
+// builderDefinitionJSON is the exact wire payload the page posts: the domain's
+// own JSON encoding of the definition array.
+func builderDefinitionJSON(t *testing.T, def domain.WorkflowDefinition) string {
+	t.Helper()
+	raw, err := json.Marshal(def)
 	if err != nil {
-		t.Fatalf("create category: %v", err)
+		t.Fatalf("marshal definition: %v", err)
 	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{{typ: "manual_task", manual: "First instructions"}, {typ: "manual_task", manual: "Second instructions"}}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	selection := builderFieldForm("select_step", bstep{typ: "manual_task", manual: "Unsaved first"}, bstep{typ: "manual_task", manual: "Unsaved second"})
-	selection.Set("selection_step_index", "1")
-	noJS := h.postBuilder(t, path+"?action=select_step", selection, false)
-	if noJS.Code != http.StatusOK || !strings.Contains(noJS.Body.String(), `name="step_1_instructions"`) || !strings.Contains(noJS.Body.String(), "Unsaved second") {
-		t.Fatalf("no-JS selection must render the requested unsaved editor, got %d: %s", noJS.Code, noJS.Body.String())
-	}
-	persisted := h.persistedDefinition(t, path)
-	if len(persisted) != 2 || persisted[0].ManualTask.Instructions != "First instructions" || persisted[1].ManualTask.Instructions != "Second instructions" {
-		t.Fatalf("selection must not persist the submitted draft: %+v", persisted)
-	}
-	body := h.get(t, path+"?selected_step_index=1", true).Body.String()
-	fullBody := h.get(t, path+"?selected_step_index=1", false).Body.String()
-	if !strings.Contains(body, `name="selected_step_index" value="1"`) || !strings.Contains(body, `name="step_0_snapshot"`) || !strings.Contains(body, `type="submit" name="selection_step_index" value="1"`) || !strings.Contains(body, `hx-post="`+path+`"`) || !strings.Contains(body, `hx-swap="outerHTML show:none"`) || !strings.Contains(body, `hx-push-url="false"`) || strings.Contains(fullBody, `href="`+path+`?selected_step_index=1"`) || strings.Contains(fullBody, `hx-get="`+path+`?selected_step_index=1"`) {
-		t.Errorf("selection must use a POST submitter with a distinct target index, got: %s", body)
+	return string(raw)
+}
+
+func builderSaveForm(t *testing.T, def domain.WorkflowDefinition, onFinish domain.OnFinish, expected int64) url.Values {
+	t.Helper()
+	return url.Values{
+		"definition":       {builderDefinitionJSON(t, def)},
+		"on_finish":        {string(onFinish)},
+		"expected_version": {strconv.FormatInt(expected, 10)},
 	}
 }
 
-func TestCategoryWorkflowBuilder_SafeGetAuthorizationAndIndex(t *testing.T) {
+func workflowVersionCount(t *testing.T, h *harness, categoryID int64) int64 {
+	t.Helper()
+	return scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", categoryID)
+}
+
+func currentWorkflowVersion(t *testing.T, h *harness, categoryID int64) (int64, domain.WorkflowDefinition, domain.OnFinish) {
+	t.Helper()
+	current, err := h.store.WorkflowVersionStore().GetCurrentVersion(t.Context(), categoryID)
+	if err != nil {
+		t.Fatalf("read current version: %v", err)
+	}
+	if current == nil {
+		return 0, nil, ""
+	}
+	return current.VersionNo, current.Workflow, current.OnFinish
+}
+
+func builderPath(categoryID int64) string {
+	return "/categories/" + strconv.FormatInt(categoryID, 10) + "/workflow"
+}
+
+// personStep builds the ONE person step the model has (S4): a form step for the
+// current assignee carrying instructions and no fields.
+func personStep(instructions string) domain.WorkflowStep {
+	return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorAssignee, Instructions: instructions}}
+}
+
+// TestCategoryWorkflowBuilder_GetRendersVersionFactsOnFinishAndSteps proves the
+// server renders the CURRENT version: its number and author, the ending setting,
+// every step as a card with its one-line summary, and the definition the browser
+// edits, plus the version a save must carry back.
+func TestCategoryWorkflowBuilder_GetRendersVersionFactsOnFinishAndSteps(t *testing.T) {
+	h := newHarness(t)
+	deskID := h.seededDesk(t)
+	desks, err := h.store.DeskStore().List(t.Context())
+	if err != nil {
+		t.Fatalf("list desks: %v", err)
+	}
+	deskName := ""
+	for _, desk := range desks {
+		if desk.ID == deskID {
+			deskName = desk.Name
+		}
+	}
+	if deskName == "" {
+		t.Fatalf("seeded desk %d not in the list", deskID)
+	}
+	category, err := h.categories.Create(t.Context(), "Laptop request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	definition := domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor:        domain.FormActorAssignee,
+			Instructions: "Check the model is in stock",
+			Fields: []domain.FormField{
+				{Key: "asset", Label: "Asset tag", Kind: domain.FieldShortText, Required: true},
+				{Key: "dock", Label: "Needs a dock", Kind: domain.FieldCheckbox},
+			},
+		}},
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: deskID, Strategy: domain.StrategyClaim}},
+	}
+	h.staff(t, deskID)
+
+	rec := h.postForm(t, builderPath(category.ID), builderSaveForm(t, definition, domain.OnFinishResolve, 0), false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("arrange save status = %d, want 303 (body %.400s)", rec.Code, rec.Body.String())
+	}
+
+	body := h.get(t, builderPath(category.ID), false).Body.String()
+	for _, want := range []string{
+		`data-workflow-saved-by>Saved by Admin · `,
+		`name="on_finish" value="resolve" checked`,
+		// The page renders the version that just landed, so the editor is clean and
+		// Save is disabled until the operator edits again (L21).
+		`data-workflow-save disabled>Save</button>`,
+		`name="expected_version" value="1"`,
+		// One card per step, each with its one-line collapsed summary.
+		"Assignee · 2 fields, 1 required",
+		deskName + " · Claim",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("builder GET must contain %q, got: %.3000s", want, body)
+		}
+	}
+	listStart := strings.Index(body, `class="workflow-step-list"`)
+	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
+	if got := strings.Count(body[listStart:listEnd], `data-workflow-card data-step-type=`); got != 2 {
+		t.Errorf("builder must render one card per step in the list, got %d cards", got)
+	}
+	// The page edits the DEFINITION the stored version holds: the posted array is
+	// exactly what the hidden field carries, so a no-script save republishes it.
+	posted := builderPostedDefinition(t, body)
+	postedCanonical, err := posted.MarshalCanonical()
+	if err != nil {
+		t.Fatalf("canonical posted definition: %v", err)
+	}
+	wantCanonical, err := definition.MarshalCanonical()
+	if err != nil {
+		t.Fatalf("canonical stored definition: %v", err)
+	}
+	if string(postedCanonical) != string(wantCanonical) {
+		t.Errorf("definition field = %s, want %s", postedCanonical, wantCanonical)
+	}
+}
+
+// builderPostedDefinition reads the hidden definition field back out of a
+// rendered page, exactly as the browser would submit it.
+func builderPostedDefinition(t *testing.T, body string) domain.WorkflowDefinition {
+	t.Helper()
+	marker := `data-workflow-definition>`
+	idx := strings.Index(body, marker)
+	if idx < 0 {
+		t.Fatalf("builder must render the hidden definition field, got: %.1000s", body)
+	}
+	start := strings.LastIndex(body[:idx], "<input")
+	close := strings.Index(body[idx:], ">")
+	if start < 0 || close < 0 {
+		t.Fatalf("hidden definition field is unterminated: %.400s", body[idx-200:])
+	}
+	tag := body[start : idx+close]
+	value := regexp.MustCompile(`value="([^"]*)"`).FindStringSubmatch(tag)
+	if value == nil {
+		t.Fatalf("hidden definition field carries no value: %s", tag)
+	}
+	definition, err := domain.ParseWorkflowDefinition([]byte(html.UnescapeString(value[1])))
+	if err != nil {
+		t.Fatalf("definition field is not a workflow definition (%v): %s", err, value[1])
+	}
+	return definition
+}
+
+// TestCategoryWorkflowBuilder_SaveCreatesTheNextVersionAndRedirects is the S3
+// contract on the wire: a valid save creates version N+1 with the posted
+// definition and ending setting, and answers a native form POST with a redirect.
+func TestCategoryWorkflowBuilder_SaveCreatesTheNextVersionAndRedirects(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Access request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	first := domain.WorkflowDefinition{personStep("Ask for the laptop model")}
+	rec := h.postForm(t, builderPath(category.ID), builderSaveForm(t, first, domain.OnFinishLeaveOpen, 0), false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("first save status = %d, want 303 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Location"); got != builderPath(category.ID) {
+		t.Errorf("first save Location = %q, want %q", got, builderPath(category.ID))
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 1 {
+		t.Fatalf("versions after first save = %d, want 1", got)
+	}
+
+	second := domain.WorkflowDefinition{
+		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Instructions: "Describe the access you need"}},
+	}
+	rec = h.postForm(t, builderPath(category.ID), builderSaveForm(t, second, domain.OnFinishClose, 1), false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("second save status = %d, want 303 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	versionNo, stored, onFinish := currentWorkflowVersion(t, h, category.ID)
+	if versionNo != 2 {
+		t.Errorf("current version = %d, want 2", versionNo)
+	}
+	if onFinish != domain.OnFinishClose {
+		t.Errorf("stored on_finish = %q, want close", onFinish)
+	}
+	storedCanonical, err := stored.MarshalCanonical()
+	if err != nil {
+		t.Fatalf("canonical stored: %v", err)
+	}
+	wantCanonical, err := second.MarshalCanonical()
+	if err != nil {
+		t.Fatalf("canonical posted: %v", err)
+	}
+	if string(storedCanonical) != string(wantCanonical) {
+		t.Errorf("stored definition = %s, want %s", storedCanonical, wantCanonical)
+	}
+	// Saving is publishing, and the earlier version stays immutable.
+	if got := workflowVersionCount(t, h, category.ID); got != 2 {
+		t.Errorf("versions after second save = %d, want 2", got)
+	}
+}
+
+// TestCategoryWorkflowBuilder_IssuesWriteNothingAndKeepThePostedDefinition is
+// the S7 contract: every finding blocks the save, the stored version is
+// untouched, and the refused edit comes back on the page with the finding on the
+// step that caused it.
+func TestCategoryWorkflowBuilder_IssuesWriteNothingAndKeepThePostedDefinition(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Hardware repair")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("Triage")})
+
+	posted := domain.WorkflowDefinition{
+		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 999999, Strategy: domain.StrategyClaim}},
+		personStep("Distinctive refused instruction"),
+	}
+	rec := h.postForm(t, builderPath(category.ID), builderSaveForm(t, posted, domain.OnFinishClose, 1), false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused save status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 1 {
+		t.Errorf("a refused save must write nothing, versions = %d, want 1", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"Step 1: choose a desk",
+		// The posted step survives the refusal, so the operator keeps the edit.
+		"Distinctive refused instruction",
+		`class="workflow-step-card is-open has-error"`,
+		`data-workflow-card-error`,
+		// The posted ending setting is what the page keeps showing.
+		`name="on_finish" value="close" checked`,
+		// The page holds the operator's own refused submission, which the server did
+		// NOT store: it is an unsaved edit from the first paint, so the page says so
+		// instead of looking like a clean page. Save is offered but DISABLED while
+		// the finding the page already shows is on it (L48): pressing it there only
+		// re-renders this same page. The browser re-enables it on the first edit of
+		// the offending step.
+		`data-workflow-unsaved="1"`,
+		`data-workflow-save disabled>Save</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("422 response must contain %q, got: %.3000s", want, body)
+		}
+	}
+	// The stored version is still the one the next save must carry.
+	if !strings.Contains(body, `name="expected_version" value="1"`) {
+		t.Errorf("the refused page must still carry the stored version, got: %.3000s", body)
+	}
+}
+
+// TestCategoryWorkflowBuilder_StaleVersionIsRefused proves the concurrency guard
+// (S3): a save based on an older version writes nothing, answers 409, and shows
+// the CURRENT version instead of the submitted one.
+func TestCategoryWorkflowBuilder_StaleVersionIsRefused(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Phone request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("Answer the phone")})
+
+	stale := domain.WorkflowDefinition{personStep("Stale tab instruction")}
+	rec := h.postForm(t, builderPath(category.ID), builderSaveForm(t, stale, domain.OnFinishLeaveOpen, 0), false)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("stale save status = %d, want 409 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 1 {
+		t.Errorf("a stale save must write nothing, versions = %d, want 1", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{versionConflictMessage, "Answer the phone"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("409 response must contain %q, got: %.2000s", want, body)
+		}
+	}
+	for _, gone := range []string{"Stale tab instruction", `class="workflow-step-card has-error"`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("409 must render the CURRENT version, not %q, got: %.2000s", gone, body)
+		}
+	}
+	// The conflict page shows the stored version with nothing changed since it was
+	// saved, so it is clean: Save stays disabled, because pressing it would publish
+	// a version identical to the live one (L21).
+	for _, want := range []string{
+		`data-workflow-unsaved="0"`,
+		`data-workflow-save disabled>Save</button>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the 409 page must render the clean state %q, got: %.2000s", want, body)
+		}
+	}
+	// The refusal is a CONFLICT notice about what this submission did not do, not
+	// a validation finding: the stored version is valid and its next save does
+	// succeed, so nothing is counted as blocking and the bar says the page is
+	// clean until the operator edits it again.
+	for _, want := range []string{
+		`data-workflow-conflict`,
+		versionConflictMessage,
+		`data-workflow-issues="0"`,
+		`data-workflow-page-issues="0"`,
+		`data-workflow-save-text>Saved</span>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the 409 page must show the conflict as a notice that blocks nothing: missing %q, got: %.2000s", want, body)
+		}
+	}
+	for _, gone := range []string{"problem blocks saving</span>", "problems block saving</span>", `class="workflow-card-error"`} {
+		if strings.Contains(body, gone) {
+			t.Errorf("a conflict must not count as a blocking issue, got %q in: %.2000s", gone, body)
+		}
+	}
+}
+
+// TestCategoryWorkflowBuilder_StaleAndInvalidSaveKeepsTheSubmittedVersion pins
+// finding (d) of the save contract: the 422 that re-renders an invalid submission
+// must carry back the version the edit was BASED ON. Re-rendering the current
+// version number would silently re-base a stale edit, so the operator's next save
+// would overwrite the version that landed meanwhile without ever seeing a
+// conflict.
+func TestCategoryWorkflowBuilder_StaleAndInvalidSaveKeepsTheSubmittedVersion(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Stale invalid request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("First session")}, domain.OnFinishLeaveOpen)
+	h.saveWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("Second session")}, domain.OnFinishLeaveOpen)
+
+	// A person step with no instructions and no fields is invalid, so this save is
+	// refused for its shape while its expected version (1) is already stale.
+	invalid := domain.WorkflowDefinition{personStep("")}
+	rec := h.postForm(t, builderPath(category.ID), builderSaveForm(t, invalid, domain.OnFinishLeaveOpen, 1), false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused save status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 2 {
+		t.Errorf("a refused save must write nothing, versions = %d, want 2", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `name="expected_version" value="1"`) {
+		t.Errorf("the 422 page must carry the SUBMITTED expected version, got: %.2000s", body)
+	}
+	// The next save carries exactly what the page just presented, so it is refused
+	// as stale instead of overwriting the version that landed meanwhile.
+	carried := builderExpectedVersion(t, body)
+	late := domain.WorkflowDefinition{personStep("Late edit")}
+	rec = h.postForm(t, builderPath(category.ID), builderSaveForm(t, late, domain.OnFinishLeaveOpen, carried), false)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("re-save with the carried version = %d, want 409 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 2 {
+		t.Errorf("the stale re-save must write nothing, versions = %d, want 2", got)
+	}
+	versionNo, current, _ := currentWorkflowVersion(t, h, category.ID)
+	if versionNo != 2 || len(current) != 1 || current[0].Form == nil || current[0].Form.Instructions != "Second session" {
+		t.Errorf("current version = %d %+v, want version 2 holding the second session's save", versionNo, current)
+	}
+}
+
+// builderExpectedVersion reads the version the rendered page says the save is
+// based on: exactly what the browser would post back.
+func builderExpectedVersion(t *testing.T, body string) int64 {
+	t.Helper()
+	match := regexp.MustCompile(`name="expected_version" value="([0-9]+)"`).FindStringSubmatch(body)
+	if match == nil {
+		t.Fatalf("the page must render the expected version, got: %.1000s", body)
+	}
+	value, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		t.Fatalf("expected version %q is not a number: %v", match[1], err)
+	}
+	return value
+}
+
+// TestCategoryWorkflowBuilder_RequiredVersionIsEnforced closes the bypass where
+// a submission without the version it is based on could be applied unguarded.
+func TestCategoryWorkflowBuilder_RequiredVersionIsEnforced(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Badge request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("Print the badge")})
+
+	for _, tc := range []struct {
+		name  string
+		value *string
+	}{
+		{"missing", nil},
+		{"malformed", builderStrPtr("not-a-number")},
+		{"negative", builderStrPtr("-1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			form := url.Values{
+				"definition": {builderDefinitionJSON(t, domain.WorkflowDefinition{personStep("Unguarded save")})},
+				"on_finish":  {"leave_open"},
+			}
+			if tc.value != nil {
+				form.Set("expected_version", *tc.value)
+			}
+			rec := h.postForm(t, builderPath(category.ID), form, false)
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("status = %d, want 409 (body %.400s)", rec.Code, rec.Body.String())
+			}
+			if got := workflowVersionCount(t, h, category.ID); got != 1 {
+				t.Errorf("versions = %d, want 1: an unguarded save must write nothing", got)
+			}
+		})
+	}
+}
+
+// TestCategoryWorkflowBuilder_UnreadableDefinitionIsRefused proves a payload the
+// server cannot parse is a blocking, page-level finding: nothing is written and
+// the page states why.
+func TestCategoryWorkflowBuilder_UnreadableDefinitionIsRefused(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Unreadable request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, category.ID, domain.WorkflowDefinition{personStep("Do the thing")})
+
+	form := url.Values{
+		"definition":       {`{"not":"a workflow definition"}`},
+		"on_finish":        {"resolve"},
+		"expected_version": {"1"},
+	}
+	rec := h.postForm(t, builderPath(category.ID), form, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 1 {
+		t.Errorf("versions = %d, want 1: an unreadable definition must write nothing", got)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`data-workflow-page-issues`, "the workflow definition cannot be read"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("unreadable definition response must contain %q, got: %.2000s", want, body)
+		}
+	}
+}
+
+// TestCategoryWorkflowBuilder_UnknownOnFinishKeepsPostedDefinition pins finding
+// (b) of the save contract: an unknown ending is a blocking page-level finding,
+// but it is a finding ABOUT a submission, not a reason to throw the submission
+// away. The refused page must still carry the posted definition, so the operator
+// fixes the ending instead of rebuilding the steps.
+func TestCategoryWorkflowBuilder_UnknownOnFinishKeepsPostedDefinition(t *testing.T) {
+	h := newHarness(t)
+	category, err := h.categories.Create(t.Context(), "Laptop request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	form := url.Values{
+		"definition":       {`[{"type":"form","form":{"actor":"requester","instructions":"keep","fields":null}}]`},
+		"on_finish":        {"bogus"},
+		"expected_version": {"0"},
+	}
+	rec := h.postForm(t, builderPath(category.ID), form, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 0 {
+		t.Errorf("an unknown ending must write nothing, versions = %d, want 0", got)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "unknown on-finish setting") {
+		t.Errorf("the page must state why the save was refused, got: %.2000s", body)
+	}
+	posted := builderPostedDefinition(t, body)
+	if len(posted) != 1 {
+		t.Fatalf("the posted definition must survive the refusal, got %+v", posted)
+	}
+	if posted[0].Form == nil || posted[0].Form.Instructions != "keep" {
+		t.Errorf("the posted step must survive the refusal, got %+v", posted[0])
+	}
+	listStart := strings.Index(body, `class="workflow-step-list"`)
+	listEnd := strings.Index(body[listStart:], "</ol>") + listStart
+	if got := strings.Count(body[listStart:listEnd], `data-workflow-card data-step-type=`); got != 1 {
+		t.Errorf("the refused page must render exactly one step card, got %d", got)
+	}
+}
+
+// TestCategoryWorkflowBuilder_SaveOnMissingCategoryIsNotFound pins finding (c)
+// of the save contract: a category that does not exist is NOT FOUND, exactly as
+// the GET of the same route answers, never an internal failure the operator
+// cannot act on.
+func TestCategoryWorkflowBuilder_SaveOnMissingCategoryIsNotFound(t *testing.T) {
+	h := newHarness(t)
+	const missingID = int64(9999)
+	if rec := h.get(t, builderPath(missingID), false); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET status = %d, want 404 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	form := builderSaveForm(t, domain.WorkflowDefinition{personStep("Nowhere")}, domain.OnFinishLeaveOpen, 0)
+	rec := h.postForm(t, builderPath(missingID), form, false)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("POST status = %d, want 404 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", missingID); got != 0 {
+		t.Errorf("a save for a missing category must write nothing, versions = %d", got)
+	}
+}
+
+func builderStrPtr(value string) *string { return &value }
+
+// TestCategoryWorkflowBuilder_AuthorizationAndSafeGet proves the route is
+// admin-only and that reading the builder alone writes nothing.
+func TestCategoryWorkflowBuilder_AuthorizationAndSafeGet(t *testing.T) {
 	h := newHarness(t)
 	category, err := h.categories.Create(t.Context(), "Unconfigured")
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
 	agent := h.createUser(t, "Agent", "workflow-agent@tkt.test", "s3cret-pass-12")
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
+	agentSession := seedSession(t, h.store, agent.ID)
+	path := builderPath(category.ID)
 
 	deniedReq := httptest.NewRequest(http.MethodGet, path, nil).WithContext(context.WithValue(context.Background(), ctxKeyUser{}, agent))
 	denied := httptest.NewRecorder()
 	h.mux.ServeHTTP(denied, deniedReq)
-	if denied.Code != http.StatusForbidden && denied.Code != http.StatusSeeOther {
-		t.Fatalf("agent GET status = %d, want 403 or existing redirect denial", denied.Code)
+	if denied.Code != http.StatusForbidden {
+		t.Errorf("agent GET status = %d, want 403", denied.Code)
+	}
+	postDenied := h.postFormAs(t, path, builderSaveForm(t, domain.WorkflowDefinition{personStep("forged")}, domain.OnFinishLeaveOpen, 0), agentSession.ID)
+	if postDenied.Code != http.StatusForbidden {
+		t.Errorf("agent POST status = %d, want 403", postDenied.Code)
+	}
+	if got := workflowVersionCount(t, h, category.ID); got != 0 {
+		t.Errorf("denied requests must write nothing, versions = %d", got)
 	}
 
 	rec := h.get(t, path, false)
@@ -210,9 +712,9 @@ func TestCategoryWorkflowBuilder_SafeGetAuthorizationAndIndex(t *testing.T) {
 	}
 }
 
-// TestCategoryBadge_States pins the whole point of the honest badge: the states
-// a category row must distinguish, two of which the old three-valued badge
-// collapsed into the same word.
+// TestCategoryBadge_States pins the states a category row must distinguish now
+// that saving IS publishing (S3): there is no draft to report, so the only
+// question about a saved version is whether it can still move a ticket.
 func TestCategoryBadge_States(t *testing.T) {
 	cs := []struct {
 		name string
@@ -220,13 +722,11 @@ func TestCategoryBadge_States(t *testing.T) {
 		want string
 	}{
 		{"not configured", application.WorkflowSummary{}, "No workflow"},
-		{"draft never published", application.WorkflowSummary{HasDraft: true}, "Draft"},
-		{"published, first version", application.WorkflowSummary{Version: 1, HasDraft: true}, "Workflow v1"},
-		{"published with one unpublished change", application.WorkflowSummary{Version: 2, HasDraft: true, PendingSteps: 1}, "Workflow v2 · 1 unpublished change"},
-		{"published with several", application.WorkflowSummary{Version: 3, HasDraft: true, PendingSteps: 4}, "Workflow v3 · 4 unpublished changes"},
+		{"saved, first save", application.WorkflowSummary{Version: 1}, "Workflow ready"},
+		{"saved, later save", application.WorkflowSummary{Version: 3}, "Workflow ready"},
 		{
-			"cannot run outranks pending work", application.WorkflowSummary{
-				Version: 1, HasDraft: true, PendingSteps: 2, CannotRun: application.MsgRef("error.workflow_reason.no_members", application.Text("Infra")),
+			"cannot run outranks the saved state", application.WorkflowSummary{
+				Version: 1, CannotRun: application.MsgRef("error.workflow_reason.no_members", application.Text("Infra")),
 			},
 			"Can't run · Infra has no active members",
 		},
@@ -240,56 +740,16 @@ func TestCategoryBadge_States(t *testing.T) {
 	}
 }
 
-// TestStructureLayout_CSSPinned pins the declarations the Catalog screen's OWN
-// inline style block must carry. Since issue #387 the surface is one expandable
-// tree, so the pins are the tree's contract: indentation per level, a disclosure
-// affordance, the health badges, the current-row mark and the mobile rules that
-// keep the category's second line readable without horizontal overflow.
-//
-// TestGoldenStylesheet freezes both the shared and catalog-specific blocks. These
-// explicit pins also document the critical layout contracts independently of the
-// byte-level snapshot.
-func TestStructureLayout_CSSPinned(t *testing.T) {
-	h := newHarness(t)
-	body := h.get(t, "/categories", false).Body.String()
-	for _, want := range []string{
-		// The tree is one panel: a card with a hairline, never three columns.
-		".catalog-tree{border:1px solid var(--line);border-radius:12px;background:var(--card);",
-		// Depth is drawn by nested indentation that stops past level 4, so a deep
-		// folder tree stays readable (issue #484).
-		".catalog-folder-tree .catalog-tree-list .catalog-tree-list{padding-left:24px}",
-		`.catalog-folder-tree [data-depth="4"] .catalog-tree-list{padding-left:0}`,
-		// The disclosure is a button with a drawn chevron; its expanded state flips
-		// the mark instead of swapping a glyph, so the copy stays in the catalogue.
-		".catalog-disclosure[aria-expanded=false] .catalog-disclosure-mark{transform:rotate(-45deg)",
-		// Health is a badge pair, and amber is reserved for the two states that need
-		// action (no agents, no workflow): neutralising either destroys the signal.
-		".catalog-badge-ok{background:var(--green-soft);color:var(--green)}",
-		".catalog-badge-warn{background:var(--amber-soft);color:var(--amber)}",
-		// A legacy selection marks the row; it never filters the tree.
-		".catalog-tree-row[aria-current=true]{background:var(--accent-soft);box-shadow:inset 3px 0 0 var(--accent)",
-		// The catalog reuses the `users-root` shell class, and users.css gives the
-		// first table cell 46%. The tree's rows are flex rows, so the narrow-viewport
-		// rule that matters is the one that lets a category's health wrap to a second
-		// line instead of forcing horizontal scroll.
-		".catalog-tree-row-folder,.catalog-tree-row-category{flex-wrap:wrap;column-gap:8px;row-gap:5px}",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the catalog screen's inline styles must contain %q", want)
-		}
-	}
-}
-
 func TestCategoryWorkflowStatusBadge_UsesExactCategoryRow(t *testing.T) {
 	// The fixture mirrors the rendered table row: the name is a link in the first
 	// cell and the status is its own cell.
-	const body = `<li class="catalog-tree-node catalog-tree-category" data-catalog-id="1"><a class="catalog-node-name catalog-category-link" href="/categories/1/workflow">Target category</a><span class="catalog-badge catalog-badge-neutral">Draft</span></li><li class="catalog-tree-node catalog-tree-category" data-catalog-id="2"><a class="catalog-node-name catalog-category-link" href="/categories/2/workflow">Other category</a><span class="catalog-badge catalog-badge-ok">Workflow v1</span></li>`
+	const body = `<li class="catalog-tree-node catalog-tree-category" data-catalog-id="1"><a class="catalog-node-name catalog-category-link" href="/categories/1/workflow">Target category</a><span class="catalog-badge catalog-badge-neutral">Draft</span></li><li class="catalog-tree-node catalog-tree-category" data-catalog-id="2"><a class="catalog-node-name catalog-category-link" href="/categories/2/workflow">Other category</a><span class="catalog-badge catalog-badge-ok">Workflow ready</span></li>`
 
 	// The point of the test is that a broad substring must not be able to satisfy
-	// it: "Published" occurs elsewhere in the body, and the extraction must still
-	// return THIS category's own status.
-	if !strings.Contains(body, "Workflow v1") {
-		t.Fatal("fixture must contain a Workflow v1 substring a broad assertion could be fooled by")
+	// it: "Workflow ready" occurs elsewhere in the body, and the extraction must
+	// still return THIS category's own status.
+	if !strings.Contains(body, "Workflow ready") {
+		t.Fatal("fixture must contain a Workflow ready substring a broad assertion could be fooled by")
 	}
 	if got := categoryStatusBadge(t, body, "Target category"); got != "Draft" {
 		t.Errorf("Target category status = %q, want Draft", got)
@@ -313,912 +773,8 @@ func categoryStatusBadge(t *testing.T, body, categoryName string) string {
 	return matches[0][1]
 }
 
-func TestCategoryWorkflowBuilder_ClosedMutationsPersistCanonicalCompleteDraft(t *testing.T) {
-	draft := builderDraft(t, "first", "second")
-	// add_step is intentionally excluded: it now appends an editable default step
-	// (defect correction), so it is covered by the dedicated add_step contracts.
-	actions := []string{"save", "change_type", "add_field", "remove_field", "move_up", "move_down", "remove_step"}
-
-	for _, action := range actions {
-		t.Run(action, func(t *testing.T) {
-			h := newHarness(t)
-			category, err := h.categories.Create(t.Context(), "Mutation "+action)
-			if err != nil {
-				t.Fatalf("create category: %v", err)
-			}
-			path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-			rec := h.postBuilder(t, path, builderForm(action, draft), false)
-			wantRedirect(t, rec, http.StatusSeeOther, path)
-			if got := rec.Header().Get("Set-Cookie"); !strings.Contains(got, saveFeedbackCookie+"=") {
-				t.Errorf("native %s must issue a feedback flash, got %q", action, got)
-			}
-			hx := h.postBuilder(t, path, builderForm(action, draft), true)
-			if got := hx.Header().Get("X-Save-Feedback"); !strings.Contains(got, `"save-feedback"`) {
-				t.Errorf("HTMX %s must issue feedback metadata, got %q", action, got)
-			}
-
-			db := h.rawDB(t)
-			var persisted string
-			if err := db.QueryRow("SELECT draft_json FROM category_workflows WHERE category_id=?", category.ID).Scan(&persisted); err != nil {
-				t.Fatalf("first mutation must create one draft row: %v", err)
-			}
-			if persisted != draft {
-				t.Errorf("persisted canonical draft = %s, want %s", persisted, draft)
-			}
-		})
-	}
-}
-
-func TestCategoryWorkflowBuilder_FeedbackOnlyForPersistedMutations(t *testing.T) {
-	mutationCases := []struct {
-		name string
-		form func() url.Values
-	}{
-		{"add step", func() url.Values { return builderFieldForm("add_step") }},
-		{"reorder", func() url.Values {
-			form := builderFieldForm("reorder", bstep{typ: "manual_task", manual: "first"}, bstep{typ: "manual_task", manual: "second"})
-			form.Set("source_index", "0")
-			form.Set("target_index", "1")
-			return form
-		}},
-		{"publish", func() url.Values { return builderFieldForm("publish", bstep{typ: "manual_task", manual: "publish me"}) }},
-	}
-	for _, tc := range mutationCases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			category, err := h.categories.Create(t.Context(), "Feedback "+tc.name)
-			if err != nil {
-				t.Fatalf("create category: %v", err)
-			}
-			path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-			native := h.postBuilder(t, path, tc.form(), false)
-			wantRedirect(t, native, http.StatusSeeOther, path)
-			if got := native.Header().Get("Set-Cookie"); !strings.Contains(got, saveFeedbackCookie+"=") {
-				t.Errorf("native persisted %s must issue feedback, got %q", tc.name, got)
-			}
-			hx := h.postBuilder(t, path, tc.form(), true)
-			if hx.Code != http.StatusOK {
-				t.Fatalf("HTMX persisted %s status = %d, want 200", tc.name, hx.Code)
-			}
-			if got := hx.Header().Get("X-Save-Feedback"); !strings.Contains(got, `"save-feedback"`) {
-				t.Errorf("HTMX persisted %s must issue feedback, got %q", tc.name, got)
-			}
-		})
-	}
-
-	for _, action := range []string{"select_step"} {
-		t.Run(action+" is read-only", func(t *testing.T) {
-			h := newHarness(t)
-			category, err := h.categories.Create(t.Context(), "Read only "+action)
-			if err != nil {
-				t.Fatalf("create category: %v", err)
-			}
-			path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-			form := builderFieldForm(action, bstep{typ: "manual_task", manual: "first"})
-			form.Set("selection_step_index", "0")
-			native := h.postBuilder(t, path, form, false)
-			if native.Code != http.StatusOK {
-				t.Fatalf("native %s status = %d, want 200", action, native.Code)
-			}
-			if got := native.Header().Get("Set-Cookie"); strings.Contains(got, saveFeedbackCookie+"=") {
-				t.Errorf("native read-only %s must not issue feedback, got %q", action, got)
-			}
-			hx := h.postBuilder(t, path, form, true)
-			if hx.Code != http.StatusOK {
-				t.Fatalf("HTMX %s status = %d, want 200", action, hx.Code)
-			}
-			if got := hx.Header().Get("X-Save-Feedback"); got != "" {
-				t.Errorf("HTMX read-only %s must not issue feedback, got %q", action, got)
-			}
-		})
-	}
-}
-
-func TestCategoryWorkflowBuilder_PublishAndHTMXParity(t *testing.T) {
-	t.Run("invalid publish is a shared 422 with no writes", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Invalid")
-		if err != nil {
-			t.Fatalf("create category: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		invalid := builderDraft(t, "")
-		full := h.postBuilder(t, path, builderForm("publish", invalid), false)
-		hx := h.postBuilder(t, path, builderForm("publish", invalid), true)
-		for _, tc := range []struct {
-			name string
-			rec  *httptest.ResponseRecorder
-		}{{"full", full}, {"htmx", hx}} {
-			if tc.rec.Code != http.StatusUnprocessableEntity {
-				t.Errorf("%s invalid publish status = %d, want 422", tc.name, tc.rec.Code)
-			}
-			if !strings.Contains(tc.rec.Body.String(), `role="alert"`) || !strings.Contains(tc.rec.Body.String(), "Step 1") {
-				t.Errorf("%s invalid publish must render the same inline step error, got: %s", tc.name, tc.rec.Body.String())
-			}
-		}
-		db := h.rawDB(t)
-		if n := scanOneInt(t, db, "SELECT COUNT(*) FROM category_workflows WHERE category_id=?", category.ID); n != 0 {
-			t.Errorf("invalid publish workflow rows = %d, want 0", n)
-		}
-		if n := scanOneInt(t, db, "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", category.ID); n != 0 {
-			t.Errorf("invalid publish version rows = %d, want 0", n)
-		}
-	})
-
-	t.Run("valid publish is atomic and htmx swaps the builder", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Published")
-		if err != nil {
-			t.Fatalf("create category: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		draft := builderDraft(t, "first", "second")
-		full := h.postBuilder(t, path, builderForm("publish", draft), false)
-		wantRedirect(t, full, http.StatusSeeOther, path)
-		db := h.rawDB(t)
-		if n := scanOneInt(t, db, "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", category.ID); n != 1 {
-			t.Fatalf("published version rows = %d, want 1", n)
-		}
-		if current, ok := scanOneNullableInt(t, db, "SELECT current_version_id FROM category_workflows WHERE category_id=?", category.ID); !ok || current == 0 {
-			t.Errorf("publish must atomically switch the current version, got (%d, %v)", current, ok)
-		}
-
-		hx := h.postBuilder(t, path, builderForm("move_up", draft), true)
-		if hx.Code != http.StatusOK {
-			t.Fatalf("HTMX mutation status = %d, want 200", hx.Code)
-		}
-		for _, want := range []string{`id="workflow-builder"`, "<ol", "<button", `name="action" value="move_up"`, `class="workflow-step-card selected"`} {
-			if !strings.Contains(hx.Body.String(), want) {
-				t.Errorf("HTMX builder response must contain %q, got: %s", want, hx.Body.String())
-			}
-		}
-
-		index := h.get(t, "/categories", false)
-		// The badge now names the version. A bare "Published" could not tell a
-		// category on its eleventh version from one on its first.
-		if got := categoryStatusBadge(t, index.Body.String(), category.Name); got != "Workflow v1" {
-			t.Errorf("category %q status = %q, want Workflow v1", category.Name, got)
-		}
-
-		edited := builderDraft(t, "edited")
-		wantRedirect(t, h.postBuilder(t, path, builderForm("save", edited), false), http.StatusSeeOther, path)
-		// Both steps moved, so both canonical bytes differ by position; the badge
-		// counts differing STEPS, which is what a one-line label can state.
-		if got := categoryStatusBadge(t, h.get(t, "/categories", false).Body.String(), category.Name); got != "Workflow v1 · 2 unpublished changes" {
-			t.Errorf("category %q status = %q, want the version plus 2 unpublished changes and the publisher", category.Name, got)
-		}
-	})
-}
-
-// ==== PR8 builder-defect correction: browser-realistic editable controls ====
-//
-// These contracts drive the builder the way a browser does: real per-step
-// form controls (step_<i>_type, step_<i>_instructions, step_<i>_desk, ...)
-// carry the complete ordered draft, and each closed action applies on the
-// server to that submitted draft using explicit numeric step/field indexes.
-
-// Historical RED — the original no-op builder left an empty draft empty. An
-// empty GET form POSTed with action=add_step MUST add, persist, and re-render
-// one editable default step. This assertion prevents that defect from
-// returning.
-func TestCategoryWorkflowBuilder_RED_AddStepFromEmptyAddsEditableDefault(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Empty")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	// Safe GET must not create a row (unchanged contract).
-	h.get(t, path, false)
-	if n := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM category_workflows WHERE category_id=?", category.ID); n != 0 {
-		t.Fatalf("precondition: safe GET must not create a draft row, got %d", n)
-	}
-
-	// Browser-realistic Add step carrying the current (empty) draft.
-	wantRedirect(t, h.postBuilder(t, path, builderForm("add_step", "[]"), false), http.StatusSeeOther, path)
-
-	db := h.rawDB(t)
-	persisted := scanOneString(t, db, "SELECT draft_json FROM category_workflows WHERE category_id=?", category.ID)
-	def, err := domain.ParseWorkflowDefinition([]byte(persisted))
-	if err != nil {
-		t.Fatalf("persisted draft must parse: %v", err)
-	}
-	if len(def) != 1 {
-		t.Fatalf("add_step must add exactly one default step, persisted %d steps", len(def))
-	}
-	if def[0].Type != domain.StepManualTask {
-		t.Errorf("default step type = %s, want manual_task", def[0].Type)
-	}
-
-	// Re-render must expose editable default-step controls, never a hidden JSON trick.
-	body := h.get(t, path, false).Body.String()
-	for _, want := range []string{`name="step_0_type"`, `name="step_0_instructions"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("re-render must expose editable default-step control %s, got: %s", want, body)
-		}
-	}
-	if strings.Contains(body, `name="draft"`) {
-		t.Errorf("builder must not use a hidden JSON draft round-trip, got: %s", body)
-	}
-}
-
-// bfield describes one editable form field submitted through the builder.
-type bfield struct {
-	key, label, kind, options string
-	required                  bool
-}
-
-// bstep describes one editable step submitted through the builder.
-type bstep struct {
-	typ      string
-	manual   string
-	desk     string
-	strategy string
-	actor    string
-	fields   []bfield
-}
-
-// builderFieldForm encodes a complete ordered draft as the real per-step form
-// controls a browser submits, plus the closed action.
-func builderFieldForm(action string, steps ...bstep) url.Values {
-	f := url.Values{"action": {action}}
-	for i, s := range steps {
-		pi := strconv.Itoa(i)
-		f.Set("step_"+pi+"_type", s.typ)
-		switch s.typ {
-		case "manual_task":
-			f.Set("step_"+pi+"_instructions", s.manual)
-		case "assign_to_desk":
-			f.Set("step_"+pi+"_desk", s.desk)
-			f.Set("step_"+pi+"_strategy", s.strategy)
-		case "form":
-			f.Set("step_"+pi+"_actor", s.actor)
-			for j, fd := range s.fields {
-				fj := strconv.Itoa(j)
-				f.Set("step_"+pi+"_field_"+fj+"_key", fd.key)
-				f.Set("step_"+pi+"_field_"+fj+"_label", fd.label)
-				f.Set("step_"+pi+"_field_"+fj+"_kind", fd.kind)
-				f.Set("step_"+pi+"_field_"+fj+"_options", fd.options)
-				if fd.required {
-					f.Set("step_"+pi+"_field_"+fj+"_required", "on")
-				}
-			}
-		}
-	}
-	return f
-}
-
-// persistedDefinition reads the canonical draft_json back for a category route
-// and parses it into a domain definition.
-func (h *harness) persistedDefinition(t *testing.T, path string) domain.WorkflowDefinition {
-	t.Helper()
-	re := regexp.MustCompile(`/categories/(\d+)/workflow`)
-	m := re.FindStringSubmatch(path)
-	if m == nil {
-		t.Fatalf("parse category id from %q", path)
-	}
-	id, _ := strconv.ParseInt(m[1], 10, 64)
-	raw := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", id)
-	def, err := domain.ParseWorkflowDefinition([]byte(raw))
-	if err != nil {
-		t.Fatalf("parse persisted draft: %v", err)
-	}
-	return def
-}
-
-// postBuilder posts a builder form the way a browser would: it stamps the
-// category's CURRENT stored draft revision (0 when the category has no draft
-// yet) onto the form, so the request is guarded exactly like a real page load.
-// Tests that deliberately simulate a stale, missing or malformed revision set
-// the field themselves and call postFormVerbatim directly. A post to a route
-// that is not the builder (the clone route) is forwarded to postForm unchanged.
-func (h *harness) postBuilder(t *testing.T, path string, form url.Values, hx bool) *httptest.ResponseRecorder {
-	t.Helper()
-	if id, ok := categoryIDFromWorkflowPath(path); ok {
-		form.Set("draft_revision", strconv.FormatInt(h.currentDraftRevision(t, id), 10))
-	}
-	return h.postForm(t, path, form, hx)
-}
-
-var workflowPathID = regexp.MustCompile(`^/categories/(\d+)/workflow(?:$|\?)`)
-
-// categoryIDFromWorkflowPath resolves the category id of a builder route. The
-// clone route (/categories/{id}/workflow/clone) deliberately does not match, so
-// a clone form is never given a draft revision.
-func categoryIDFromWorkflowPath(path string) (int64, bool) {
-	m := workflowPathID.FindStringSubmatch(path)
-	if m == nil {
-		return 0, false
-	}
-	id, err := strconv.ParseInt(m[1], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return id, true
-}
-
-// postFormVerbatim posts a builder form WITHOUT stamping a draft revision: the
-// issue #254 tests use it to submit a stale, missing or malformed revision on
-// purpose.
-func (h *harness) postFormVerbatim(t *testing.T, path string, form url.Values, hx bool) *httptest.ResponseRecorder {
-	t.Helper()
-	return h.postForm(t, path, form, hx)
-}
-
-// currentDraftRevision reads the category's stored draft revision; a category
-// with no draft row reads as 0, which is the revision a fresh builder renders.
-func (h *harness) currentDraftRevision(t *testing.T, categoryID int64) int64 {
-	t.Helper()
-	raw := scanOneString(t, h.rawDB(t), "SELECT COALESCE((SELECT draft_revision FROM category_workflows WHERE category_id=?), 0)", categoryID)
-	revision, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		t.Fatalf("parse stored draft revision %q: %v", raw, err)
-	}
-	return revision
-}
-
-func buildingSteps() []bstep {
-	return []bstep{
-		{typ: "manual_task", manual: "a"},
-		{typ: "form", actor: "requester", fields: []bfield{{key: "k", label: "Key", kind: "short_text"}}},
-		{typ: "close_ticket"},
-	}
-}
-
-// EditControls proves the visible per-step controls submit complete ordered
-// values that round-trip into the persisted canonical draft and re-render.
-func TestCategoryWorkflowBuilder_EditControlsSubmitCompleteOrderedValues(t *testing.T) {
-	h := newHarness(t)
-	desk, err := h.desks.Create(t.Context(), *h.admin, "Editable desk")
-	if err != nil {
-		t.Fatalf("create desk: %v", err)
-	}
-	category, err := h.categories.Create(t.Context(), "Editable")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	steps := []bstep{
-		{typ: "manual_task", manual: "first"},
-		{typ: "assign_to_desk", desk: strconv.FormatInt(desk.ID, 10), strategy: "least_loaded"},
-		{typ: "form", actor: "assignee", fields: []bfield{{key: "server", label: "Server", kind: "single_select", options: "eu\nus"}}},
-	}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-
-	def := h.persistedDefinition(t, path)
-	if len(def) != 3 {
-		t.Fatalf("saved step count = %d, want 3", len(def))
-	}
-	if def[0].Type != domain.StepManualTask || def[0].ManualTask == nil || def[0].ManualTask.Instructions != "first" {
-		t.Errorf("step 0 not manual task 'first': %+v", def[0])
-	}
-	if def[1].Type != domain.StepAssignToDesk || def[1].AssignToDesk == nil || def[1].AssignToDesk.DeskID != desk.ID || def[1].AssignToDesk.Strategy != domain.StrategyLeastLoaded {
-		t.Errorf("step 1 not assign_to_desk desk %d least_loaded: %+v", desk.ID, def[1])
-	}
-	if def[2].Type != domain.StepForm || def[2].Form == nil || def[2].Form.Actor != domain.FormActorAssignee || len(def[2].Form.Fields) != 1 {
-		t.Errorf("step 2 not form actor=assignee 1 field: %+v", def[2])
-	}
-	f := def[2].Form.Fields[0]
-	if f.Key != "server" || f.Label != "Server" || f.Kind != domain.FieldSingleSelect || len(f.Options) != 2 || f.Options[0] != "eu" || f.Options[1] != "us" {
-		t.Errorf("form field round-trip mismatch: %+v", f)
-	}
-
-	// Re-render exposes the editable controls for the selected step only.
-	for _, tc := range []struct {
-		index int
-		want  string
-	}{{0, `name="step_0_type"`}, {1, `name="step_1_desk"`}, {1, `name="step_1_strategy"`}, {2, `name="step_2_actor"`}, {2, `name="step_2_field_0_key"`}} {
-		body := h.get(t, path+"?selected_step_index="+strconv.Itoa(tc.index), false).Body.String()
-		if !strings.Contains(body, tc.want) {
-			t.Errorf("re-render missing editable control %s, got: %s", tc.want, body)
-		}
-	}
-}
-
-// RED — field keys become server-owned identity. The builder must stop exposing
-// an editable Key control (users edit labels; keys are opaque stable identifiers
-// used by validation and runtime responses). Server-side code assigns a
-// deterministic opaque field_N sequence key unique across ALL form steps: new
-// fields get one automatically, editing the Label never rewrites an existing
-// key, the rendered builder carries the stable key only in a hidden input, and
-// old/incomplete drafts with empty keys are filled on save.
-func TestCategoryWorkflowBuilder_RED_FieldKeysAreServerOwned(t *testing.T) {
-	t.Run("add_field assigns the smallest unused field_N across all form steps", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "AutoKey")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		steps := []bstep{
-			{typ: "form", actor: "requester", fields: []bfield{{key: "a", label: "A", kind: "short_text"}}},
-			{typ: "form", actor: "requester", fields: []bfield{{key: "field_1", label: "B", kind: "short_text"}}},
-		}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-
-		f := builderFieldForm("add_field", steps...)
-		f.Set("step_index", "0")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-
-		def := h.persistedDefinition(t, path)
-		step0, step1 := def[0].Form, def[1].Form
-		if step0 == nil || step1 == nil || len(step0.Fields) != 2 {
-			t.Fatalf("after add_field step 0 must hold 2 fields: %+v", def)
-		}
-		if got := step0.Fields[1].Key; got != "field_2" {
-			t.Errorf("new field key = %q, want field_2 (smallest unused across both form steps; field_1 is taken by step 1)", got)
-		}
-		assertUniqueFieldKeys(t, def)
-
-		// Deterministic reuse: removing the auto field and adding again selects
-		// the same smallest unused key (field_2 is free again).
-		fr := builderFieldForm("remove_field", defToSteps(def)...)
-		fr.Set("step_index", "0")
-		fr.Set("field_index", "1")
-		wantRedirect(t, h.postBuilder(t, path, fr, false), http.StatusSeeOther, path)
-
-		fa := builderFieldForm("add_field", defToSteps(h.persistedDefinition(t, path))...)
-		fa.Set("step_index", "0")
-		wantRedirect(t, h.postBuilder(t, path, fa, false), http.StatusSeeOther, path)
-		after := h.persistedDefinition(t, path)
-		if got := after[0].Form.Fields[1].Key; got != "field_2" {
-			t.Errorf("re-added field key = %q, want field_2 (deterministic reuse of the smallest unused key)", got)
-		}
-		assertUniqueFieldKeys(t, after)
-	})
-
-	t.Run("editing Label preserves the existing stable key", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "LabelStable")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", bstep{typ: "form", actor: "requester", fields: []bfield{{key: "server", label: "Server", kind: "short_text"}}}), false), http.StatusSeeOther, path)
-		edited := []bstep{{typ: "form", actor: "requester", fields: []bfield{{key: "server", label: "Production server", kind: "short_text"}}}}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", edited...), false), http.StatusSeeOther, path)
-		fields := h.persistedDefinition(t, path)[0].Form.Fields
-		if len(fields) != 1 || fields[0].Key != "server" || fields[0].Label != "Production server" {
-			t.Errorf("label edit must keep key=server and update label, got %+v", fields)
-		}
-	})
-
-	t.Run("rendered builder hides Key but round-trips the hidden stable key", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "HiddenKey")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", bstep{typ: "form", actor: "requester", fields: []bfield{{key: "server", label: "Server", kind: "short_text"}}}), false), http.StatusSeeOther, path)
-		body := h.get(t, path, false).Body.String()
-		if !strings.Contains(body, `type="hidden" name="step_0_field_0_key" value="server"`) {
-			t.Errorf("builder must round-trip the stable key through a hidden input, got: %s", body)
-		}
-		if strings.Contains(body, `type="text" name="step_0_field_0_key"`) {
-			t.Errorf("builder must not render an editable Key textbox, got: %s", body)
-		}
-		if strings.Contains(body, `label for="step_0_field_0_key"`) {
-			t.Errorf("builder must not render a Key label, got: %s", body)
-		}
-	})
-
-	t.Run("old incomplete drafts get deterministic keys filled on save", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "FillKeys")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		// A legacy/incomplete draft may carry empty keys (no hidden value yet);
-		// saving must fill them so the draft stays editable and publishable.
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", bstep{typ: "form", actor: "requester", fields: []bfield{
-			{key: "", label: "Name", kind: "short_text"},
-			{key: "", label: "Email", kind: "short_text"},
-		}}), false), http.StatusSeeOther, path)
-		fields := h.persistedDefinition(t, path)[0].Form.Fields
-		if len(fields) != 2 || fields[0].Key != "field_1" || fields[1].Key != "field_2" {
-			t.Errorf("empty keys must be filled deterministically, got %+v", fields)
-		}
-	})
-}
-
-// assertUniqueFieldKeys fails when any Form field across the whole definition
-// has an empty key or a key duplicated by another Form field in any step.
-func assertUniqueFieldKeys(t *testing.T, def domain.WorkflowDefinition) {
-	t.Helper()
-	seen := map[string]bool{}
-	for _, s := range def {
-		if s.Form == nil {
-			continue
-		}
-		for _, f := range s.Form.Fields {
-			if f.Key == "" {
-				t.Errorf("Form field %q must have a non-empty key", f.Label)
-				continue
-			}
-			if seen[f.Key] {
-				t.Errorf("duplicate field key %q across form steps", f.Key)
-			}
-			seen[f.Key] = true
-		}
-	}
-}
-
-// defToSteps converts a parsed definition back into the editable per-step
-// control submission shape, mirroring how the browser round-trips the builder.
-func defToSteps(def domain.WorkflowDefinition) []bstep {
-	var out []bstep
-	for _, s := range def {
-		switch s.Type {
-		case domain.StepManualTask:
-			out = append(out, bstep{typ: "manual_task", manual: s.ManualTask.Instructions})
-		case domain.StepForm:
-			bs := bstep{typ: "form", actor: string(s.Form.Actor)}
-			for _, f := range s.Form.Fields {
-				bs.fields = append(bs.fields, bfield{key: f.Key, label: f.Label, kind: string(f.Kind), options: strings.Join(f.Options, "\n"), required: f.Required})
-			}
-			out = append(out, bs)
-		}
-	}
-	return out
-}
-
-// TypeSelectOwnsChangeTriggeredSubmission is the regression for the manual UX
-// defect: re-typing a step (e.g. manual_task -> form) must fire a change-triggered
-// HTMX POST carrying action=change_type and the containing form, so the new
-// type-specific fields appear without a separate Apply button click. Apply is
-// rendered only inside noscript as the full-page fallback.
-func TestCategoryWorkflowBuilder_PreservesTypeWithoutVisibleSelector(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Type hidden")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-
-	body := h.get(t, path, false).Body.String()
-	// The type is chosen at Add step and shown in the node and editor heading;
-	// there must be no visible editable Type <select> or change_type submitter.
-	for _, bad := range []string{`class="step-type"`, `<select class="step-type"`, `name="action" value="change_type"`, `hx-vals='{"action":"change_type"}'`} {
-		if strings.Contains(body, bad) {
-			t.Errorf("type must not be editable via a visible selector, found %q", bad)
-		}
-	}
-	// The selected step still submits its type through a hidden field so the
-	// backend can rebuild the full draft while hiding it as a UI control.
-	if !strings.Contains(body, `<input type="hidden" name="step_0_type"`) {
-		t.Errorf("selected step must carry its type in a hidden input, got: %s", body)
-	}
-}
-func TestWorkflowBuilderValidationAndStepViews(t *testing.T) {
-	r := httptest.NewRequest(http.MethodPost, "/categories/1/workflow", nil)
-	r.Form = url.Values{"step_0_type": {"manual_task"}, "step_0_instructions": {"keep this step"}, "step_1_snapshot": {"not-json"}}
-	if draft, issues := parseBuilderDraft(r); draft != nil || len(issues) != 1 || !strings.Contains(issues[0].Message, "invalid step snapshot") {
-		t.Fatalf("malformed snapshot must fail closed: draft=%v issues=%v", draft, issues)
-	}
-	for _, tc := range []struct {
-		name  string
-		draft domain.WorkflowDefinition
-		index int
-		want  bool
-	}{
-		{"terminal middle", domain.WorkflowDefinition{{Type: domain.StepResolve}, {Type: domain.StepManualTask}}, 0, false},
-		{"terminal last", domain.WorkflowDefinition{{Type: domain.StepManualTask}, {Type: domain.StepResolve}}, 1, true},
-		{"nonterminal last", domain.WorkflowDefinition{{Type: domain.StepManualTask}, {Type: domain.StepManualTask}}, 1, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := workflowStepViews(tc.draft, tc.index, nil)[tc.index].Final; got != tc.want {
-				t.Fatalf("Final = %t, want %t", got, tc.want)
-			}
-		})
-	}
-	views := workflowStepViews(domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: strings.Repeat("界", 45)}}, {Type: domain.StepResolve}}, 0, nil)
-	en := i18n.New(i18n.English)
-	// Issue #249: the summary is not truncated; the whole instruction reaches
-	// the node so the CSS never has to hide it.
-	if views[0].Final || !views[1].Final || !views[1].Last || resolveMsg(en, views[0].Summary) != strings.Repeat("界", 45) {
-		t.Fatalf("terminal badge or full Unicode summary is wrong: %+v", views)
-	}
-	assign := workflowStepViews(domain.WorkflowDefinition{{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 7}}}, 0, []domain.Desk{{ID: 7, Name: "Billing"}})
-	if got := resolveMsg(en, assign[0].Summary); got != "Billing" {
-		t.Errorf("assign summary must show the desk name, got %q", got)
-	}
-}
-
-// NodeVocabulary is issue #249's browser-visible contract: every builder node
-// names who acts and the state outcome it produces, and the node shows the
-// summary in full instead of letting the CSS ellipsis hide it.
-func TestCategoryWorkflowBuilder_NodeVocabulary(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Node vocabulary")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	// The assign step routes to desk 1 (the migration-seeded General desk); a
-	// desk with no eligible member cannot host an assignment step.
-	h.staff(t, 1)
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	const instruction = "Provision the account and confirm the welcome email"
-	steps := []bstep{
-		{typ: "form", actor: "requester", fields: []bfield{{key: "server", label: "Server", kind: "short_text"}}},
-		{typ: "manual_task", manual: instruction},
-		{typ: "assign_to_desk", desk: "1", strategy: "claim"},
-		{typ: "resolve_ticket"},
-	}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-
-	body := h.get(t, path, false).Body.String()
-	for _, want := range []string{
-		// The whole manual-task instruction survives: no rune cap, no ellipsis.
-		`<span class="workflow-step-summary">` + instruction + `</span>`,
-		// Every node carries its actor.
-		`<span class="workflow-step-actor">Requester</span>`,
-		`<span class="workflow-step-actor">Assignee</span>`,
-		`<span class="workflow-step-actor">Members of General</span>`,
-		`<span class="workflow-step-actor">Automatic</span>`,
-		// Routing and the terminal carry their state outcome.
-		`<span class="workflow-step-outcome">→ In progress</span>`,
-		`<span class="workflow-step-outcome">→ Resolved</span>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("builder node vocabulary missing %q", want)
-		}
-	}
-	// A node must not hide the summary this issue is about.
-	if truncated := instruction[:41] + "..."; strings.Contains(body, truncated) {
-		t.Errorf("builder must not truncate the summary; found %q", truncated)
-	}
-}
-
-// NodeSummaryIsNotClipped proves the CSS side of #249: the summary wraps
-// instead of drawing an ellipsis, so a node cannot hide the words that name
-// who acts and what the ticket becomes.
-func TestCategoryWorkflowBuilder_NodeSummaryIsNotClipped(t *testing.T) {
-	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
-	style := extractStyleBlock(t, body)
-	rule := cssRuleForSelectors(style, ".workflow-step-summary")
-	if rule == "" {
-		t.Fatal(".workflow-step-summary must be styled")
-	}
-	for _, gone := range []string{"text-overflow:ellipsis", "white-space:nowrap", "overflow:hidden"} {
-		if strings.Contains(rule, gone) {
-			t.Errorf(".workflow-step-summary must not clip its text, found %q in: %s", gone, rule)
-		}
-	}
-	if !strings.Contains(rule, "overflow-wrap:anywhere") {
-		t.Errorf(".workflow-step-summary must wrap long words instead of clipping, got: %s", rule)
-	}
-	// The card no longer pins the summary to a rigid width.
-	card := cssRuleForSelectors(style, ".workflow-step-card")
-	if strings.Contains(card, "flex:0 0 198px") {
-		t.Errorf(".workflow-step-card must not keep the fixed width that forced truncation, got: %s", card)
-	}
-}
-
-// TestWorkflowStepViewsNodeVocabulary triangulates issue #249 across the
-// closed step set from domain/workflow.go: each kind names its actor, and only
-// routing and the terminals change the ticket state.
-func TestWorkflowStepViewsNodeVocabulary(t *testing.T) {
-	desks := []domain.Desk{{ID: 7, Name: "Billing"}}
-	for _, tc := range []struct {
-		name        string
-		step        domain.WorkflowStep
-		wantActor   string
-		wantOutcome string
-	}{
-		{"form for the requester", domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "k", Label: "L", Kind: domain.FieldShortText}}}}, "Requester", ""},
-		{"form for the assignee", domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorAssignee, Fields: []domain.FormField{{Key: "k", Label: "L", Kind: domain.FieldShortText}}}}, "Assignee", ""},
-		{"claim routes to the desk members", domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 7, Strategy: domain.StrategyClaim}}, "Members of Billing", "In progress"},
-		{"least loaded routes automatically", domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 7, Strategy: domain.StrategyLeastLoaded}}, "Automatic", "In progress"},
-		{"manual task is assignee work", domain.WorkflowStep{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Do it"}}, "Assignee", ""},
-		{"resolve is automatic", domain.WorkflowStep{Type: domain.StepResolve}, "Automatic", "Resolved"},
-		{"close resolves then closes", domain.WorkflowStep{Type: domain.StepClose}, "Automatic", "Resolved, then closed"},
-		{"an unknown kind claims no actor", domain.WorkflowStep{Type: domain.StepType("unknown")}, "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			views := workflowStepViews(domain.WorkflowDefinition{tc.step}, 0, desks)
-			tr := i18n.New(i18n.English)
-			gotActor, gotOutcome := resolveMsg(tr, views[0].Actor), resolveMsg(tr, views[0].Outcome)
-			if gotActor != tc.wantActor || gotOutcome != tc.wantOutcome {
-				t.Fatalf("actor/outcome = %q/%q, want %q/%q", gotActor, gotOutcome, tc.wantActor, tc.wantOutcome)
-			}
-		})
-	}
-}
-
-// ==== Explicit save contract (issue #139 WU1) — RED: edits submit nothing on their own; the header Save submits the complete draft ====
-func TestCategoryWorkflowBuilder_RED_ExplicitSaveContract(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Explicit save")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	// The workflow below routes to desk 1 (the migration-seeded General desk).
-	// A desk with no eligible member cannot host an assignment step, so it must
-	// be staffed before the publish this test drives through the handler.
-	h.staff(t, 1)
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{
-		{typ: "manual_task", manual: "a"},
-		{typ: "assign_to_desk", desk: "1", strategy: "least_loaded"},
-		{typ: "form", actor: "requester", fields: []bfield{{key: "server", label: "Server", kind: "single_select", options: "North\nSouth, Buenos Aires, Argentina"}}},
-		{typ: "close_ticket"},
-	}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	body := h.get(t, path, false).Body.String()
-	bodyAt := func(index int) string {
-		return h.get(t, path+"?selected_step_index="+strconv.Itoa(index), false).Body.String()
-	}
-	cid := strconv.FormatInt(category.ID, 10)
-	savePost := `hx-post="/categories/` + cid + `/workflow"`
-
-	if !strings.Contains(body, `<button class="page-action" type="submit" form="workflow-form" name="action" value="save">Save</button>`) ||
-		strings.Contains(body, `class="page-status"`) ||
-		strings.Contains(body, `>Saved<`) {
-		t.Errorf("builder header must expose explicit Save with no standing Saved badge, got: %s", body)
-	}
-	for _, tc := range []struct {
-		index int
-		name  string
-	}{{0, "step_0_instructions"}, {1, "step_1_desk"}, {1, "step_1_strategy"}, {2, "step_2_actor"}, {2, "step_2_field_0_label"}, {2, "step_2_field_0_options"}, {2, "step_2_field_0_required"}, {3, "step_3_type"}} {
-		tag := controlTag(t, bodyAt(tc.index), tc.name)
-		if strings.Contains(tag, "hx-post") || strings.Contains(tag, "hx-trigger") {
-			t.Errorf("control %s must not autosave, got: %s", tc.name, tag)
-		}
-	}
-
-	t.Run("single select options use a one-per-line textarea editor", func(t *testing.T) {
-		tag := controlTag(t, bodyAt(2), "step_2_field_0_options")
-		if !strings.HasPrefix(tag, "<textarea") {
-			t.Fatalf("single select Options must be a native textarea, got: %s", tag)
-		}
-		for _, want := range []string{
-			`<label for="step_2_field_0_options">Options</label>`,
-			"One option per line.",
-			"North\nSouth, Buenos Aires, Argentina",
-		} {
-			if !strings.Contains(bodyAt(2), want) {
-				t.Errorf("single select builder must contain %q, got: %s", want, bodyAt(2))
-			}
-		}
-		if strings.Contains(bodyAt(2), "Semicolons cannot be used in option names.") {
-			t.Errorf("single select builder must no longer forbid semicolons, got: %s", bodyAt(2))
-		}
-	})
-
-	tag := controlTag(t, bodyAt(2), "step_2_field_0_kind")
-	for _, want := range []string{
-		`hx-trigger="change"`,
-		savePost,
-		`hx-vals='{"action":"select_step","selection_step_index":"2"}'`,
-		`hx-target="#workflow-builder"`,
-		`hx-swap="outerHTML"`,
-	} {
-		if !strings.Contains(tag, want) {
-			t.Errorf("field Kind select must carry %q to re-render Options without persisting, got: %s", want, tag)
-		}
-	}
-	if strings.Contains(tag, `"action":"save"`) {
-		t.Errorf("field Kind select must not persist on change, got: %s", tag)
-	}
-
-	t.Run("containing form queues requests so the final user action wins", func(t *testing.T) {
-		form := formOpenTag(t, body)
-		if !strings.Contains(form, `hx-sync="this:queue last"`) {
-			t.Errorf("builder form must inherit queue-last synchronization so a stale autosave cannot overwrite a later structural mutation, got: %s", form)
-		}
-	})
-
-	t.Run("selected step type is a hidden inert field, never a change submitter", func(t *testing.T) {
-		hidden := strings.Contains(bodyAt(0), `<input type="hidden" name="step_0_type"`)
-		if !hidden {
-			t.Errorf("selected step must carry its type as a hidden field, got: %s", bodyAt(0))
-		}
-		if strings.Contains(bodyAt(0), `hx-vals='{"action":"change_type"}'`) || strings.Contains(bodyAt(0), `<select class="step-type"`) {
-			t.Errorf("type must not be editable or double-submitted via an autosave/change control, got: %s", bodyAt(0))
-		}
-	})
-
-	invalid := builderFieldForm("publish",
-		bstep{typ: "manual_task", manual: ""}, bstep{typ: "form", actor: "requester", fields: []bfield{{key: "k", label: "Keep me", kind: "short_text"}}})
-	invalid.Set("selected_step_index", "1")
-	if rec := h.postBuilder(t, path, builderFieldForm("save", steps...), true); rec.Code != http.StatusOK {
-		t.Fatalf("HTMX save = %d, want 200: %s", rec.Code, rec.Body.String())
-	} else if got := rec.Header().Get("X-Save-Feedback"); !strings.Contains(got, `"message":"Saved"`) || strings.Contains(rec.Body.String(), `role="alert"`) {
-		t.Errorf("HTMX save must carry the exact Saved toast copy with no errors, got header %q", got)
-	}
-	if pub := h.postBuilder(t, path, builderFieldForm("publish", steps...), true); pub.Code != http.StatusOK {
-		t.Fatalf("HTMX publish = %d, want 200: %s", pub.Code, pub.Body.String())
-	} else if got := pub.Header().Get("X-Save-Feedback"); !strings.Contains(got, `"message":"Published"`) || strings.Contains(pub.Body.String(), `role="alert"`) {
-		t.Errorf("HTMX publish must carry the exact Published toast copy with no errors, got header %q", got)
-	}
-	if fail := h.postBuilder(t, path, invalid, true); fail.Code != http.StatusUnprocessableEntity || !strings.Contains(fail.Body.String(), `role="alert"`) || strings.Contains(fail.Body.String(), `data-workflow-live`) || fail.Header().Get("X-Save-Feedback") != "" || !strings.Contains(fail.Body.String(), `value="Keep me"`) {
-		t.Errorf("failed publish = %d, want 422 with errors, preserved values, no success feedback: %s", fail.Code, fail.Body.String())
-	}
-	nativeSave := h.postBuilder(t, path, builderFieldForm("save", steps...), false)
-	wantRedirect(t, nativeSave, http.StatusSeeOther, path)
-	if body := h.getWithSaveFeedback(t, path, nativeSave); !strings.Contains(body, `data-feedback-message="Saved"`) {
-		t.Errorf("GET after no-JS save must render the exact Saved flash toast, got: %s", body)
-	}
-	nativePublish := h.postBuilder(t, path, builderFieldForm("publish", steps...), false)
-	wantRedirect(t, nativePublish, http.StatusSeeOther, path)
-	if body := h.getWithSaveFeedback(t, path, nativePublish); !strings.Contains(body, `data-feedback-message="Published"`) {
-		t.Errorf("GET after no-JS publish must render the exact Published flash toast, got: %s", body)
-	}
-	for _, suffix := range []string{"?status=bogus", ""} {
-		if body := h.get(t, path+suffix, false).Body.String(); strings.Contains(body, `data-workflow-live`) || strings.Contains(body, `data-feedback-message="Saved"`) || strings.Contains(body, `data-feedback-message="Published"`) {
-			t.Errorf("GET %q must not render a success status, got: %s", suffix, body)
-		}
-	}
-	if rec := h.postBuilder(t, path, invalid, false); rec.Code != http.StatusUnprocessableEntity || strings.Contains(rec.Body.String(), `data-workflow-live`) {
-		t.Errorf("failed no-JS publish = %d, want 422 without success feedback: %s", rec.Code, rec.Body.String())
-	}
-}
-
-// RED — Single Select options are one per line. Each line is one option; blank
-// lines are not options (a trailing newline adds none), surrounding Unicode
-// whitespace is trimmed, order and duplicates are preserved, and a semicolon is
-// now an ordinary label character rather than a separator.
-func TestCategoryWorkflowBuilder_RED_ParseOptionLinesGrammar(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  []string
-	}{
-		{name: "one option per line", input: "North\nSouth\nBuenos Aires, Argentina", want: []string{"North", "South", "Buenos Aires, Argentina"}},
-		{name: "unicode whitespace", input: "\u00a0North\u2003\n\u3000South\u00a0", want: []string{"North", "South"}},
-		{name: "blank lines are not options", input: "\nNorth\n\n  \nSouth\n", want: []string{"North", "South"}},
-		{name: "trailing newline adds no option", input: "North\n", want: []string{"North"}},
-		{name: "windows line endings", input: "North\r\nSouth\r\n", want: []string{"North", "South"}},
-		{name: "duplicate preservation", input: "North\nNorth\nSouth", want: []string{"North", "North", "South"}},
-		{name: "empty input", input: "", want: nil},
-		{name: "semicolon is an ordinary character", input: "North; South\nBuenos Aires, Argentina", want: []string{"North; South", "Buenos Aires, Argentina"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := parseOptionLines(tt.input); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("parseOptionLines(%q) = %#v, want %#v", tt.input, got, tt.want)
-			}
-		})
-	}
-}
-
-// A stored single_select option may contain a semicolon: it is no longer a
-// separator. This drives the real save -> persist -> render -> re-save path so
-// the option survives unchanged and the editor shows one option per line.
-func TestCategoryWorkflowBuilder_OptionSemicolonRoundTrip(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Semicolon option")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{{typ: "form", actor: "requester", fields: []bfield{
-		{key: "pick", label: "Pick", kind: "single_select", options: "North; South\nBuenos Aires, Argentina"},
-	}}}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-
-	want := []string{"North; South", "Buenos Aires, Argentina"}
-	if got := h.persistedDefinition(t, path)[0].Form.Fields[0].Options; !reflect.DeepEqual(got, want) {
-		t.Fatalf("stored options = %#v, want %#v", got, want)
-	}
-	body := h.get(t, path+"?selected_step_index=0", false).Body.String()
-	if !strings.Contains(body, "North; South\nBuenos Aires, Argentina</textarea>") {
-		t.Errorf("editor must render one option per line with the semicolon preserved, got: %s", body)
-	}
-
-	// Re-saving exactly what the editor renders keeps the same two options.
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	if again := h.persistedDefinition(t, path)[0].Form.Fields[0].Options; !reflect.DeepEqual(again, want) {
-		t.Errorf("re-saved options = %#v, want %#v", again, want)
-	}
-}
-
-// controlTag extracts the full opening tag of the control carrying name.
+// controlTag extracts the opening tag of the control named name. It is shared
+// with the amendment-4 whitespace scan.
 func controlTag(t *testing.T, body, name string) string {
 	t.Helper()
 	marker := `name="` + name + `"`
@@ -1242,338 +798,76 @@ func controlTag(t *testing.T, body, name string) string {
 	return body[start : idx+end+1]
 }
 
-// formOpenTag extracts the full opening <form ...> tag of the builder form.
-func formOpenTag(t *testing.T, body string) string {
-	t.Helper()
-	idx := strings.Index(body, `<form method="post" action="/categories/`)
-	if idx < 0 {
-		t.Fatalf("builder must render a form, got: %s", body)
+// TestWorkflowStepSummaryLines pins the one-line summary a collapsed card shows
+// for each of the two step kinds the model still has (S4, S5).
+func TestWorkflowStepSummaryLines(t *testing.T) {
+	// The summary states the desk, never its staff: the option text (which carries
+	// the member count) must not leak into the collapsed card.
+	desks := []deskOption{{Desk: domain.Desk{ID: 7, Name: "Billing"}, OptionText: "Billing · no members"}}
+	tr := i18n.New(i18n.English)
+	cs := []struct {
+		name string
+		step domain.WorkflowStep
+		want string
+	}{
+		{"form for the requester", domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "k", Label: "L", Kind: domain.FieldShortText}}}}, "Requester · 1 field"},
+		{"form for the assignee with two fields", domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorAssignee, Fields: []domain.FormField{{Key: "a", Label: "A", Kind: domain.FieldShortText}, {Key: "b", Label: "B", Kind: domain.FieldCheckbox}}}}, "Assignee · 2 fields"},
+		{"instructions only", personStep("Verify connectivity"), "Assignee · Verify connectivity"},
+		{"empty task", domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester}}, "Requester · Task with no fields"},
+		{"routing names the desk and the strategy", domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 7, Strategy: domain.StrategyLeastLoaded}}, "Billing · Least loaded"},
+		{"routing without a desk", domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{Strategy: domain.StrategyClaim}}, "Choose a desk"},
 	}
-	end := strings.Index(body[idx:], ">")
-	if end < 0 {
-		t.Fatalf("builder form opening tag unterminated")
-	}
-	return body[idx : idx+end+1]
-}
-
-// ActionsWithIndexes proves each mutable server action applies on the submitted
-// draft using explicit numeric step/field indexes and persists the result.
-func TestCategoryWorkflowBuilder_ActionsWithIndexes(t *testing.T) {
-	// move_up swaps step 1 (form) with step 0 (manual) -> [form, manual, close].
-	t.Run("move_up", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Up")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("move_up", buildingSteps()...)
-		f.Set("step_index", "1")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		if def[0].Type != domain.StepForm || def[1].Type != domain.StepManualTask || def[2].Type != domain.StepClose {
-			t.Errorf("move_up order = [%s %s %s], want [form manual_task close_ticket]", def[0].Type, def[1].Type, def[2].Type)
-		}
-	})
-
-	// move_down swaps step 0 (manual) with step 1 (form) -> [form, manual, close].
-	t.Run("move_down", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Down")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("move_down", buildingSteps()...)
-		f.Set("step_index", "0")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		if def[0].Type != domain.StepForm || def[1].Type != domain.StepManualTask || def[2].Type != domain.StepClose {
-			t.Errorf("move_down order = [%s %s %s], want [form manual_task close_ticket]", def[0].Type, def[1].Type, def[2].Type)
-		}
-	})
-
-	// remove_step keeps the final terminal at index 2.
-	t.Run("remove_step", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "RemoveStep")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("remove_step", buildingSteps()...)
-		f.Set("step_index", "2")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		body := h.get(t, path, false).Body.String()
-		if len(def) != 3 || def[0].Type != domain.StepManualTask || def[1].Type != domain.StepForm || def[2].Type != domain.StepClose || strings.Count(body, `name="action" value="remove_step"`) != 2 || strings.Contains(body, `name="action" value="remove_step" disabled`) {
-			t.Errorf("final remove_step bypass or markup guard failed: %v", def)
-		}
-	})
-
-	// change_type re-types step 0 to assign_to_desk, initializes its closed
-	// payload, and clears the incompatible manual instructions.
-	t.Run("change_type initializes payload and clears incompatible", func(t *testing.T) {
-		h := newHarness(t)
-		desk, err := h.desks.Create(t.Context(), *h.admin, "Change type desk")
-		if err != nil {
-			t.Fatalf("create desk: %v", err)
-		}
-		category, err := h.categories.Create(t.Context(), "ChangeType")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("change_type", buildingSteps()...)
-		f.Set("step_index", "0")
-		f.Set("step_0_type", "assign_to_desk")
-		f.Set("step_0_desk", strconv.FormatInt(desk.ID, 10))
-		f.Set("step_0_strategy", "least_loaded")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		s0 := def[0]
-		if s0.Type != domain.StepAssignToDesk || s0.AssignToDesk == nil || s0.AssignToDesk.DeskID != desk.ID || s0.AssignToDesk.Strategy != domain.StrategyLeastLoaded {
-			t.Errorf("change_type step 0 = %+v, want assign_to_desk desk %d least_loaded", s0, desk.ID)
-		}
-		if s0.ManualTask != nil || s0.Form != nil {
-			t.Errorf("change_type must clear incompatible payloads, got manual/form set: %+v", s0)
-		}
-	})
-
-	// add_field appends a blank field to the form step at index 1.
-	t.Run("add_field", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "AddField")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("add_field", buildingSteps()...)
-		f.Set("step_index", "1")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		if len(def[1].Form.Fields) != 2 {
-			t.Errorf("add_field field count = %d, want 2", len(def[1].Form.Fields))
-		}
-	})
-
-	// remove_field drops field 0 from the form step at index 1.
-	t.Run("remove_field", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "RemoveField")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("remove_field", buildingSteps()...)
-		f.Set("step_index", "1")
-		f.Set("field_index", "0")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		if len(def[1].Form.Fields) != 0 {
-			t.Errorf("remove_field field count = %d, want 0", len(def[1].Form.Fields))
-		}
-	})
-
-	// add_step persists an intentionally incomplete draft (one default step).
-	t.Run("add_step persists one editable default step", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "AddStep")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("add_step"), false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		if len(def) != 1 || def[0].Type != domain.StepManualTask || def[0].ManualTask == nil {
-			t.Errorf("add_step result = %v, want one editable manual_task default", def)
-		}
-	})
-}
-
-// Reorder focus + HTMX uses the same button-specific indexes in both modes.
-func TestCategoryWorkflowBuilder_ReorderFocusAndHTMXIndexes(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Focus")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	// Full page move_up: 303 redirect then GET shows persisted reordered draft.
-	f := builderFieldForm("move_up", buildingSteps()...)
-	f.Set("step_index", "1")
-	full := h.postBuilder(t, path, f, false)
-	wantRedirect(t, full, http.StatusSeeOther, path)
-
-	// HTMX move_down uses the same query index and swaps the builder fragment.
-	fd := builderFieldForm("move_down", buildingSteps()...)
-	fd.Set("step_index", "0")
-	hx := h.postBuilder(t, path, fd, true)
-	if hx.Code != http.StatusOK {
-		t.Fatalf("HTMX move status = %d, want 200", hx.Code)
-	}
-	body := hx.Body.String()
-	for _, want := range []string{`id="workflow-builder"`, `name="action" value="move_down"`, `name="step_1_type"`, `class="workflow-step-card selected"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("HTMX builder response must contain %q, got: %s", want, body)
-		}
-	}
-	if got := strings.Count(body, `class="workflow-editor-panel"`); got != 1 {
-		t.Errorf("HTMX response must render exactly one editor, got %d", got)
+	for _, tc := range cs {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := workflowStepSummary(tr, tc.step, desks); got != tc.want {
+				t.Fatalf("summary = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
-// Invalid and valid publish match the draft-JSON contract but are driven
-// through the real visible controls.
-func TestCategoryWorkflowBuilder_FieldBasedPublish(t *testing.T) {
-	t.Run("invalid publish shows alerts and writes nothing", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "FieldInvalid")
-		if err != nil {
-			t.Fatalf("create: %v", err)
+// TestCategoryWorkflowBuilder_DragAndKeyboardControlsCSS freezes the stylesheet
+// contract the browser needs for the card list: a grip column that never clips
+// the head, disabled move controls, and the error/open card states. Layout
+// itself is measured in the browser, not here.
+func TestCategoryWorkflowBuilder_DragAndKeyboardControlsCSS(t *testing.T) {
+	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
+	style := extractStyleBlock(t, body)
+	for _, tc := range []struct {
+		name, sel, decl string
+	}{
+		{"cards are one vertical list", ".workflow-step-list{", "flex-direction:column"},
+		{"the grip inherits the vendored family", ".workflow-card-drag{", "font-family:inherit"},
+		{"the grip owns the left edge", ".workflow-card-drag{", "position:absolute"},
+		{"the head clears the grip", ".workflow-card-head{", "padding:5px 12px 5px 34px"},
+		{"a disabled move control is neutral", ".workflow-icon[disabled]{", "cursor:not-allowed"},
+		{"an invalid step is marked", ".workflow-step-card.has-error{", "border-color:color-mix(in srgb, var(--red) 45%, transparent)"},
+		{"the open card is marked", ".workflow-step-card.is-open{", "box-shadow:0 0 0 3px var(--accent-soft)"},
+		{"the summary wraps rather than clips", ".workflow-step-summary{", "overflow-wrap:anywhere"},
+		{"the save bar stays in reach", ".workflow-save-bar{", "position:sticky"},
+		// The empty (clean, never saved) bar has no version to call saved, so it
+		// shows no saved dot beside its empty status text.
+		{"the empty save bar shows no dot", ".workflow-save-bar[data-state=empty] .workflow-save-dot{", "display:none"},
+	} {
+		if !cssRuleDeclares(style, tc.sel, tc.decl) {
+			t.Errorf("%s: %s must declare %s", tc.name, tc.sel, tc.decl)
 		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		invalid := []bstep{{typ: "manual_task", manual: ""}}
-		rec := h.postBuilder(t, path, builderFieldForm("publish", invalid...), false)
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("invalid publish status = %d, want 422", rec.Code)
-		}
-		if !strings.Contains(rec.Body.String(), `role="alert"`) || !strings.Contains(rec.Body.String(), "Step 1") {
-			t.Errorf("invalid publish must render inline step error, got: %s", rec.Body.String())
-		}
-		if n := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM category_workflows WHERE category_id=?", category.ID); n != 0 {
-			t.Errorf("invalid publish workflow rows = %d, want 0", n)
-		}
-		if n := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", category.ID); n != 0 {
-			t.Errorf("invalid publish version rows = %d, want 0", n)
-		}
-	})
-
-	t.Run("valid publish is atomic from fields", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "FieldPublish")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		desk, err := h.desks.Create(t.Context(), *h.admin, "Infrastructure")
-		if err != nil {
-			t.Fatalf("create desk: %v", err)
-		}
-		h.staff(t, desk.ID)
-		valid := []bstep{
-			{typ: "manual_task", manual: "do it"},
-			{typ: "assign_to_desk", desk: strconv.FormatInt(desk.ID, 10), strategy: "claim"},
-		}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("publish", valid...), false), http.StatusSeeOther, path)
-		db := h.rawDB(t)
-		if n := scanOneInt(t, db, "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", category.ID); n != 1 {
-			t.Fatalf("published version rows = %d, want 1", n)
-		}
-		if current, ok := scanOneNullableInt(t, db, "SELECT current_version_id FROM category_workflows WHERE category_id=?", category.ID); !ok || current == 0 {
-			t.Errorf("valid publish must switch the current version, got (%d, %v)", current, ok)
-		}
-	})
-}
-
-// RED — HTMX 2.0.4 default response handling swaps only 2xx/3xx and treats
-// every 4xx/5xx response as a non-swappable error (responseHandling
-// `[23]..` swap / `[45]..` error), so the builder's 422 validation fragment
-// and its 409 stale-draft refusal (issue #254) would never replace
-// #workflow-builder in a real browser. The builder must carry a form-scoped
-// hx-on::before-swap policy that swaps ONLY those two expected statuses into
-// the swap target and marks them non-error, without weakening other 4xx/5xx
-// handling.
-func TestCategoryWorkflowBuilder_RED_HTMX422SwapsIntoBuilder(t *testing.T) {
-	const policy = `hx-on::before-swap="if(event.detail.xhr.status === 422 || event.detail.xhr.status === 409){event.detail.shouldSwap = true; event.detail.isError = false}"`
-
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "HTMX 422")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
 	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	// The swap target the form points at (#workflow-builder) must configure the
-	// before-swap policy both on the initial full page and on the 422 fragment
-	// the browser must swap in.
-	t.Run("full page configures before-swap on the builder target", func(t *testing.T) {
-		rec := h.get(t, path, false)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("GET status = %d, want 200", rec.Code)
-		}
-		section := builderSectionOpenTag(rec.Body.String())
-		if section == "" {
-			t.Fatalf("page must render #workflow-builder, got: %s", rec.Body.String())
-		}
-		if !strings.Contains(section, policy) {
-			t.Errorf("full page: #workflow-builder must configure before-swap so status 422 is swapped in and marked non-error; section tag: %s", section)
-		}
-	})
-
-	t.Run("422 fragment itself carries the policy for the next swap", func(t *testing.T) {
-		// Invalid publish renders the 422 validation fragment — the exact response
-		// that must be swapped into #workflow-builder in the browser.
-		rec := h.postBuilder(t, path, builderForm("publish", builderDraft(t, "")), true)
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("invalid publish status = %d, want 422", rec.Code)
-		}
-		section := builderSectionOpenTag(rec.Body.String())
-		if section == "" {
-			t.Fatalf("422 response must render #workflow-builder, got: %s", rec.Body.String())
-		}
-		if !strings.Contains(section, policy) {
-			t.Errorf("422 fragment: #workflow-builder must configure before-swap so status 422 is swapped in and marked non-error; section tag: %s", section)
-		}
-	})
-
-	t.Run("policy is builder-scoped, not a global 4xx/5xx weakening", func(t *testing.T) {
-		body := h.get(t, "/categories", false).Body.String()
-		if strings.Contains(body, "hx-on::before-swap") || strings.Contains(body, "shouldSwap") {
-			t.Error("unrelated pages must not inherit the builder before-swap policy")
-		}
-	})
-}
-
-// builderSectionOpenTag extracts the rendered #workflow-builder opening tag.
-func builderSectionOpenTag(body string) string {
-	return regexp.MustCompile(`<section id="workflow-builder"[^>]*>`).FindString(body)
-}
-
-// addOptionButton returns the markup of the one + Add step option that submits
-// add_step_type=<stepType>, so a failing assertion shows the option's own tag
-// instead of the whole builder body.
-func addOptionButton(t *testing.T, body, stepType string) string {
-	t.Helper()
-	marker := "?add_step_type=" + stepType + `"`
-	i := strings.Index(body, marker)
-	if i < 0 {
-		return "(marker not found)"
+	grip := cssRuleForSelectors(style, ".workflow-card-drag")
+	if strings.Contains(grip, "sans-serif") {
+		t.Errorf("the grip must not declare a non-vendored generic family, got: %s", grip)
 	}
-	start := strings.LastIndex(body[:i], "<button")
-	end := strings.Index(body[i:], "</button>")
-	if start < 0 || end < 0 {
-		return body[i:]
+	summary := cssRuleForSelectors(style, ".workflow-step-summary")
+	for _, gone := range []string{"text-overflow:ellipsis", "white-space:nowrap", "overflow:hidden"} {
+		if strings.Contains(summary, gone) {
+			t.Errorf("the summary must not clip its text, found %q in: %s", gone, summary)
+		}
 	}
-	return body[start : i+end+len("</button>")]
 }
 
 // TestCategoryWorkflowBuilder_MobileStyles_WrapNarrow is the rendered-style
-// regression for the Playwright-proven 390px overflow (document width 418px:
-// .workflow-step-head .row-actions ended at x=418 without wrapping and the
-// builder form/ol overflowed). Layout cannot be measured in Go, so the
-// regression freezes the CSS contract the real browser needs: the shared
-// embedded stylesheet must configure a max-width:640 mobile layout where
-// builder headers/action rows wrap or stack, the step type control can
-// shrink, the mobile rail/nav cannot impose a residual min-content width,
-// and buttons stay keyboard-accessible (wrapped, never hidden).
+// regression for the narrow builder: the card body stacks, the field row keeps
+// its remove control reachable, the save bar wraps, and no control is hidden.
 func TestCategoryWorkflowBuilder_MobileStyles_WrapNarrow(t *testing.T) {
 	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
 	style := extractStyleBlock(t, body)
@@ -1581,48 +875,19 @@ func TestCategoryWorkflowBuilder_MobileStyles_WrapNarrow(t *testing.T) {
 	if mobile == "" {
 		t.Fatal("shared styles must define the max-width:640 mobile block")
 	}
-
-	// The Playwright evidence named .workflow-step-head .row-actions ending at
-	// x=418 without wrapping. Every builder header/action row must wrap or
-	// stack under 640px, the type control must be able to shrink, and the
-	// mobile rail/nav must not impose a residual min-content width.
 	for _, tc := range []struct {
-		name string
-		sel  string
-		decl string
+		name, sel, decl string
 	}{
-		{"builder head wraps", ".workflow-builder-head{", "flex-wrap:wrap"},
-		{"editor head wraps", ".workflow-editor-head{", "flex-wrap:wrap"},
-		{"the sequence stacks above the editor", ".workflow-rail-wrap{", "border-bottom:1px solid var(--line)"},
-		{"field rows stack in mobile grid", ".workflow-field-row{", "grid-template-columns:1fr 44px"},
+		{"the two halves of a card stack", ".workflow-card-row{", "grid-template-columns:1fr"},
+		{"the field row keeps its remove control beside the label", ".workflow-field-row{", "grid-template-columns:minmax(0,1fr) 30px"},
+		{"the save bar wraps", ".workflow-save-bar{", "flex-wrap:wrap"},
 	} {
 		if !cssRuleDeclares(mobile, tc.sel, tc.decl) {
 			t.Errorf("max-width:640 block must declare %s on %s", tc.decl, tc.name)
 		}
 	}
-	// The shell (issue #377) owns its own narrow block: the sidebar leaves the
-	// flow as a drawer and the tab bar takes over, so no chrome imposes a
-	// residual min-content width on the builder.
-	shell := extractMediaBlock(t, style, "width <= 640px")
-	if shell == "" {
-		t.Fatal("shared styles must define the shell's width <= 640px block")
-	}
-	if !cssRuleDeclares(shell, ".sidebar,.sidebar-collapsed .sidebar{", "position:fixed") {
-		t.Error("the narrow shell block must take the sidebar out of the flow as a drawer")
-	}
-	if !cssRuleDeclares(shell, ".shell,.sidebar-collapsed .shell{", "grid-template-columns:1fr") {
-		t.Error("the narrow shell block must give the content the whole width")
-	}
-
-	// Keyboard accessibility: wrapping keeps controls visible and focusable —
-	// nothing in the mobile block may hide controls, and the global
-	// :focus-visible outline contract must survive. The sign-in presentation
-	// panel is the one exception, and it is content rather than a control: S9
-	// (issue #383) requires it to collapse to a strip on a phone, so its steps,
-	// highlights and footer are hidden there while every form control stays.
+	// Keyboard accessibility: wrapping keeps controls visible and focusable.
 	controls := mobile
-	// Category SLA replaces the redundant column headings with visible labels
-	// on each stacked mobile field (issue #395); these are content, not controls.
 	for _, content := range []string{".auth-entry__steps,.auth-entry__highlights,.auth-entry__foot{display:none}", ".sla-duration-grid .sla-grid-head{display:none}"} {
 		controls = strings.ReplaceAll(controls, content, "")
 	}
@@ -1634,59 +899,11 @@ func TestCategoryWorkflowBuilder_MobileStyles_WrapNarrow(t *testing.T) {
 	if !strings.Contains(style, ":focus-visible{outline:3px solid var(--accent)") {
 		t.Error("global :focus-visible outline contract must remain for keyboard users")
 	}
-
-	// Desktop is untouched: the base flex rules stay as-is (wrap only under
-	// 640px — no redesign).
-	if !cssRuleDeclares(style, ".workflow-editor-head{", "display:flex") {
-		t.Error("desktop editor flex layout must remain defined")
-	}
-}
-
-// TestCategoryWorkflowBuilder_AddOptionDisabledConvention pins issue #251's
-// disabled-state styling. The add-step option buttons carry no .btn class, so
-// the repository's one disabled convention (.btn[disabled]{opacity:.5;
-// cursor:not-allowed}) never reached them and they fell back to the browser's
-// own greyed look. CSS has no other automated guard here, so the rule is
-// pinned literally; the enabled rule must stay byte-for-byte untouched so the
-// enabled options do not change.
-func TestCategoryWorkflowBuilder_AddOptionDisabledConvention(t *testing.T) {
-	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
-	style := extractStyleBlock(t, body)
-	const disabledRule = `.workflow-add-options button[disabled]{opacity:.5;cursor:not-allowed}`
-	if !strings.Contains(style, disabledRule) {
-		t.Errorf("add-step options must reuse the repository's disabled convention, missing %q", disabledRule)
-	}
-	const enabledRule = `.workflow-add-options button{justify-content:flex-start;width:100%}`
-	if !strings.Contains(style, enabledRule) {
-		t.Errorf("the enabled add-step option rule must stay unchanged, missing %q", enabledRule)
-	}
-}
-
-// mobileBuilderPageData builds a full builder-page fixture exercising the
-// manual-task and assign-to-desk step controls so the rendered page carries
-// the shared stylesheet and the complete builder markup. The asset flags match
-// the real builder render (handlers_category_workflows.go:440), so the golden
-// snapshot of this page mirrors what an admin sees.
-func mobileBuilderPageData() workflowBuilderData {
-	ana := domain.User{ID: 1, Name: "Ana Torres", Email: "ana@example.com", Active: true, Role: domain.RoleAdmin, CreatedAt: goldenT0}
-	return workflowBuilderData{
-		pageData: pageData{
-			NavActive:            "categories",
-			CurrentUser:          ana,
-			CanManageUsers:       true,
-			CanManageCategories:  true,
-			CanManageDesks:       true,
-			PageFoundationAssets: true,
-			WorkflowAssets:       true,
-		},
-		CategoryID: 1,
-		Draft: domain.WorkflowDefinition{
-			{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Triage and answer the ticket."}},
-			{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 1, Strategy: domain.StrategyClaim}},
-		},
-		Desks:     []domain.Desk{{ID: 1, Name: "Support", CreatedAt: goldenT0}},
-		Live:      "Use Up and Down to change a step position.",
-		FocusStep: -1,
+	// The shell (issue #377) owns its own narrow block: the sidebar leaves the
+	// flow as a drawer and the tab bar takes over.
+	shell := extractMediaBlock(t, style, "width <= 640px")
+	if !cssRuleDeclares(shell, ".sidebar,.sidebar-collapsed .sidebar{", "position:fixed") {
+		t.Error("the narrow shell block must take the sidebar out of the flow as a drawer")
 	}
 }
 
@@ -1770,180 +987,13 @@ func matchBrace(css string, open int) int {
 	return -1
 }
 
-func builderDraft(t *testing.T, instructions ...string) string {
-	t.Helper()
-	steps := make(domain.WorkflowDefinition, len(instructions))
-	for i, instruction := range instructions {
-		steps[i] = domain.WorkflowStep{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: instruction}}
-	}
-	b, err := steps.MarshalCanonical()
-	if err != nil {
-		t.Fatalf("canonical draft: %v", err)
-	}
-	return string(b)
-}
-
-func builderForm(action, draft string) url.Values {
-	return url.Values{"action": {action}, "draft": {draft}}
-}
-
-// ==== PR4: typed Add step + horizontal menu actions ====
-//
-// add_step_type is an optional presentation-only HTTP input validated against
-// the closed domain step-type set; absent or unknown values preserve the
-// existing default manual-step behavior, and the value never persists.
-func TestCategoryWorkflowBuilder_TypedAddStepTypeValidation(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		typ  string
-		want domain.StepType
-	}{
-		{name: "manual task", typ: "manual_task", want: domain.StepManualTask},
-		{name: "assign to desk", typ: "assign_to_desk", want: domain.StepAssignToDesk},
-		{name: "form", typ: "form", want: domain.StepForm},
-		{name: "resolve ticket", typ: "resolve_ticket", want: domain.StepResolve},
-		{name: "close ticket", typ: "close_ticket", want: domain.StepClose},
-		{name: "unknown type falls back to manual", typ: "review_ticket", want: domain.StepManualTask},
-		{name: "absent type keeps default manual", typ: "", want: domain.StepManualTask},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			category, err := h.categories.Create(t.Context(), "Typed "+tc.name)
-			if err != nil {
-				t.Fatalf("create: %v", err)
-			}
-			path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-			f := builderFieldForm("add_step")
-			if tc.typ != "" {
-				f.Set("add_step_type", tc.typ)
-			}
-			wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-			def := h.persistedDefinition(t, path)
-			if len(def) != 1 {
-				t.Fatalf("typed add must append exactly one step, got %d: %+v", len(def), def)
-			}
-			if def[0].Type != tc.want {
-				t.Errorf("typed add type = %s, want %s", def[0].Type, tc.want)
-			}
-			switch tc.want {
-			case domain.StepAssignToDesk:
-				if def[0].AssignToDesk == nil {
-					t.Error("assign_to_desk add must initialize its closed payload")
-				}
-			case domain.StepForm:
-				if def[0].Form == nil || def[0].Form.Actor != domain.FormActorRequester {
-					t.Error("form add must initialize a requester form payload")
-				}
-			case domain.StepResolve, domain.StepClose:
-				if def[0].AssignToDesk != nil || def[0].Form != nil || def[0].ManualTask != nil {
-					t.Error("terminal add must carry no config")
-				}
-			}
-		})
-	}
-}
-
-// TestCategoryWorkflowBuilder_AssignStepStartsWithNoDesk: the workflow steps,
-// not the category, decide the desk (issue #491, S1), so a new "send to a desk"
-// step starts with no desk even when desks exist.
-func TestCategoryWorkflowBuilder_AssignStepStartsWithNoDesk(t *testing.T) {
-	h := newHarness(t)
-	if _, err := h.desks.Create(t.Context(), *h.admin, "Identity"); err != nil {
-		t.Fatal(err)
-	}
-	category, err := h.categories.CreateWithDescription(t.Context(), "Password reset", "Locked out")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	f := builderFieldForm("add_step")
-	f.Set("add_step_type", "assign_to_desk")
-	wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-	def := h.persistedDefinition(t, path)
-	if len(def) != 1 || def[0].AssignToDesk == nil || def[0].AssignToDesk.DeskID != 0 {
-		t.Fatalf("new assign step = %+v, want no desk preselected", def)
-	}
-	if def[0].AssignToDesk.Strategy != "" {
-		t.Errorf("strategy = %q, want it left for the admin to choose", def[0].AssignToDesk.Strategy)
-	}
-	// The editor must show that no desk is chosen: without an empty option the
-	// browser selects the first desk and the next save would store it unasked.
-	body := h.get(t, path+"?selected_step_index=0", false).Body.String()
-	select_ := regexp.MustCompile(`(?s)<select id="step_0_desk".*?</select>`).FindString(body)
-	if !strings.Contains(select_, `<option value="" selected>Choose a desk</option>`) {
-		t.Errorf("the desk select must start on an empty, selected \"Choose a desk\" option: %s", select_)
-	}
-	if strings.Count(select_, "selected") != 1 {
-		t.Errorf("only the empty option may be selected: %s", select_)
-	}
-}
-
-// TypedAddPopoverMarkup freezes the anchored popover contract: the + Add step
-// control opens a disclosure listing exactly the five closed step types with
-// human labels; every choice submits the EXISTING add_step action with the
-// optional add_step_type for both HTMX (outerHTML swap, no history push) and the
-// full-page no-JS submit on the same endpoint/action.
-func TestCategoryWorkflowBuilder_TypedAddPopoverMarkup(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Popover")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", bstep{typ: "manual_task", manual: "seed"}), false), http.StatusSeeOther, path)
-	body := h.get(t, path, false).Body.String()
-	if !strings.Contains(body, `class="workflow-add-popover"`) || !strings.Contains(body, `<summary class="btn ghost">+ Add step</summary>`) {
-		t.Fatalf("builder must render the anchored + Add step popover, got: %s", body)
-	}
-	if got := strings.Count(body, `name="action" value="add_step"`); got != 5 {
-		t.Errorf("typed add submitters = %d, want 5", got)
-	}
-	for _, tc := range []struct {
-		typ   string
-		label string
-	}{
-		{"manual_task", "Give the agent a task"},
-		{"assign_to_desk", "Send to a desk"},
-		{"form", "Ask for information"},
-		{"resolve_ticket", "Mark the ticket resolved"},
-		{"close_ticket", "Close the ticket"},
-	} {
-		if !strings.Contains(body, "?add_step_type="+tc.typ+"\"") || !strings.Contains(body, ">"+tc.label+"</button>") {
-			t.Errorf("popover must offer %q carrying add_step_type=%s, got: %s", tc.label, tc.typ, body)
-		}
-	}
-	if !strings.Contains(body, `type="submit" name="action" value="add_step" formaction="`+path+`?add_step_type=`) || !strings.Contains(body, `hx-include="closest form"`) || !strings.Contains(body, `hx-swap="outerHTML show:none"`) || !strings.Contains(body, `hx-push-url="false"`) {
-		t.Errorf("popover choices must work as no-JS submits and HTMX outerHTML swaps without history push, got: %s", body)
-	}
-	// No terminal yet: the two terminal kinds stay enabled, carrying no disabled
-	// attribute and no "can't add" reason. This is the working case #251 must
-	// not break.
-	for _, typ := range []string{"resolve_ticket", "close_ticket"} {
-		btn := addOptionButton(t, body, typ)
-		if strings.Contains(btn, "disabled") {
-			t.Errorf("no-terminal draft must leave %s enabled, got: %s", typ, btn)
-		}
-		if strings.Contains(btn, "Can't add") {
-			t.Errorf("no-terminal draft must not state an add refusal for %s, got: %s", typ, btn)
-		}
-	}
-}
-
-// WorkflowKindVocabulary freezes the builder's plain-language kind labels:
-// every kind the picker offers has one label, and the picker, the step card and
-// the editor heading all resolve it. The one-line explanation that used to sit
-// under the editor heading is deleted (issue #380): the label names the kind and
-// the panel below configures it.
 func TestWorkflowKindVocabulary(t *testing.T) {
 	for _, tc := range []struct {
 		typ   domain.StepType
 		label string
 	}{
 		{domain.StepAssignToDesk, "Send to a desk"},
-		{domain.StepForm, "Ask for information"},
-		{domain.StepManualTask, "Give the agent a task"},
-		{domain.StepResolve, "Mark the ticket resolved"},
-		{domain.StepClose, "Close the ticket"},
+		{domain.StepForm, "Ask a person"},
 	} {
 		if got := workflowTypeLabel(tc.typ); got != tc.label {
 			t.Errorf("workflowTypeLabel(%s) = %q, want %q", tc.typ, got, tc.label)
@@ -1951,52 +1001,6 @@ func TestWorkflowKindVocabulary(t *testing.T) {
 	}
 }
 
-// TestWorkflowEditorHeadCarriesNoTypeHelp proves the editor head is its heading
-// alone: no paragraph follows it, and none of the retired explanations renders
-// for any kind the picker offers.
-func TestWorkflowEditorHeadCarriesNoTypeHelp(t *testing.T) {
-	h := newHarness(t)
-	h.staff(t, 1)
-	retired := []string{
-		"Send the ticket to a desk.",
-		"Ask the requester or the agent for information.",
-		"The agent follows your instructions to complete the work.",
-		"Mark the ticket resolved automatically.",
-		"Close the ticket automatically.",
-		"Configure this workflow step.",
-	}
-	for _, tc := range []struct {
-		typ   string
-		step  bstep
-		label string
-	}{
-		{"assign_to_desk", bstep{typ: "assign_to_desk", desk: "1", strategy: "claim"}, "Send to a desk"},
-		{"form", bstep{typ: "form", actor: "requester", fields: []bfield{{key: "k", label: "Key", kind: "short_text"}}}, "Ask for information"},
-		{"manual_task", bstep{typ: "manual_task", manual: "a"}, "Give the agent a task"},
-		{"resolve_ticket", bstep{typ: "resolve_ticket"}, "Mark the ticket resolved"},
-		{"close_ticket", bstep{typ: "close_ticket"}, "Close the ticket"},
-	} {
-		category, err := h.categories.Create(t.Context(), "Editor head "+tc.typ)
-		if err != nil {
-			t.Fatalf("create category: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", tc.step), false), http.StatusSeeOther, path)
-		body := h.get(t, path+"?selected_step_index=0", false).Body.String()
-		if want := `id="workflow-editor-title">Step 1 · ` + tc.label + `</h3></div></div>`; !strings.Contains(body, want) {
-			t.Errorf("the %s editor head must be the heading alone, want %q, got: %.1600s", tc.typ, want, body)
-		}
-		for _, gone := range retired {
-			if strings.Contains(body, gone) {
-				t.Errorf("the %s editor must not render the retired type help %q, got: %.1600s", tc.typ, gone, body)
-			}
-		}
-	}
-}
-
-// workflowFieldRequiredLabel freezes #317's required-control copy: a checkbox
-// says "Must be ticked" because its only answer is yes, while every other kind
-// keeps the bare "Required".
 func TestWorkflowFieldRequiredLabel(t *testing.T) {
 	if got := workflowFieldRequiredLabel(domain.FieldCheckbox); got != "Must be ticked" {
 		t.Errorf("checkbox required label = %q, want %q", got, "Must be ticked")
@@ -2008,727 +1012,11 @@ func TestWorkflowFieldRequiredLabel(t *testing.T) {
 	}
 }
 
-// TypedAddTerminalProtection freezes scenario protection: a draft that already
-// contains a terminal step keeps the two terminal kinds visible but disabled,
-// each carrying the reason, and offers no insertion position after the final
-// step, and crafted add requests leave the draft unchanged; the terminal keeps
-// its Final badge and removal guard.
-func TestCategoryWorkflowBuilder_TypedAddTerminalProtection(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Terminal guard")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{{typ: "manual_task", manual: "first"}, {typ: "close_ticket"}}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	body := h.get(t, path, false).Body.String()
-	if !strings.Contains(body, `class="workflow-add-popover"`) {
-		t.Errorf("final draft must still offer the Add step popover, got: %s", body)
-	}
-	// #251: the terminal kinds must stay visible and disabled with the reason,
-	// instead of silently vanishing from the menu. Reuse the picker's
-	// disabled-with-reason shape (cannotRunLabel): a disabled control whose own
-	// copy states why it cannot be used.
-	for _, tc := range []struct {
-		typ   string
-		label string
-	}{
-		{"resolve_ticket", "Mark the ticket resolved"},
-		{"close_ticket", "Close the ticket"},
-	} {
-		btn := addOptionButton(t, body, tc.typ)
-		if btn == "(marker not found)" {
-			t.Errorf("final draft must keep the %s option visible, body=%s", tc.label, body)
-			continue
-		}
-		if !strings.Contains(btn, " disabled") {
-			t.Errorf("final draft must disable the %s option, got: %s", tc.label, btn)
-		}
-		if !strings.Contains(btn, "Can't add · this workflow already has an ending") {
-			t.Errorf("final draft must state why %s cannot be added, got: %s", tc.label, btn)
-		}
-	}
-	// Only the terminal kinds are blocked: the three non-terminal kinds stay
-	// enabled and usable.
-	for _, typ := range []string{"manual_task", "assign_to_desk", "form"} {
-		if btn := addOptionButton(t, body, typ); strings.Contains(btn, "disabled") {
-			t.Errorf("final draft must leave %s enabled, got: %s", typ, btn)
-		}
-	}
-	for _, want := range []string{`workflow-final-badge">Final</span>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("terminal draft must contain %q, got: %s", want, body)
-		}
-	}
-	// The final card must not be draggable and must expose no action menu; only
-	// the single editable step has a drag handle, a menu, and a removal.
-	if strings.Count(body, `class="workflow-drag-handle"`) != 1 {
-		t.Errorf("final draft must expose exactly one drag handle (only the editable step), body=%s", body)
-	}
-	if got := strings.Count(body, `class="workflow-step-menu"`); got != 1 {
-		t.Errorf("final draft must expose exactly one step menu (only the editable step), got %d", got)
-	}
-	if got := strings.Count(body, `name="action" value="remove_step"`); got != 1 {
-		t.Errorf("final draft must expose exactly one removal (only the editable step), got %d", got)
-	}
-	// Every add (default, terminal-typed, non-terminal) inserts immediately before
-	// the final step and keeps the terminal last and final.
-	for _, tc := range []struct {
-		name string
-		typ  string
-		want domain.StepType
-	}{
-		{"default add", "", domain.StepManualTask},
-		{"duplicate terminal", "close_ticket", domain.StepManualTask},
-		{"non-terminal after final", "form", domain.StepForm},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := builderFieldForm("add_step", steps...)
-			if tc.typ != "" {
-				f.Set("add_step_type", tc.typ)
-			}
-			wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-			def := h.persistedDefinition(t, path)
-			if len(def) != 3 || def[2].Type != domain.StepClose || def[1].Type != tc.want {
-				t.Errorf("%s: insert must land directly before the final step, got %+v", tc.name, def)
-			}
-			// Reset to the two-step baseline for the next case.
-			wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-		})
-	}
-}
-
-// MenuLabelsVertical freezes the lateral sequence's action names: the visible
-// labels follow the vertical axis (Move up / Move down) after issue #395 chose
-// option A, while the backend action values, endpoints, and persistence
-// contract stay byte-for-byte unchanged.
-func TestCategoryWorkflowBuilder_MenuLabelsVertical(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Horizontal menu")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{{typ: "manual_task", manual: "a"}, {typ: "manual_task", manual: "b"}}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	body := h.get(t, path, false).Body.String()
-	if !strings.Contains(body, ">Move up</button>") || !strings.Contains(body, ">Move down</button>") {
-		t.Errorf("menu must label vertical actions Move up/Move down, got: %s", body)
-	}
-	for _, legacy := range []string{">Move left<", ">Move right<"} {
-		if strings.Contains(body, legacy) {
-			t.Errorf("menu must not keep horizontal label %q, got: %s", legacy, body)
-		}
-	}
-	// Impossible moves are hidden, not disabled: the first card has no Move up,
-	// the last card (no final step here) has no Move down.
-	if got := strings.Count(body, `name="action" value="move_up"`); got != 1 {
-		t.Errorf("move_up submitters = %d, want 1 (only the not-first card)", got)
-	}
-	if got := strings.Count(body, `name="action" value="move_down"`); got != 1 {
-		t.Errorf("move_down submitters = %d, want 1 (only the not-last card)", got)
-	}
-	if got := strings.Count(body, `name="action" value="remove_step"`); got != 2 {
-		t.Errorf("remove_step submitters = %d, want 2 (one per card)", got)
-	}
-	if strings.Contains(body, `value="move_up" disabled`) || strings.Contains(body, `value="move_down" disabled`) {
-		t.Errorf("impossible moves must be hidden rather than disabled, got: %s", body)
-	}
-}
-
-// DestructiveConfirmation freezes the slice-3 contract for issue #252: Remove
-// step and Remove field ask through a native <dialog> before the action is
-// posted, while the server-side submit grammar stays unchanged (one
-// remove_step per editable card, one remove_field per field row). Each dialog
-// names what it removes and the consequence, so a non-technical admin can tell
-// the step (with its fields) from the field.
-func TestCategoryWorkflowBuilder_DestructiveConfirmation(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Destructive confirmation")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-	body := h.get(t, path+"?selected_step_index=1", false).Body.String()
-	for _, want := range []string{
-		`<dialog id="workflow-remove-step-dialog" data-workflow-remove-dialog aria-labelledby="workflow-remove-step-title" aria-describedby="workflow-remove-step-copy">`,
-		`id="workflow-remove-step-title">Remove this step?</h2>`,
-		`id="workflow-remove-step-copy">The step and its fields will be removed from the workflow.</p>`,
-		`<dialog id="workflow-remove-field-dialog" data-workflow-remove-dialog aria-labelledby="workflow-remove-field-title" aria-describedby="workflow-remove-field-copy">`,
-		`id="workflow-remove-field-title">Remove this field?</h2>`,
-		`id="workflow-remove-field-copy">The field will be removed from this step.</p>`,
-		`data-workflow-confirm="step"`,
-		`data-workflow-confirm="field"`,
-		`data-workflow-remove-cancel>Cancel</button>`,
-		`data-workflow-remove-confirm>Remove step</button>`,
-		`data-workflow-remove-confirm>Remove field</button>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("destructive confirmation markup missing %q", want)
-		}
-	}
-	if got := strings.Count(body, `name="action" value="remove_step"`); got != 2 {
-		t.Errorf("remove_step submitters = %d, want 2 (one per editable card)", got)
-	}
-	if got := strings.Count(body, `name="action" value="remove_field"`); got != 1 {
-		t.Errorf("remove_field submitters = %d, want 1 (one per field row)", got)
-	}
-}
-
-// KeyboardActionFallbacks freezes the no-drag fallback contract: menu actions
-// are real native submit buttons (Enter/Space run the same reorder/remove
-// request) for no-JS and HTMX, the page restores visible focus to the selected
-// card (or the Add step control when the draft empties), and removal
-// recalculates a safe neighbor or clears selection.
-// Polish: the Form editor lays fields out in compact rows (Label, Kind, Required,
-// and a field menu with Remove field) under a Fields header; selecting a final
-// Resolve/Close step renders only its title, description, and helper with no
-// editable controls. The Type selector is gone from every editor.
-func TestCategoryWorkflowBuilder_PolishFormAndFinalEditors(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Editor polish")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-	// Form editor (index 1): Fields header + right-aligned Add field + compact
-	// field row holding Label, Kind, Required, and a field menu with Remove field;
-	// no visible Type selector.
-	body := h.get(t, path+"?selected_step_index=1", false).Body.String()
-	for _, want := range []string{"<h4>Fields</h4>", ">+ Add field</button>", `class="workflow-field-row"`, `name="step_1_field_0_label"`, `name="step_1_field_0_required"`, `class="workflow-field-menu"`, `value="remove_field"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("form editor missing %q", want)
-		}
-	}
-	// Final editor (index 2) shows only title/desc/helper and no editable controls.
-	body = h.get(t, path+"?selected_step_index=2", false).Body.String()
-	editor := body
-	if i := strings.Index(editor, `<section class="workflow-editor-panel"`); i >= 0 {
-		editor = editor[i:]
-		if j := strings.Index(editor, `</section>`); j >= 0 {
-			editor = editor[:j]
-		}
-	}
-	for _, want := range []string{"Step 3 · Close the ticket", "Runs automatically and must remain final."} {
-		if !strings.Contains(editor, want) {
-			t.Errorf("final editor missing %q", want)
-		}
-	}
-	for _, bad := range []string{`name="step_2_instructions"`, `<textarea`, `name="action" value="remove_step"`} {
-		if strings.Contains(editor, bad) {
-			t.Errorf("final editor must not expose editable controls %q", bad)
-		}
-	}
-}
-
-// ThreeDotTriggerPolish freezes the shared trigger contract: step and field
-// menus use one reusable .workflow-trigger style (exactly 32x32, centered
-// glyph, no border at rest, gray hover, accent focus ring) with the exact
-// contextual accessible names, the immutable terminal step stays trigger-less,
-// the upper-right placements survive, and the asset closes an open menu on
-// Escape and returns focus to the trigger.
-func TestCategoryWorkflowBuilder_ThreeDotTriggerPolish(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Trigger polish")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{
-		{typ: "manual_task", manual: "a"},
-		{typ: "form", actor: "requester", fields: []bfield{{key: "f0", label: "Text", kind: "short_text"}}},
-	}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	body := h.get(t, path+"?selected_step_index=1", false).Body.String()
-	// Both rail steps and the selected form's field share one trigger class;
-	// each carries its contextual accessible name and the centered glyph.
-	if got := strings.Count(body, `class="workflow-trigger"`); got != 3 {
-		t.Errorf("shared trigger instances = %d, want 3 (two steps + one field), body=%s", got, body)
-	}
-	if got := strings.Count(body, `aria-label="Step actions"`); got != 2 {
-		t.Errorf(`aria-label="Step actions" count = %d, want 2 (one per step card)`, got)
-	}
-	if got := strings.Count(body, `aria-label="Field actions"`); got != 1 {
-		t.Errorf(`aria-label="Field actions" count = %d, want 1 (the form field row)`, got)
-	}
-	if strings.Contains(body, "Actions for step") {
-		t.Errorf("step trigger must use the exact 'Step actions' name, got: %s", body)
-	}
-	if got := strings.Count(body, "⋯"); got != 3 {
-		t.Errorf("centered ellipsis count = %d, want 3", got)
-	}
-	// Shared style rules: fixed hit area, centered glyph, transparent rest
-	// state, gray hover, accent focus ring, and preserved upper-right spots.
-	page := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
-	style := extractStyleBlock(t, page)
-	for _, tc := range []struct {
-		name, sel, decl string
-	}{
-		{"hit area exactly 32x32", ".workflow-trigger{", "width:32px;height:32px"},
-		{"glyph centered via flex", ".workflow-trigger{", "display:flex"},
-		{"no visible border at rest", ".workflow-trigger{", "border:0"},
-		{"transparent at rest", ".workflow-trigger{", "background:transparent"},
-		{"gray hover background", ".workflow-trigger:hover{", "background:var(--gray-soft)"},
-		{"accent focus ring", ".workflow-trigger:focus-visible{", "outline:3px solid var(--accent)"},
-		{"step trigger stays upper-right", ".workflow-step-menu{", "position:absolute"},
-		{"field trigger stays in fixed actions column", ".workflow-field-actions{", "grid-column:4"},
-	} {
-		if !cssRuleDeclares(style, tc.sel, tc.decl) {
-			t.Errorf("%s: rule %s must declare %s", tc.name, tc.sel, tc.decl)
-		}
-	}
-	// An immutable terminal step keeps its Final position and exposes no
-	// trigger at all, so a final-only draft leaves the editor trigger-less.
-	terminal, err := h.categories.Create(t.Context(), "Trigger polish terminal")
-	if err != nil {
-		t.Fatalf("create terminal category: %v", err)
-	}
-	tpath := "/categories/" + strconv.FormatInt(terminal.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, tpath, builderFieldForm("save", []bstep{{typ: "close_ticket"}}...), false), http.StatusSeeOther, tpath)
-	tbody := h.get(t, tpath, false).Body.String()
-	if got := strings.Count(tbody, `class="workflow-step-menu"`); got != 0 {
-		t.Errorf("terminal-only draft must render no step menu, got %d", got)
-	}
-	if got := strings.Count(tbody, `class="workflow-trigger"`); got != 0 {
-		t.Errorf("terminal-only draft must render no trigger, got %d", got)
-	}
-	// This asset has no browser test for its keyboard contract, so this pin is
-	// its only automated guard. It must describe the contract that now exists:
-	// the four dropdowns (step menu, add popover, field menu, and the clone
-	// control the version bar hosts since issue #395) share one selector and one
-	// close routine, and Escape closes the open dropdown and refocuses its
-	// trigger. A literal pin that forbids the correct implementation is a lock,
-	// not a guard, so it is repointed at the shared contract.
-	asset := h.get(t, "/static/workflow.js", false)
-	if asset.Code != http.StatusOK {
-		t.Fatalf("workflow asset status = %d, want 200", asset.Code)
-	}
-	for _, want := range []string{
-		`event.key !== "Escape"`,
-		`const DROPDOWN_SELECTOR =`,
-		`".workflow-step-menu, .workflow-add-popover, .workflow-field-menu, .workflow-clone"`,
-		`const closeDropdown = (details, { restoreFocus }) =>`,
-		`details.open = false`,
-		`details.querySelector("summary")?.focus()`,
-	} {
-		if !strings.Contains(asset.Body.String(), want) {
-			t.Errorf("workflow asset must contain %q", want)
-		}
-	}
-}
-
-// The final terminal is switched between Resolve and Close through a small select
-// with exactly those two options (existing change_type action); other types are
-// not offered, and the terminal stays last and non-removable.
-func TestCategoryWorkflowBuilder_TerminalSelect(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Terminal select")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{{typ: "manual_task", manual: "a"}, {typ: "close_ticket"}}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	body := h.get(t, path+"?selected_step_index=1", false).Body.String()
-	for _, want := range []string{`name="step_1_type"`, `value="resolve_ticket"`, `value="close_ticket"`, `>Close the ticket</option>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("terminal select missing %q, got: %s", want, body)
-		}
-	}
-	if strings.Contains(body, `value="manual_task"`) || strings.Contains(body, `value="form"`) || strings.Contains(body, `value="assign_to_desk"`) {
-		t.Errorf("terminal select must offer only the two terminal types, got: %s", body)
-	}
-	// Changing the terminal to Resolve via the existing change_type action.
-	f := builderFieldForm("change_type", steps...)
-	f.Set("step_index", "1")
-	f.Set("step_1_type", "resolve_ticket")
-	wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-	def := h.persistedDefinition(t, path)
-	if len(def) != 2 || def[0].Type != domain.StepManualTask || def[1].Type != domain.StepResolve {
-		t.Errorf("terminal select must convert Close to Resolve, got %+v", def)
-	}
-}
-
-func TestCategoryWorkflowBuilder_KeyboardActionFallbacks(t *testing.T) {
-	t.Run("menu buttons are native submits with no-JS and HTMX requests", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Keyboard")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		steps := []bstep{{typ: "manual_task", manual: "a"}, {typ: "manual_task", manual: "b"}, {typ: "manual_task", manual: "c"}}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-		body := h.get(t, path+"?selected_step_index=1", false).Body.String()
-		for _, action := range []string{"move_up", "move_down", "remove_step"} {
-			if !strings.Contains(body, `type="submit" name="action" value="`+action+`"`) || !strings.Contains(body, `formaction="`+path+`?step_index=`) || !strings.Contains(body, `hx-post="`+path+`?step_index=`) {
-				t.Errorf("menu %s must stay a keyboard-operable submit with no-JS formaction and HTMX post, got: %s", action, body)
-			}
-		}
-		if !strings.Contains(body, `.workflow-step-card.selected .workflow-step-card-link`) || !strings.Contains(body, `.workflow-add-step summary`) {
-			t.Errorf("page must restore visible focus to the selected card or the Add step control after swaps, got: %s", body)
-		}
-	})
-
-	t.Run("HTMX remove of the selected step selects a safe neighbor", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Safe neighbor")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		steps := []bstep{{typ: "manual_task", manual: "a"}, {typ: "manual_task", manual: "b"}, {typ: "manual_task", manual: "c"}}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("remove_step", steps...)
-		f.Set("step_index", "1")
-		f.Set("selected_step_index", "1")
-		rec := h.postBuilder(t, path, f, true)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("HTMX remove status = %d, want 200", rec.Code)
-		}
-		body := rec.Body.String()
-		for _, want := range []string{`name="selected_step_index" value="1"`, `class="workflow-step-card selected"`, ">c</textarea>", `id="workflow-builder"`} {
-			if !strings.Contains(body, want) {
-				t.Errorf("remove must select the safe neighbor at index 1, missing %q: %s", want, body)
-			}
-		}
-		if got := strings.Count(body, `class="workflow-editor-panel"`); got != 1 {
-			t.Errorf("remove must keep exactly one editor, got %d", got)
-		}
-	})
-
-	t.Run("HTMX remove of the only step clears selection and shows the empty state", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Only step")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", bstep{typ: "manual_task", manual: "only"}), false), http.StatusSeeOther, path)
-		f := builderFieldForm("remove_step", bstep{typ: "manual_task", manual: "only"})
-		f.Set("step_index", "0")
-		f.Set("selected_step_index", "0")
-		body := h.postBuilder(t, path, f, true).Body.String()
-		if strings.Contains(body, `class="workflow-editor-panel"`) || strings.Contains(body, `name="selected_step_index"`) {
-			t.Errorf("removing the only step must clear selection and the stale editor, got: %s", body)
-		}
-		for _, want := range []string{"No steps yet. Add a step to begin configuration.", `class="workflow-add-popover"`} {
-			if !strings.Contains(body, want) {
-				t.Errorf("empty draft must show the empty state and keep Add step, missing %q: %s", want, body)
-			}
-		}
-	})
-}
-
-// DragReorder freezes the horizontal reorder contract: the existing POST
-// action persists the drag order, recalculates selected_step_index to the
-// moved step's destination, and fails closed server-side for terminal moves
-// and out-of-range indexes with the inline error and the persisted order
-// unchanged.
-func TestCategoryWorkflowBuilder_DragReorder(t *testing.T) {
-	t.Run("applies a valid order and recalculates selection to the moved destination", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Drag")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		steps := []bstep{{typ: "manual_task", manual: "first"}, {typ: "manual_task", manual: "second"}, {typ: "manual_task", manual: "third"}}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("reorder", steps...)
-		f.Set("source_index", "0")
-		f.Set("target_index", "2")
-		f.Set("selected_step_index", "1")
-		rec := h.postBuilder(t, path, f, true)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("HTMX reorder status = %d, want 200", rec.Code)
-		}
-		def := h.persistedDefinition(t, path)
-		if def[0].ManualTask.Instructions != "second" || def[1].ManualTask.Instructions != "third" || def[2].ManualTask.Instructions != "first" {
-			t.Errorf("reorder order = [%s %s %s], want [second third first]", def[0].ManualTask.Instructions, def[1].ManualTask.Instructions, def[2].ManualTask.Instructions)
-		}
-		// The dragged step (was index 0) now sits at index 2 and the HTTP layer
-		// must follow the selection to its destination.
-		for _, want := range []string{`name="selected_step_index" value="2"`, `class="workflow-step-card selected"`} {
-			if !strings.Contains(rec.Body.String(), want) {
-				t.Errorf("reorder response must carry moved-step selection, missing %q: %s", want, rec.Body.String())
-			}
-		}
-	})
-
-	t.Run("full-page reorder redirects and persists the same order", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Drag no-JS")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		steps := []bstep{{typ: "manual_task", manual: "first"}, {typ: "manual_task", manual: "second"}}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-		f := builderFieldForm("reorder", steps...)
-		f.Set("source_index", "1")
-		f.Set("target_index", "0")
-		wantRedirect(t, h.postBuilder(t, path, f, false), http.StatusSeeOther, path)
-		def := h.persistedDefinition(t, path)
-		if def[0].ManualTask.Instructions != "second" || def[1].ManualTask.Instructions != "first" {
-			t.Errorf("no-JS reorder order = [%s %s], want [second first]", def[0].ManualTask.Instructions, def[1].ManualTask.Instructions)
-		}
-	})
-
-	t.Run("rejects terminal and out-of-range reorders with inline error and unchanged order", func(t *testing.T) {
-		steps := buildingSteps() // [manual_task, form, close_ticket]
-		for _, tc := range []struct {
-			name, source, target string
-		}{
-			{"terminal source move", "2", "0"},
-			{"non-terminal after terminal", "0", "2"},
-			{"out of range source", "5", "0"},
-			{"out of range target", "0", "9"},
-			{"negative source", "-1", "0"},
-			{"malformed target", "0", "x"},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				h := newHarness(t)
-				category, err := h.categories.Create(t.Context(), "Reject "+tc.name)
-				if err != nil {
-					t.Fatalf("create: %v", err)
-				}
-				path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-				wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-				before := h.persistedDefinition(t, path)
-				f := builderFieldForm("reorder", steps...)
-				f.Set("source_index", tc.source)
-				f.Set("target_index", tc.target)
-				rec := h.postBuilder(t, path, f, true)
-				if rec.Code != http.StatusUnprocessableEntity {
-					t.Fatalf("status = %d, want 422", rec.Code)
-				}
-				if !strings.Contains(rec.Body.String(), `class="error-banner" role="alert"`) {
-					t.Errorf("rejected reorder must render an inline validation error, got: %s", rec.Body.String())
-				}
-				if after := h.persistedDefinition(t, path); !reflect.DeepEqual(after, before) {
-					t.Errorf("rejected reorder mutated the persisted draft: before=%+v after=%+v", before, after)
-				}
-			})
-		}
-	})
-
-	t.Run("rejects a step after the terminal in an invalid reachable draft", func(t *testing.T) {
-		h := newHarness(t)
-		category, err := h.categories.Create(t.Context(), "Source after terminal")
-		if err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-		steps := []bstep{{typ: "manual_task", manual: "before"}, {typ: "close_ticket"}, {typ: "form", actor: "requester", fields: []bfield{{key: "after", label: "After", kind: "short_text"}}}}
-		wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-		before := h.persistedDefinition(t, path)
-		f := builderFieldForm("reorder", steps...)
-		f.Set("source_index", "2")
-		f.Set("target_index", "0")
-		if rec := h.postBuilder(t, path, f, true); rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("status = %d, want 422", rec.Code)
-		}
-		if after := h.persistedDefinition(t, path); !reflect.DeepEqual(after, before) {
-			t.Errorf("source-after-terminal reorder mutated the persisted draft: before=%+v after=%+v", before, after)
-		}
-	})
-}
-
-// DragMarkup freezes the horizontal drag UI: every non-terminal card exposes
-// a draggable grip hidden from the accessibility tree, the final terminal card
-// exposes no grip, and the builder carries exactly one permanent source_index/
-// target_index pair plus the reorder submitter, wired only into this page. The
-// grip is pointer-only; the labeled Move left/Move right step-menu actions are
-// the accessible reorder path, so the grip must not advertise itself with an
-// aria-label that promises a keyboard affordance it cannot provide.
-func TestCategoryWorkflowBuilder_DragMarkup(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Drag markup")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-	body := h.get(t, path, false).Body.String()
-	const gripMarkup = `class="workflow-drag-handle" draggable="true" aria-hidden="true"`
-	if got := strings.Count(body, gripMarkup); got != 2 {
-		t.Errorf("each non-terminal card must expose one hidden draggable grip, got %d: %s", got, body)
-	}
-	if strings.Contains(body, `aria-label="Drag step`) {
-		t.Errorf("the drag grip must not promise a keyboard affordance; reorder lives in the step menu, got: %s", body)
-	}
-	if strings.Contains(body, `class="workflow-drag-handle" draggable="true" aria-hidden="true" aria-label`) {
-		t.Errorf("the drag grip must not carry an aria-label, got: %s", body)
-	}
-	for _, field := range []string{`name="source_index"`, `name="target_index"`} {
-		if got := strings.Count(body, field); got != 1 {
-			t.Errorf("builder must expose exactly one permanent %s field, got %d", field, got)
-		}
-	}
-	reorderStart := strings.Index(body, "data-workflow-reorder")
-	if reorderStart < 0 {
-		t.Fatalf("builder must expose the permanent reorder submitter, got: %s", body)
-	}
-	buttonStart := strings.LastIndex(body[:reorderStart], "<button")
-	tagEnd := strings.Index(body[reorderStart:], ">")
-	reorderTag := body[buttonStart : reorderStart+tagEnd+1]
-	for _, want := range []string{`type="submit"`, `name="action" value="reorder"`, `class="visually-hidden"`, `aria-hidden="true"`, `tabindex="-1"`, `hx-post="` + path + `"`, `hx-target="#workflow-builder"`, `hx-swap="outerHTML"`, `hx-include="closest form"`} {
-		if !strings.Contains(reorderTag, want) {
-			t.Errorf("reorder submitter must contain %q, got: %s", want, reorderTag)
-		}
-	}
-	if strings.Contains(reorderTag, " hidden") || strings.Contains(reorderTag, "hx-vals") {
-		t.Errorf("reorder submitter must not use hidden state or duplicate hx-vals, got: %s", reorderTag)
-	}
-	if users := h.get(t, "/users", false).Body.String(); strings.Contains(users, "/static/workflow.js") {
-		t.Error("workflow asset must not load on Users")
-	}
-	asset := h.get(t, "/static/workflow.js", false)
-	if asset.Code != http.StatusOK {
-		t.Fatalf("workflow asset status = %d, want 200", asset.Code)
-	}
-	for _, want := range []string{"dragstart", "dragover", "workflow-drag-indicator", "is-dragging", "source_index", "target_index", "data-workflow-reorder", "button.click", "workflow-step-card"} {
-		if !strings.Contains(asset.Body.String(), want) {
-			t.Errorf("workflow asset must contain %q", want)
-		}
-	}
-	if strings.Contains(asset.Body.String(), "requestSubmit") {
-		t.Error("workflow asset must activate the explicit reorder button without form-level requestSubmit")
-	}
-}
-
-// BusySignalling freezes the builder's loading contract: the form is its own
-// htmx indicator so the in-form spinner shows for every builder request, and
-// the form carries aria-busy for the duration of each request. htmx's indicator
-// class is not exposed to assistive tech, so aria-busy is toggled inline on the
-// form itself and never left set after the request settles.
-func TestCategoryWorkflowBuilder_BusySignalling(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Busy signalling")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", buildingSteps()...), false), http.StatusSeeOther, path)
-	body := h.get(t, path, false).Body.String()
-	for _, want := range []string{
-		`hx-indicator="#workflow-form"`,
-		`hx-on::before-request="this.setAttribute('aria-busy','true')"`,
-		`hx-on::after-request="this.removeAttribute('aria-busy')"`,
-		`class="htmx-indicator spinner" aria-hidden="true"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("builder form must expose %q, got: %s", want, body)
-		}
-	}
-	if strings.Contains(body, `aria-busy="true"`) {
-		t.Errorf("a settled server render must not carry a stale aria-busy: %s", body)
-	}
-}
-
-// DragResponsiveCSS freezes the 390px drag polish: the vertical sequence keeps
-// no scroll container of its own, so the insertion indicator can never spill
-// onto the document, the indicator is inert and hidden by default, and the
-// grip compacts under 640px.
-func TestCategoryWorkflowBuilder_DragResponsiveCSS(t *testing.T) {
-	body := renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false)
-	style := extractStyleBlock(t, body)
-	mobile := extractMediaBlock(t, style, "max-width:640px")
-	for _, tc := range []struct {
-		name, sel, decl string
-	}{
-		{"the sequence keeps no scroll container", ".workflow-step-rail{", "overflow:visible"},
-		{"indicator stays inside the rail", ".workflow-drag-indicator{", "pointer-events:none"},
-		{"indicator hidden until a drag starts", ".workflow-drag-indicator{", "display:none"},
-		{"grip compacts on narrow screens", ".workflow-drag-handle{", "flex-basis:20px"},
-	} {
-		if tc.sel == ".workflow-drag-handle{" {
-			if !cssRuleDeclares(mobile, tc.sel, tc.decl) {
-				t.Errorf("max-width:640 block must declare %s on %s", tc.decl, tc.name)
-			}
-		} else if !cssRuleDeclares(style, tc.sel, tc.decl) {
-			t.Errorf("%s must stay declared: %s on %s", tc.name, tc.decl, tc.sel)
-		}
-	}
-	// The grip inherits the document's vendored Inter family instead of a bare
-	// generic sans-serif, which bypassed the embedded face entirely.
-	gripRule := cssRuleForSelectors(style, ".workflow-drag-handle")
-	if !strings.Contains(gripRule, "font-family:inherit") {
-		t.Errorf("grip must inherit the vendored family, got: %s", gripRule)
-	}
-	if strings.Contains(gripRule, "sans-serif") {
-		t.Errorf("grip must not declare a non-vendored generic family, got: %s", gripRule)
-	}
-}
-
 // Checkbox semantics (#317): a Checkbox field CAN be Required, and Required on
 // a checkbox means "must be ticked" — the only answer it can carry. The Required
 // control is rendered for a checkbox field too, labelled with that meaning,
 // while every other kind keeps the bare "Required". Saving a checked control
-// persists Required = true; an unchecked one persists Required = false. The
-// field row keeps the actions cell (with the field menu) in a fixed upper-right
-// slot.
-func TestCategoryWorkflowBuilder_CheckboxRequiredSemantics(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Checkbox semantics")
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	steps := []bstep{
-		{typ: "manual_task", manual: "a"},
-		{typ: "form", actor: "requester", fields: []bfield{
-			{key: "f0", label: "Text", kind: "short_text", required: true},
-			{key: "f1", label: "Flag", kind: "checkbox", required: true},
-			{key: "f2", label: "Pick", kind: "single_select", options: "A\nB", required: true},
-			{key: "f3", label: "Optional flag", kind: "checkbox", required: false},
-		}},
-	}
-	wantRedirect(t, h.postBuilder(t, path, builderFieldForm("save", steps...), false), http.StatusSeeOther, path)
-	def := h.persistedDefinition(t, path)
-	if !def[1].Form.Fields[0].Required || !def[1].Form.Fields[1].Required || !def[1].Form.Fields[2].Required || def[1].Form.Fields[3].Required {
-		t.Fatalf("a checked checkbox must persist required while an unchecked one stays optional, got %+v", def[1].Form.Fields)
-	}
-
-	body := h.get(t, path+"?selected_step_index=1", false).Body.String()
-	for _, want := range []string{`name="step_1_field_0_required"`, `name="step_1_field_1_required"`, `name="step_1_field_2_required"`, `name="step_1_field_3_required"`, `class="workflow-field-actions"`, `aria-label="Field actions"`, "Must be ticked"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("checkbox semantics editor missing %q", want)
-		}
-	}
-	if got := controlTag(t, body, "step_1_field_1_required"); !strings.Contains(got, "checked") {
-		t.Errorf("a required checkbox must render its Required control checked, got %q", got)
-	}
-	if got := controlTag(t, body, "step_1_field_3_required"); strings.Contains(got, "checked") {
-		t.Errorf("an optional checkbox must render its Required control unchecked, got %q", got)
-	}
-	if !strings.Contains(body, `class="field workflow-field-options"`) {
-		t.Errorf("single-select field must keep its full-width Options row, got: %s", body)
-	}
-
-	// Changing a required text field to Checkbox keeps Required on the round trip.
-	changed := builderFieldForm("save", steps...)
-	changed.Set("step_1_field_0_kind", "checkbox")
-	changed.Set("step_1_field_0_required", "on")
-	wantRedirect(t, h.postBuilder(t, path, changed, false), http.StatusSeeOther, path)
-	after := h.persistedDefinition(t, path)
-	if after[1].Form.Fields[0].Kind != domain.FieldCheckbox || !after[1].Form.Fields[0].Required {
-		t.Errorf("text->checkbox must keep required, got %+v", after[1].Form.Fields[0])
-	}
-}
-
-// TestWorkflowCompletion_RequiredCheckboxMatrix is #317's behaviour-delta
-// audit, frozen as a regression. It drives a published workflow whose current
-// step is a form with a checkbox field through the REAL completion route
-// (POST /tickets/{id}/workflow/steps/{position}/complete), so the runner,
-// handler and SQLite unit of work all answer exactly as production does. The
-// four cells are: required ticked, required unticked/absent, optional ticked,
-// optional unticked/absent. A required checkbox must be ticked (the runner
-// rejects it with the per-step message), while an optional one accepts both.
+// persists Required = true; an unchecked one persists Required = false.
 func TestWorkflowCompletion_RequiredCheckboxMatrix(t *testing.T) {
 	h := newHarness(t)
 	errBanner := regexp.MustCompile(`class="error-banner"[^>]*>([^<]*)</div>`)
@@ -2740,7 +1028,7 @@ func TestWorkflowCompletion_RequiredCheckboxMatrix(t *testing.T) {
 		wantMsg    string
 	}{
 		{"required ticked", true, true, http.StatusOK, ""},
-		{"required unticked", true, false, http.StatusUnprocessableEntity, "Step 1: agree must be ticked"},
+		{"required unticked", true, false, http.StatusUnprocessableEntity, "Step 1: Agree must be ticked"},
 		{"optional ticked", false, true, http.StatusOK, ""},
 		{"optional unticked", false, false, http.StatusOK, ""},
 	} {
@@ -2823,98 +1111,28 @@ func (h *harness) getWithSaveFeedback(t *testing.T, path string, prior *httptest
 	return rec.Body.String()
 }
 
-// ==== Reuse a workflow by cloning it into another category (issue #257) ====
+// ==== Reuse a workflow by cloning it into another category ====
 //
-// The route copies the SOURCE category's PUBLISHED workflow into the TARGET
-// category's DRAFT, authorized by the existing category-management capability
-// (CapWorkflowAuthor belongs to issue #255 and is deliberately not invented
-// here). When the target already has a draft the clone is REFUSED with a
-// comprehensible message and the target's bytes are left EXACTLY as they were
-// — no merge, no overwrite — and cloning never publishes.
-func TestCategoryWorkflowClone_RouteAuthorizationRefusalAndRoundTrip(t *testing.T) {
-	h := newHarness(t)
-	source, err := h.categories.Create(t.Context(), "Clone source")
-	if err != nil {
-		t.Fatalf("create source: %v", err)
-	}
-	sourceDef := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Reuse me"}},
-		{Type: domain.StepResolve},
-	}
-	h.publishWorkflow(t, source.ID, sourceDef)
-	target, err := h.categories.Create(t.Context(), "Clone target")
-	if err != nil {
-		t.Fatalf("create target: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(target.ID, 10) + "/workflow/clone"
-	targetPath := "/categories/" + strconv.FormatInt(target.ID, 10) + "/workflow"
-	form := url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}
-
-	// Authorization: an agent may not clone.
-	agent := h.createUser(t, "Clone Agent", "clone-agent@tkt.test", "s3cret-pass-12")
-	agentSession := seedSession(t, h.store, agent.ID)
-	denied := h.postFormAs(t, path, form, agentSession.ID)
-	if denied.Code != http.StatusForbidden {
-		t.Fatalf("agent clone = %d, want 403: %s", denied.Code, denied.Body.String())
-	}
-	if n := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM category_workflows WHERE category_id=?", target.ID); n != 0 {
-		t.Fatalf("denied clone created %d workflow rows", n)
-	}
-
-	// Success: the source's PUBLISHED definition becomes the target's DRAFT.
-	ok := h.postBuilder(t, path, form, false)
-	wantRedirect(t, ok, http.StatusSeeOther, targetPath)
-	targetDraft := h.persistedDefinition(t, targetPath)
-	if len(targetDraft) != len(sourceDef) || targetDraft[0].ManualTask.Instructions != "Reuse me" || targetDraft[1].Type != domain.StepResolve {
-		t.Fatalf("cloned target draft = %+v, want %+v", targetDraft, sourceDef)
-	}
-	// Cloning is not publishing: the target keeps no current version.
-	if current, present := scanOneNullableInt(t, h.rawDB(t), "SELECT current_version_id FROM category_workflows WHERE category_id=?", target.ID); present && current != 0 {
-		t.Fatalf("clone must not publish, target current_version_id=%d", current)
-	}
-	// The source's published version is untouched by a clone.
-	if sourceCurrent, present := scanOneNullableInt(t, h.rawDB(t), "SELECT current_version_id FROM category_workflows WHERE category_id=?", source.ID); !present || sourceCurrent == 0 {
-		t.Fatalf("clone disturbed the source's published version: %d present=%v", sourceCurrent, present)
-	}
-
-	// Refusal: the target now has a draft; a second clone is refused with a
-	// message and leaves the target's bytes byte-identical.
-	before := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", target.ID)
-	refused := h.postBuilder(t, path, form, false)
-	if refused.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("second clone = %d, want 422: %s", refused.Code, refused.Body.String())
-	}
-	if !strings.Contains(refused.Body.String(), "already has a draft") {
-		t.Fatalf("refusal must state the existing draft, got: %s", refused.Body.String())
-	}
-	after := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", target.ID)
-	if after != before {
-		t.Fatalf("refused clone changed the target draft:\n got  %s\n want %s", after, before)
-	}
-}
-
-// The builder page offers the clone control with the published categories as
-// sources, and never offers the page's own category as a clone source.
+// The route copies the SOURCE category's current version into a NEW version of
+// the TARGET through the same guarded save, so a clone is a save like any other
+// (S3) and the target's earlier versions stay intact.
 func TestCategoryWorkflowClone_ControlRendersPublishedSources(t *testing.T) {
 	h := newHarness(t)
 	source, err := h.categories.Create(t.Context(), "Reusable source")
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
-	h.publishWorkflow(t, source.ID, simpleManualDef())
-	draftOnly, err := h.categories.Create(t.Context(), "Draft only source")
-	if err != nil {
-		t.Fatalf("create draft-only: %v", err)
-	}
-	if err := h.workflows.SaveDraft(t.Context(), *h.admin, draftOnly.ID, simpleManualDef()); err != nil {
-		t.Fatalf("save draft-only: %v", err)
+	h.publishWorkflow(t, source.ID, simplePersonStepDef())
+	// A category nobody saved has no version, so it is no clone source (S3).
+	if _, err := h.categories.Create(t.Context(), "Unsaved source"); err != nil {
+		t.Fatalf("create unsaved source: %v", err)
 	}
 	target, err := h.categories.Create(t.Context(), "Clone target")
 	if err != nil {
 		t.Fatalf("create target: %v", err)
 	}
 
-	body := h.get(t, "/categories/"+strconv.FormatInt(target.ID, 10)+"/workflow", false).Body.String()
+	body := h.get(t, builderPath(target.ID), false).Body.String()
 	for _, want := range []string{
 		`action="/categories/` + strconv.FormatInt(target.ID, 10) + `/workflow/clone"`,
 		`name="source_category_id"`,
@@ -2924,282 +1142,313 @@ func TestCategoryWorkflowClone_ControlRendersPublishedSources(t *testing.T) {
 			t.Errorf("clone control must contain %q, got: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `>Draft only source</option>`) {
-		t.Error("a category without a published workflow must not be offered as a clone source")
+	if strings.Contains(body, `>Unsaved source</option>`) {
+		t.Error("a category without a saved workflow must not be offered as a clone source")
 	}
 	if strings.Contains(body, `>`+target.Name+`</option>`) {
 		t.Error("the page's own category must not be offered as a clone source")
 	}
 }
 
-// TestCategoryWorkflowBuilder_StaleDraftRevisionIsRefused is the HTTP-layer
-// falsification test for issue #254. Two tabs loaded the same category at the
-// same revision; tab A saves, and tab B — still carrying the older revision —
-// must be refused with 409 instead of silently overwriting tab A's work. The
-// refusal re-renders the CURRENT draft and revision with a message that says
-// what happened.
-func TestCategoryWorkflowBuilder_StaleDraftRevisionIsRefused(t *testing.T) {
+func TestCategoryWorkflowClone_SavesANewVersionOfTheTarget(t *testing.T) {
 	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Optimistic lock")
+	source, err := h.categories.Create(t.Context(), "Reusable source")
 	if err != nil {
-		t.Fatalf("create category: %v", err)
+		t.Fatalf("create source: %v", err)
 	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	// The builder carries the revision the browser must send back.
-	body := h.get(t, path, false).Body.String()
-	if !strings.Contains(body, `<input type="hidden" name="draft_revision" value="0">`) {
-		t.Fatalf("builder must render the draft revision hidden input, got: %s", body)
+	sourceDef := domain.WorkflowDefinition{personStep("Follow the source instructions")}
+	h.saveWorkflow(t, source.ID, sourceDef, domain.OnFinishClose)
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
 	}
 
-	// Tab A saves at revision 0 and wins.
-	winner := builderFieldForm("save", bstep{typ: "manual_task", manual: "winner"})
-	winner.Set("draft_revision", "0")
-	wantRedirect(t, h.postFormVerbatim(t, path, winner, false), http.StatusSeeOther, path)
+	rec := h.postForm(t, builderPath(target.ID)+"/clone", url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("clone status = %d, want 303 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	versionNo, cloned, onFinish := currentWorkflowVersion(t, h, target.ID)
+	if versionNo != 1 {
+		t.Errorf("target version = %d, want 1", versionNo)
+	}
+	if onFinish != domain.OnFinishClose {
+		t.Errorf("cloned on_finish = %q, want close", onFinish)
+	}
+	clonedCanonical, err := cloned.MarshalCanonical()
+	if err != nil {
+		t.Fatalf("canonical cloned: %v", err)
+	}
+	sourceCanonical, err := sourceDef.MarshalCanonical()
+	if err != nil {
+		t.Fatalf("canonical source: %v", err)
+	}
+	if string(clonedCanonical) != string(sourceCanonical) {
+		t.Errorf("cloned definition = %s, want %s", clonedCanonical, sourceCanonical)
+	}
+	// Cloning again adds ANOTHER version; the target keeps its first one.
+	rec = h.postForm(t, builderPath(target.ID)+"/clone", url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}, false)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("second clone status = %d, want 303 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, target.ID); got != 2 {
+		t.Errorf("versions after second clone = %d, want 2", got)
+	}
+	if versionNo, _, _ = currentWorkflowVersion(t, h, target.ID); versionNo != 2 {
+		t.Errorf("current version after second clone = %d, want 2", versionNo)
+	}
+}
 
-	// Tab B still carries revision 0: the stale write is refused, and the
-	// response is the fragment HTMX swaps in (status 409 marked non-error).
-	stale := builderFieldForm("save", bstep{typ: "manual_task", manual: "stale tab"})
-	stale.Set("draft_revision", "0")
-	rec := h.postFormVerbatim(t, path, stale, true)
+func TestCategoryWorkflowClone_RefusesAnUnpublishedSource(t *testing.T) {
+	h := newHarness(t)
+	source, err := h.categories.Create(t.Context(), "Empty source")
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	rec := h.postForm(t, builderPath(target.ID)+"/clone", url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}, false)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("refused clone status = %d, want 422 (body %.400s)", rec.Code, rec.Body.String())
+	}
+	if got := workflowVersionCount(t, h, target.ID); got != 0 {
+		t.Errorf("a refused clone must write nothing, versions = %d", got)
+	}
+	if !strings.Contains(rec.Body.String(), `id="clone-source"`) {
+		t.Errorf("refused clone must re-render the builder with the clone control, got: %.1000s", rec.Body.String())
+	}
+}
+
+// staleCloneStore is the store seam of a CONCURRENT editor: the first read of the
+// TARGET's current version also saves a new version through the real store, so the
+// clone's own expectation is already stale by the time it saves. Everything
+// underneath is the real SQLite store with the real migrations; only the timing
+// is made deterministic, which is the race the version guard exists for.
+type staleCloneStore struct {
+	application.WorkflowStore
+	versions application.WorkflowVersionStore
+	targetID int64
+	saved    bool
+}
+
+func (s *staleCloneStore) GetCurrentVersion(ctx context.Context, categoryID int64) (*application.PublishedWorkflow, error) {
+	current, err := s.versions.GetCurrentVersion(ctx, categoryID)
+	if err != nil || s.saved || categoryID != s.targetID {
+		return current, err
+	}
+	s.saved = true
+	var expected int64
+	if current != nil {
+		expected = current.VersionNo
+	}
+	steps, err := domain.WorkflowDefinition{personStep("Another session saved this")}.MarshalCanonical()
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.WorkflowStore.SaveVersion(ctx, s.targetID, steps, domain.OnFinishLeaveOpen, expected, nil); err != nil {
+		return nil, err
+	}
+	return current, nil
+}
+
+// TestCategoryWorkflowClone_StaleTargetReportsAConflict pins finding (a) of the
+// save contract on the clone route: a clone whose target moved while the request
+// was in flight is a CONFLICT (409) with the same feedback the save path gives,
+// and it writes nothing.
+func TestCategoryWorkflowClone_StaleTargetReportsAConflict(t *testing.T) {
+	h := newHarness(t)
+	source, err := h.categories.Create(t.Context(), "Reusable source")
+	if err != nil {
+		t.Fatalf("create source: %v", err)
+	}
+	h.saveWorkflow(t, source.ID, domain.WorkflowDefinition{personStep("Reuse me")}, domain.OnFinishLeaveOpen)
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	mux := http.NewServeMux()
+	store := &staleCloneStore{
+		WorkflowStore: h.store.WorkflowStore(),
+		versions:      h.store.WorkflowVersionStore(),
+		targetID:      target.ID,
+	}
+	NewCategoryWorkflowHandlers(h.categories, application.NewWorkflowService(store), h.desks, h.renderer).Register(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, deskRequest(http.MethodPost, builderPath(target.ID)+"/clone",
+		url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}, *h.admin))
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("stale write status = %d, want 409: %s", rec.Code, rec.Body.String())
+		t.Fatalf("stale clone status = %d, want 409 (body %.400s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), draftConflictMessage) {
-		t.Errorf("refusal must say the draft changed, got: %s", rec.Body.String())
+	// The concurrent save is the only version the target has: the refused clone
+	// wrote nothing.
+	if got := workflowVersionCount(t, h, target.ID); got != 1 {
+		t.Errorf("a refused clone must write nothing, versions = %d, want 1", got)
 	}
-	if !strings.Contains(rec.Body.String(), `<input type="hidden" name="draft_revision" value="1">`) {
-		t.Errorf("refusal must re-render the current revision 1, got: %s", rec.Body.String())
-	}
-
-	// The winner's bytes survive untouched.
-	def := h.persistedDefinition(t, path)
-	if len(def) != 1 || def[0].ManualTask == nil || def[0].ManualTask.Instructions != "winner" {
-		t.Fatalf("stored draft = %+v, want the winner's single 'winner' step", def)
-	}
-}
-
-// The positive HTTP path: the revision the page rendered is accepted, the
-// write lands, and the response carries the advanced revision.
-func TestCategoryWorkflowBuilder_GuardedSaveAdvancesRevision(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Revision advance")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	first := builderFieldForm("save", bstep{typ: "manual_task", manual: "one"})
-	first.Set("draft_revision", "0")
-	wantRedirect(t, h.postFormVerbatim(t, path, first, false), http.StatusSeeOther, path)
-	if body := h.get(t, path, false).Body.String(); !strings.Contains(body, `<input type="hidden" name="draft_revision" value="1">`) {
-		t.Fatalf("after one guarded write the builder must render revision 1, got: %s", body)
-	}
-
-	second := builderFieldForm("save", bstep{typ: "manual_task", manual: "two"})
-	second.Set("draft_revision", "1")
-	rec := h.postFormVerbatim(t, path, second, true)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("guarded save at the correct revision = %d, want 200: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `<input type="hidden" name="draft_revision" value="2">`) {
-		t.Errorf("successful save must re-render revision 2, got: %s", rec.Body.String())
-	}
-	def := h.persistedDefinition(t, path)
-	if len(def) != 1 || def[0].ManualTask == nil || def[0].ManualTask.Instructions != "two" {
-		t.Fatalf("stored draft = %+v, want 'two'", def)
-	}
-}
-
-// A malformed revision is an unusable expectation, not a stale one: it is
-// refused on the same fail-closed path as a missing revision, with zero writes.
-func TestCategoryWorkflowBuilder_MalformedDraftRevisionIsRejected(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Malformed revision")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	form := builderFieldForm("save", bstep{typ: "manual_task", manual: "nope"})
-	form.Set("draft_revision", "not-a-number")
-	rec := h.postFormVerbatim(t, path, form, false)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("malformed revision status = %d, want 409: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), draftConflictMessage) {
-		t.Errorf("malformed-revision refusal must say what happened, got: %s", rec.Body.String())
-	}
-	var n int
-	if err := h.rawDB(t).QueryRow("SELECT COUNT(*) FROM category_workflows WHERE category_id=?", category.ID).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Fatalf("a rejected malformed revision wrote %d rows, want 0", n)
-	}
-}
-
-// TestCategoryWorkflowBuilder_MissingDraftRevisionIsRefused closes the bypass
-// the optimistic lock would otherwise have (issue #254 follow-up): a submission
-// that carries no draft_revision at all cannot be applied, because the server
-// cannot tell a fresh intent from a stale tab. It fails closed with zero writes,
-// on the same refusal path as a stale revision. The builder always renders the
-// field, so this is only reachable by a crafted request.
-func TestCategoryWorkflowBuilder_MissingDraftRevisionIsRefused(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Missing revision")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	seed := builderFieldForm("save", bstep{typ: "manual_task", manual: "original"})
-	seed.Set("draft_revision", "0")
-	wantRedirect(t, h.postFormVerbatim(t, path, seed, false), http.StatusSeeOther, path)
-
-	// The same mutation WITHOUT the revision field must not touch the draft.
-	form := builderFieldForm("save", bstep{typ: "manual_task", manual: "bypass"})
-	form.Del("draft_revision")
-	rec := h.postFormVerbatim(t, path, form, true)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("missing revision status = %d, want 409: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), draftConflictMessage) {
-		t.Errorf("missing-revision refusal must say what happened, got: %s", rec.Body.String())
-	}
-	def := h.persistedDefinition(t, path)
-	if len(def) != 1 || def[0].ManualTask == nil || def[0].ManualTask.Instructions != "original" {
-		t.Fatalf("stored draft = %+v, want the untouched 'original' step", def)
-	}
-}
-
-// TestCategoryWorkflowBuilder_StalePublishRefusedAndNewerDraftSurvives is the
-// publish-side falsification test for issue #254. Tab A saves a newer draft;
-// tab B, still holding the earlier revision, publishes older bytes. The publish
-// must be refused with 409, must create NO version, and the newer draft must
-// survive byte for byte.
-func TestCategoryWorkflowBuilder_StalePublishRefusedAndNewerDraftSurvives(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Stale publish")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	// Tab A saves the newer draft at revision 0; the store moves to revision 1.
-	newer := builderFieldForm("save", bstep{typ: "manual_task", manual: "newer"})
-	newer.Set("draft_revision", "0")
-	wantRedirect(t, h.postFormVerbatim(t, path, newer, false), http.StatusSeeOther, path)
-	newerBytes := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", category.ID)
-
-	// Tab B still carries revision 0 and publishes its older bytes.
-	stale := builderFieldForm("publish", bstep{typ: "manual_task", manual: "stale tab"})
-	stale.Set("draft_revision", "0")
-	rec := h.postFormVerbatim(t, path, stale, true)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("stale publish status = %d, want 409: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), draftConflictMessage) {
-		t.Errorf("stale publish refusal must say what happened, got: %s", rec.Body.String())
-	}
-	if got := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", category.ID); got != newerBytes {
-		t.Fatalf("stale publish overwrote the draft:\n got  %s\n want %s", got, newerBytes)
-	}
-	if n := scanOneString(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", category.ID); n != "0" {
-		t.Fatalf("a refused publish created %s version rows, want 0", n)
-	}
-}
-
-// A publish at the correct revision succeeds, advances the revision, and a
-// later save carrying the pre-publish revision is refused.
-func TestCategoryWorkflowBuilder_PublishAdvancesRevision(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Publish advance")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	// Save at revision 0 -> stored revision 1.
-	save := builderFieldForm("save", bstep{typ: "manual_task", manual: "one"})
-	save.Set("draft_revision", "0")
-	wantRedirect(t, h.postFormVerbatim(t, path, save, false), http.StatusSeeOther, path)
-
-	// Publish at revision 1 -> success, stored revision 2, exactly one version.
-	publish := builderFieldForm("publish", bstep{typ: "manual_task", manual: "one"})
-	publish.Set("draft_revision", "1")
-	rec := h.postFormVerbatim(t, path, publish, true)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("publish at the correct revision = %d, want 200: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `<input type="hidden" name="draft_revision" value="2">`) {
-		t.Errorf("publish must re-render revision 2, got: %s", rec.Body.String())
-	}
-	if n := scanOneString(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", category.ID); n != "1" {
-		t.Fatalf("publish created %s versions, want 1", n)
-	}
-
-	// A save carrying the pre-publish revision 1 is refused; the published
-	// bytes survive.
-	publishedBytes := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", category.ID)
-	staleSave := builderFieldForm("save", bstep{typ: "manual_task", manual: "two"})
-	staleSave.Set("draft_revision", "1")
-	if rec := h.postFormVerbatim(t, path, staleSave, true); rec.Code != http.StatusConflict {
-		t.Fatalf("post-publish save at the old revision = %d, want 409", rec.Code)
-	}
-	if got := scanOneString(t, h.rawDB(t), "SELECT draft_json FROM category_workflows WHERE category_id=?", category.ID); got != publishedBytes {
-		t.Fatalf("post-publish stale save changed the published draft:\n got  %s\n want %s", got, publishedBytes)
-	}
-}
-
-// TestCategoryWorkflowBuilder_SurfacesStoredVersionFacts is the issue #253
-// end-to-end surfacing contract: the builder names who last changed the draft
-// and, once published, which version is live, who published it and when. The
-// version columns have existed since migration 0006; before this change no
-// template or handler read them. The facts render separately from the transient
-// success live region, so a conflict or validation page can still name the
-// author without faking a success status.
-func TestCategoryWorkflowBuilder_SurfacesStoredVersionFacts(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Attributed")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-
-	fresh := h.get(t, path, false)
-	if fresh.Code != http.StatusOK {
-		t.Fatalf("GET status = %d, want 200", fresh.Code)
-	}
-	for _, absent := range []string{"data-workflow-version", "data-workflow-draft-author"} {
-		if strings.Contains(fresh.Body.String(), absent) {
-			t.Errorf("a fresh builder must render no stored facts, found %q: %s", absent, fresh.Body.String())
+	body := rec.Body.String()
+	for _, want := range []string{versionConflictMessage, "Someone else saved this"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("409 response must contain %q, got: %.2000s", want, body)
 		}
 	}
+	if strings.Contains(body, "Reuse me") {
+		t.Errorf("409 must render the target's CURRENT version, not the source, got: %.2000s", body)
+	}
+}
 
-	draft := builderDraft(t, "first", "second")
-	wantRedirect(t, h.postBuilder(t, path, builderForm("save", draft), false), http.StatusSeeOther, path)
-	saved := h.get(t, path, false).Body.String()
-	if !strings.Contains(saved, "data-workflow-draft-author") || !strings.Contains(saved, "Draft last edited by Admin") {
-		t.Errorf("saved builder must name the draft editor, got: %s", saved)
+// TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines keeps the builder inside
+// amendment 4's machine check: the page ships no whitespace-only line and no
+// line ending in a space or tab.
+func TestCategoryWorkflowBuilder_NoWhitespaceOnlyLines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		page string
+		data any
+	}{
+		{"builder", "category_workflow", mobileBuilderPageData()},
+		{"builder with conflict", "category_workflow", builderPageWithConflict()},
+		{"builder with issues", "category_workflow", builderPageWithRefusedSubmission()},
+	} {
+		body := renderGolden(t, tc.page, "", tc.data, false)
+		for lineNumber, line := range strings.Split(body, "\n") {
+			if (line != "" && strings.TrimSpace(line) == "") || strings.HasSuffix(line, " ") || strings.HasSuffix(line, "\t") {
+				t.Errorf("%s page has a whitespace-violating line %d: %q", tc.name, lineNumber+1, line)
+			}
+		}
 	}
-	if got := categoryStatusBadge(t, h.get(t, "/categories", false).Body.String(), category.Name); got != "Draft" {
-		t.Errorf("category draft badge = %q, want Draft without attribution", got)
+}
+
+// TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409 (S3): N clones fired
+// at one target with no saved version. The compare-and-set lets some apply; the
+// rest must be 409 with the conflict feedback, never 500, and the versions that
+// land are contiguous from 1.
+func TestCategoryWorkflowClone_ConcurrentClonesAnswer303Or409(t *testing.T) {
+	h := newHarness(t)
+	source, err := h.categories.Create(t.Context(), "Reusable source")
+	if err != nil {
+		t.Fatalf("create source: %v", err)
 	}
-	// A draft-only category has no live version to name yet.
-	if strings.Contains(saved, "data-workflow-version") {
-		t.Errorf("a draft-only builder must not render live version facts, got: %s", saved)
+	h.saveWorkflow(t, source.ID, domain.WorkflowDefinition{personStep("Reuse me")}, domain.OnFinishLeaveOpen)
+	target, err := h.categories.Create(t.Context(), "Clone target")
+	if err != nil {
+		t.Fatalf("create target: %v", err)
+	}
+	const workers = 10
+	handler := h.mw.Wrap(h.mux)
+	codes := make([]int, workers)
+	bodies := make([]string, workers)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			form := url.Values{"source_category_id": {strconv.FormatInt(source.ID, 10)}}
+			req := httptest.NewRequest(http.MethodPost, builderPath(target.ID)+"/clone", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Cookie", sessionCookie+"="+h.adminSession.ID)
+			rec := httptest.NewRecorder()
+			<-start
+			handler.ServeHTTP(rec, req)
+			codes[i], bodies[i] = rec.Code, rec.Body.String()
+		}()
+	}
+	close(start)
+	wg.Wait()
+	applied := 0
+	for i, code := range codes {
+		switch code {
+		case http.StatusSeeOther:
+			applied++
+		case http.StatusConflict:
+			if !strings.Contains(html.UnescapeString(bodies[i]), versionConflictMessage) {
+				t.Errorf("refused clone must carry the conflict feedback, got: %.600s", bodies[i])
+			}
+		default:
+			t.Fatalf("concurrent clone answered %d, want 303 or 409: %.600s", code, bodies[i])
+		}
+	}
+	if applied == 0 {
+		t.Fatal("no concurrent clone applied")
+	}
+	var distinct, minNo, maxNo int64
+	if err := h.rawDB(t).QueryRowContext(t.Context(),
+		"SELECT COUNT(DISTINCT version_no), MIN(version_no), MAX(version_no) FROM workflow_versions WHERE category_id=?", target.ID,
+	).Scan(&distinct, &minNo, &maxNo); err != nil {
+		t.Fatalf("version facts: %v", err)
+	}
+	if int(distinct) != applied || minNo != 1 || maxNo != distinct {
+		t.Errorf("version ledger distinct=%d min=%d max=%d, want %d contiguous from 1", distinct, minNo, maxNo, applied)
+	}
+}
+
+// TestCategoryWorkflowBuilder_DeskPickerShowsActiveMemberCounts (T7, S8): the
+// routing picker states, per desk, how many members could actually take the
+// step — the SAME eligibility the save gate applies (active agent, admin or
+// root) — so an administrator sees an unstaffed desk BEFORE saving instead of
+// meeting the refusal afterwards. The count travels beside the option's name,
+// never inside it: the collapsed card's summary still reads the desk's name.
+func TestCategoryWorkflowBuilder_DeskPickerShowsActiveMemberCounts(t *testing.T) {
+	h := newHarness(t)
+	empty, err := h.desks.Create(t.Context(), *h.admin, "Facilities")
+	if err != nil {
+		t.Fatalf("create empty desk: %v", err)
+	}
+	staffed, err := h.desks.Create(t.Context(), *h.admin, "General Support")
+	if err != nil {
+		t.Fatalf("create staffed desk: %v", err)
+	}
+	// The acting administrator is the only member who can take a step.
+	h.staff(t, staffed.ID)
+	// A membership the gate does not count: the member was deactivated after
+	// joining, so the desk has one takeable member and one row in its list. The
+	// picker must count the same way the save gate does. (A member cannot be
+	// demoted to the user role — SQLite refuses it — but deactivation is real.)
+	gone := h.createUser(t, "Gabe Gone", "gabe@tkt.test", "gabe-password")
+	if err := h.desks.AddMember(t.Context(), *h.admin, staffed.ID, gone.ID); err != nil {
+		t.Fatalf("add deactivated member: %v", err)
+	}
+	gone.Active = false
+	if err := h.store.UserStore().Update(t.Context(), gone); err != nil {
+		t.Fatalf("deactivate member: %v", err)
+	}
+	category, err := h.categories.Create(t.Context(), "Router request")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
 	}
 
-	wantRedirect(t, h.postBuilder(t, path, builderForm("publish", draft), false), http.StatusSeeOther, path)
-	published := h.get(t, path, false).Body.String()
-	// The builder keeps attribution; the catalog tree only names the version.
-	if !strings.Contains(published, "data-workflow-version") || !strings.Contains(published, "Published v1 · by Admin") {
-		t.Errorf("published builder must surface the live version and its publisher, got: %s", published)
+	rec := h.get(t, builderPath(category.ID), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("builder status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`data-desk-name="General Support">General Support · 1 member</option>`,
+		`data-desk-name="Facilities">Facilities · no members</option>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the desk picker must state each desk's takeable members, missing %q in: %.2000s", want, body)
+		}
+	}
+	if strings.Contains(body, "General Support · 2 members") {
+		t.Errorf("a deactivated member must not be counted: %.2000s", body)
 	}
 
-	index := h.get(t, "/categories", false)
-	if got := categoryStatusBadge(t, index.Body.String(), category.Name); got != "Workflow v1" {
-		t.Errorf("category row = %q, want the live version without attribution", got)
+	// The count is information, not a change of the save contract: routing to the
+	// unstaffed desk is still refused exactly as before, and writes nothing.
+	definition := domain.WorkflowDefinition{{
+		Type:         domain.StepAssignToDesk,
+		AssignToDesk: &domain.AssignToDeskStep{DeskID: empty.ID, Strategy: domain.StrategyClaim},
+	}}
+	refused := h.postForm(t, builderPath(category.ID), builderSaveForm(t, definition, domain.OnFinishLeaveOpen, 0), false)
+	if refused.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("save to an unstaffed desk = %d, want 422 (body %.400s)", refused.Code, refused.Body.String())
+	}
+	if !strings.Contains(refused.Body.String(), "Facilities has no active members") {
+		t.Errorf("the refusal must name the unstaffed desk, got: %.800s", refused.Body.String())
+	}
+	if versions := workflowVersionCount(t, h, category.ID); versions != 0 {
+		t.Errorf("a refused save wrote %d versions, want 0", versions)
 	}
 }

@@ -15,54 +15,60 @@ type terminalClock struct{ now time.Time }
 
 func (c terminalClock) Now() time.Time { return c.now }
 
-func terminalDefinition(kind domain.StepType) domain.WorkflowDefinition {
-	return domain.WorkflowDefinition{{Type: kind}}
-}
-
-func terminalTicket(t *testing.T, s *Store, state domain.State, versionID, requester int64) domain.Ticket {
+// terminalSnapshot builds the execution snapshot of a run WAITING on a version's
+// finish step: the authored definition is one requester form step (index 0) that
+// the ticket already completed, so the run's cursor is 1 and the finish step S5
+// appends sits at that same index. Production never leaves a run waiting there —
+// the finish runs inside the request that completes the last authored step — and
+// that is exactly why the adapter must recheck it on its own.
+func terminalSnapshot(t *testing.T, s *Store, cat int64, onFinish domain.OnFinish, state domain.State, requester int64) (domain.Ticket, int64, application.WorkflowExecutionSnapshot) {
 	t.Helper()
 	now := testClock
-	ticket := domain.Ticket{
-		Number:            41,
-		Title:             "terminal",
-		RequesterName:     "Requester",
-		RequesterEmail:    "requester@example.test",
-		RequesterUserID:   &requester,
-		CategoryID:        1,
-		Priority:          domain.PriorityMedium,
-		State:             state,
-		CreatedAt:         now,
-		UpdatedAt:         now,
-		WorkflowVersionID: &versionID,
+	authored := waitingFormDef()
+	versionID := seedPublishedFinishing(t, s, cat, authored, onFinish)
+	var resAt, clAt *time.Time
+	switch state {
+	case domain.StateResolved:
+		resAt = &now
+	case domain.StateClosed:
+		resAt = &now // a closed ticket was resolved first in the domain matrix
+		clAt = &now
 	}
-	if state == domain.StateResolved || state == domain.StateClosed {
-		ticket.ResolvedAt = &now
+	ticket := seedPinnedTicket(t, s, domain.Ticket{
+		Number: 41, Title: "terminal", RequesterName: "Requester", RequesterEmail: "requester@example.test",
+		RequesterUserID: &requester, CategoryID: cat, Priority: domain.PriorityMedium, State: state,
+		CreatedAt: now, UpdatedAt: now, ResolvedAt: resAt, ClosedAt: clAt, WorkflowVersionID: &versionID,
+	})
+	seedRun(t, s, ticket.ID, 1, "active", now)
+	return ticket, versionID, application.WorkflowExecutionSnapshot{
+		Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, CurrentStepIndex: 1, Status: "active", StartedAt: now},
+		Workflow: authored, OnFinish: onFinish,
 	}
-	if state == domain.StateClosed {
-		ticket.ClosedAt = &now
-	}
-	return seedPinnedTicket(t, s, ticket)
 }
 
-func TestWorkflowUoW_TerminalPersistedMatrix(t *testing.T) {
+// finishPosition is the one-based position of the finish step in the walked
+// definition: the authored form step is 1 and the finish step follows it.
+const finishPosition = 2
+
+func TestWorkflowUoW_FinishPersistedMatrix(t *testing.T) {
 	cases := []struct {
 		name       string
-		step       domain.StepType
+		onFinish   domain.OnFinish
 		state      domain.State
 		wantState  domain.State
 		wantAudits []string
 		wantErr    bool
 	}{
-		{"resolve new", domain.StepResolve, domain.StateNew, domain.StateResolved, []string{"transition|new|resolved"}, false},
-		{"resolve in progress", domain.StepResolve, domain.StateInProgress, domain.StateResolved, []string{"transition|in_progress|resolved"}, false},
-		{"resolve resolved no-op", domain.StepResolve, domain.StateResolved, domain.StateResolved, nil, false},
-		{"resolve closed no-op", domain.StepResolve, domain.StateClosed, domain.StateClosed, nil, false},
-		{"resolve cancelled rejects", domain.StepResolve, domain.StateCancelled, domain.StateCancelled, nil, true},
-		{"close new", domain.StepClose, domain.StateNew, domain.StateClosed, []string{"transition|new|resolved", "transition|resolved|closed"}, false},
-		{"close in progress", domain.StepClose, domain.StateInProgress, domain.StateClosed, []string{"transition|in_progress|resolved", "transition|resolved|closed"}, false},
-		{"close resolved", domain.StepClose, domain.StateResolved, domain.StateClosed, []string{"transition|resolved|closed"}, false},
-		{"close closed no-op", domain.StepClose, domain.StateClosed, domain.StateClosed, nil, false},
-		{"close cancelled rejects", domain.StepClose, domain.StateCancelled, domain.StateCancelled, nil, true},
+		{"resolve new", domain.OnFinishResolve, domain.StateNew, domain.StateResolved, []string{"transition|new|resolved"}, false},
+		{"resolve in progress", domain.OnFinishResolve, domain.StateInProgress, domain.StateResolved, []string{"transition|in_progress|resolved"}, false},
+		{"resolve resolved no-op", domain.OnFinishResolve, domain.StateResolved, domain.StateResolved, nil, false},
+		{"resolve closed no-op", domain.OnFinishResolve, domain.StateClosed, domain.StateClosed, nil, false},
+		{"resolve cancelled rejects", domain.OnFinishResolve, domain.StateCancelled, domain.StateCancelled, nil, true},
+		{"close new", domain.OnFinishClose, domain.StateNew, domain.StateClosed, []string{"transition|new|resolved", "transition|resolved|closed"}, false},
+		{"close in progress", domain.OnFinishClose, domain.StateInProgress, domain.StateClosed, []string{"transition|in_progress|resolved", "transition|resolved|closed"}, false},
+		{"close resolved", domain.OnFinishClose, domain.StateResolved, domain.StateClosed, []string{"transition|resolved|closed"}, false},
+		{"close closed no-op", domain.OnFinishClose, domain.StateClosed, domain.StateClosed, nil, false},
+		{"close cancelled rejects", domain.OnFinishClose, domain.StateCancelled, domain.StateCancelled, nil, true},
 	}
 
 	for _, tc := range cases {
@@ -70,18 +76,10 @@ func TestWorkflowUoW_TerminalPersistedMatrix(t *testing.T) {
 			s := newTestDB(t)
 			cat := seedCategory(t, s, "terminal")
 			req := seedUser(t, s, "Requester", "requester@example.test", true)
-			def := terminalDefinition(tc.step)
-			versionID := seedPublished(t, s, cat, def)
-			ticket := terminalTicket(t, s, tc.state, versionID, req)
-			ticket.CategoryID = cat
-			if _, err := s.db.Exec(`UPDATE tickets SET category_id=? WHERE id=?`, cat, ticket.ID); err != nil {
-				t.Fatalf("set category: %v", err)
-			}
-			seedRun(t, s, ticket.ID, 0, "active", testClock)
+			ticket, versionID, snapshot := terminalSnapshot(t, s, cat, tc.onFinish, tc.state, req)
 
 			runner := application.NewWorkflowRunner(terminalClock{now: testClock})
-			snapshot := application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: def}
-			plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: 1})
+			plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: finishPosition})
 			if tc.wantErr {
 				if err == nil {
 					t.Fatal("cancelled terminal plan must reject")
@@ -89,11 +87,11 @@ func TestWorkflowUoW_TerminalPersistedMatrix(t *testing.T) {
 				return
 			}
 			if err != nil {
-				t.Fatalf("plan terminal: %v", err)
+				t.Fatalf("plan finish: %v", err)
 			}
 			result, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
 			if err != nil {
-				t.Fatalf("apply terminal: %v", err)
+				t.Fatalf("apply finish: %v", err)
 			}
 			if result.Ticket == nil || result.Ticket.State != tc.wantState || result.Ticket.WorkflowVersionID == nil || *result.Ticket.WorkflowVersionID != versionID {
 				t.Fatalf("refreshed ticket = %+v, want state=%s pinned=%d", result.Ticket, tc.wantState, versionID)
@@ -101,7 +99,7 @@ func TestWorkflowUoW_TerminalPersistedMatrix(t *testing.T) {
 			if !result.Ticket.CreatedAt.Equal(testClock) || !result.Ticket.UpdatedAt.Equal(testClock) {
 				t.Fatalf("refreshed ticket timestamps = created %s updated %s, want %s", result.Ticket.CreatedAt, result.Ticket.UpdatedAt, testClock)
 			}
-			if result.Run == nil || result.Run.CurrentStepIndex != 1 || result.Run.Status != "completed" || result.Run.CompletedAt == nil || !result.Run.CompletedAt.Equal(testClock) {
+			if result.Run == nil || result.Run.CurrentStepIndex != finishPosition || result.Run.Status != "completed" || result.Run.CompletedAt == nil || !result.Run.CompletedAt.Equal(testClock) {
 				t.Fatalf("refreshed run = %+v", result.Run)
 			}
 			if got := auditActionOrder(t, s, ticket.ID); strings.Join(got, ";") != strings.Join(tc.wantAudits, ";") {
@@ -130,6 +128,47 @@ func TestWorkflowUoW_TerminalPersistedMatrix(t *testing.T) {
 	}
 }
 
+// TestWorkflowUoW_LeaveOpenCompletesRunUntouched pins the neutral setting: when
+// the LAST authored step completes, leave_open completes the run and changes
+// nothing else — no transition, no resolution, no closure.
+func TestWorkflowUoW_LeaveOpenCompletesRunUntouched(t *testing.T) {
+	s := newTestDB(t)
+	cat := seedCategory(t, s, "terminal-open")
+	req := seedUser(t, s, "Requester", "requester@example.test", true)
+	authored := waitingFormDef()
+	versionID := seedPublishedFinishing(t, s, cat, authored, domain.OnFinishLeaveOpen)
+	ticket := seedPinnedTicket(t, s, domain.Ticket{Number: 43, Title: "open", RequesterName: "Requester", RequesterEmail: "requester@example.test", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateInProgress, CreatedAt: testClock, UpdatedAt: testClock, WorkflowVersionID: &versionID})
+	seedRun(t, s, ticket.ID, 0, "active", testClock)
+
+	runner := application.NewWorkflowRunner(terminalClock{now: testClock})
+	plan, err := runner.PlanComplete(context.Background(), application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: authored, OnFinish: domain.OnFinishLeaveOpen}, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ActorName: "Requester", ExpectedPosition: 1})
+	if err != nil {
+		t.Fatalf("plan leave-open: %v", err)
+	}
+	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan); err != nil {
+		t.Fatalf("apply leave-open: %v", err)
+	}
+	// The completion itself is the only audit: no lifecycle transition ran.
+	if got := auditActionOrder(t, s, ticket.ID); len(got) != 1 || got[0] != "workflow_requester_form||" {
+		t.Fatalf("audits = %v, want only the requester-form completion", got)
+	}
+	cur, status, comp := runRow(t, s, ticket.ID)
+	if cur != 1 || status != "completed" || comp == nil {
+		t.Fatalf("run = cur %d status %s completed %v, want 1/completed/set", cur, status, comp)
+	}
+	state, _, _ := ticketRow(t, s, ticket.ID)
+	if state != string(domain.StateInProgress) {
+		t.Fatalf("leave-open changed the ticket state to %s", state)
+	}
+	var resolved, closed *string
+	if err := s.db.QueryRow(`SELECT resolved_at, closed_at FROM tickets WHERE id=?`, ticket.ID).Scan(&resolved, &closed); err != nil {
+		t.Fatalf("read terminal instants: %v", err)
+	}
+	if resolved != nil || closed != nil {
+		t.Fatalf("leave-open stamped resolved=%v closed=%v, want both NULL", resolved, closed)
+	}
+}
+
 // TestWorkflowUoW_CompletedRunNotReclosedByLegacyTerminalUpdate proves the
 // issue #256 closure guard does not fight the workflow completion path: once
 // ApplyWorkflowPlan has closed the run at the workflow's timestamp, a later
@@ -139,16 +178,10 @@ func TestWorkflowUoW_CompletedRunNotReclosedByLegacyTerminalUpdate(t *testing.T)
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "terminal-no-reclose")
 	req := seedUser(t, s, "Requester", "requester@example.test", true)
-	def := terminalDefinition(domain.StepResolve)
-	versionID := seedPublished(t, s, cat, def)
-	ticket := terminalTicket(t, s, domain.StateNew, versionID, req)
-	if _, err := s.db.Exec(`UPDATE tickets SET category_id=? WHERE id=?`, cat, ticket.ID); err != nil {
-		t.Fatalf("set category: %v", err)
-	}
-	seedRun(t, s, ticket.ID, 0, "active", testClock)
+	ticket, _, snapshot := terminalSnapshot(t, s, cat, domain.OnFinishResolve, domain.StateNew, req)
 
 	runner := application.NewWorkflowRunner(terminalClock{now: testClock})
-	plan, err := runner.PlanComplete(context.Background(), application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: def}, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: 1})
+	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: finishPosition})
 	if err != nil {
 		t.Fatalf("plan resolve: %v", err)
 	}
@@ -187,17 +220,10 @@ func TestWorkflowUoW_RejectsClosureViaStampedTransitionAudit(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "via-stamped")
 	req := seedUser(t, s, "Requester", "requester@example.test", true)
-	def := terminalDefinition(domain.StepClose)
-	versionID := seedPublished(t, s, cat, def)
-	ticket := terminalTicket(t, s, domain.StateResolved, versionID, req)
-	if _, err := s.db.Exec(`UPDATE tickets SET category_id=? WHERE id=?`, cat, ticket.ID); err != nil {
-		t.Fatalf("set category: %v", err)
-	}
-	seedRun(t, s, ticket.ID, 0, "active", testClock)
+	ticket, _, snapshot := terminalSnapshot(t, s, cat, domain.OnFinishClose, domain.StateResolved, req)
 
 	runner := application.NewWorkflowRunner(terminalClock{now: testClock})
-	snapshot := application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: def}
-	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: 1})
+	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: finishPosition})
 	if err != nil {
 		t.Fatalf("plan close: %v", err)
 	}
@@ -224,26 +250,22 @@ func TestWorkflowUoW_RejectsClosureViaStampedTransitionAudit(t *testing.T) {
 	if !errors.As(err, &conflict) {
 		t.Fatalf("apply with closure_via-stamped workflow audit = %v, want typed workflow position conflict", err)
 	}
-	assertApplyNoWrites(t, s, ticket)
+	assertApplyNoWritesAt(t, s, ticket, 1, "active")
 }
 
 func TestWorkflowUoW_FormThenTerminalRollsBackAndRetriesOnce(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "responses")
 	req := seedUser(t, s, "Requester", "requester@example.test", true)
-	def := domain.WorkflowDefinition{
+	authored := domain.WorkflowDefinition{
 		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "secret", Label: "Secret", Kind: domain.FieldShortText, Required: true}}}},
-		{Type: domain.StepClose},
 	}
-	versionID := seedPublished(t, s, cat, def)
-	ticket := terminalTicket(t, s, domain.StateNew, versionID, req)
-	if _, err := s.db.Exec(`UPDATE tickets SET category_id=? WHERE id=?`, cat, ticket.ID); err != nil {
-		t.Fatalf("set category: %v", err)
-	}
+	versionID := seedPublishedFinishing(t, s, cat, authored, domain.OnFinishClose)
+	ticket := seedPinnedTicket(t, s, domain.Ticket{Number: 42, Title: "responses", RequesterName: "Requester", RequesterEmail: "requester@example.test", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, CreatedAt: testClock, UpdatedAt: testClock, WorkflowVersionID: &versionID})
 	seedRun(t, s, ticket.ID, 0, "active", testClock)
 
 	runner := application.NewWorkflowRunner(terminalClock{now: testClock})
-	plan, err := runner.PlanComplete(context.Background(), application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: def}, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ActorName: "Requester", ExpectedPosition: 1, RawAnswers: application.RawPositionalValues{{Position: 0, Values: []string{"private answer"}}}})
+	plan, err := runner.PlanComplete(context.Background(), application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: authored, OnFinish: domain.OnFinishClose}, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ActorName: "Requester", ExpectedPosition: 1, RawAnswers: application.RawPositionalValues{{Position: 0, Values: []string{"private answer"}}}})
 	if err != nil {
 		t.Fatalf("plan form then close: %v", err)
 	}
@@ -271,6 +293,11 @@ func TestWorkflowUoW_FormThenTerminalRollsBackAndRetriesOnce(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE ticket_id=? AND (COALESCE(note, '') LIKE '%private answer%' OR COALESCE(from_value, '') LIKE '%private answer%' OR COALESCE(to_value, '') LIKE '%private answer%')`, ticket.ID).Scan(&summaries); err != nil || summaries != 0 {
 		t.Fatalf("answer leaked into audit summaries: count=%d err=%v", summaries, err)
 	}
+	// The finish step closed the ticket: the form answer and the two lifecycle
+	// transitions committed in ONE unit.
+	if state, _, _ := ticketRow(t, s, ticket.ID); state != "closed" {
+		t.Fatalf("ticket state = %s, want closed after the finish step", state)
+	}
 }
 
 // TestWorkflowUoW_DetachedTicketPlanFailsWithVersionConflict pins the D4
@@ -285,17 +312,10 @@ func TestWorkflowUoW_DetachedTicketPlanFailsWithVersionConflict(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "detached")
 	req := seedUser(t, s, "Requester", "requester@example.test", true)
-	def := terminalDefinition(domain.StepResolve)
-	versionID := seedPublished(t, s, cat, def)
-	ticket := terminalTicket(t, s, domain.StateNew, versionID, req)
-	if _, err := s.db.Exec(`UPDATE tickets SET category_id=? WHERE id=?`, cat, ticket.ID); err != nil {
-		t.Fatalf("set category: %v", err)
-	}
-	seedRun(t, s, ticket.ID, 0, "active", testClock)
+	ticket, _, snapshot := terminalSnapshot(t, s, cat, domain.OnFinishResolve, domain.StateNew, req)
 
 	runner := application.NewWorkflowRunner(terminalClock{now: testClock})
-	snapshot := application.WorkflowExecutionSnapshot{Ticket: &ticket, Run: &application.WorkflowRun{TicketID: ticket.ID, Status: "active", StartedAt: testClock}, Workflow: def}
-	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: 1})
+	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ExpectedPosition: finishPosition})
 	if err != nil {
 		t.Fatalf("plan resolve: %v", err)
 	}
@@ -314,10 +334,10 @@ func TestWorkflowUoW_DetachedTicketPlanFailsWithVersionConflict(t *testing.T) {
 	if conflict.Error() != "workflow version mismatch" {
 		t.Fatalf("conflict = %q, want \"workflow version mismatch\" (pin recheck, not definition reload)", conflict.Error())
 	}
-	assertApplyNoWrites(t, s, ticket)
+	assertApplyNoWritesAt(t, s, ticket, 1, "active")
 }
 
-func TestWorkflowRunner_ManualTaskRejectsClosedTickets(t *testing.T) {
+func TestWorkflowRunner_PersonFormRejectsClosedTickets(t *testing.T) {
 	for _, state := range []domain.State{domain.StateResolved, domain.StateClosed} {
 		t.Run(string(state), func(t *testing.T) {
 			now := testClock
@@ -325,57 +345,16 @@ func TestWorkflowRunner_ManualTaskRejectsClosedTickets(t *testing.T) {
 			snapshot := application.WorkflowExecutionSnapshot{
 				Ticket:   &domain.Ticket{ID: 1, State: state, UserID: &assignee, CreatedAt: now, UpdatedAt: now},
 				Run:      &application.WorkflowRun{TicketID: 1, Status: "active", StartedAt: now},
-				Workflow: domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do it"}}},
+				Workflow: domain.WorkflowDefinition{personStep("do it")},
 			}
 			plan, err := application.NewWorkflowRunner(terminalClock{now: now}).PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: assignee, ExpectedPosition: 1})
 			var validation *domain.ValidationError
 			if !errors.As(err, &validation) {
-				t.Fatalf("manual completion on %s = %v, want existing validation rejection", state, err)
+				t.Fatalf("person completion on %s = %v, want existing validation rejection", state, err)
 			}
 			if len(plan.Operations) != 0 {
-				t.Fatalf("manual completion on %s produced %d operations, want no-write plan", state, len(plan.Operations))
+				t.Fatalf("person completion on %s produced %d operations, want no-write plan", state, len(plan.Operations))
 			}
 		})
 	}
-}
-
-func TestTicketReadsAndWorkflowResultPreserveWorkflowVersionID(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "pins")
-	req := seedUser(t, s, "Requester", "requester@example.test", true)
-	def := terminalDefinition(domain.StepResolve)
-	versionID := seedPublished(t, s, cat, def)
-	pinned := terminalTicket(t, s, domain.StateNew, versionID, req)
-	if _, err := s.db.Exec(`UPDATE tickets SET category_id=? WHERE id=?`, cat, pinned.ID); err != nil {
-		t.Fatalf("set category: %v", err)
-	}
-	legacy := seedTicket(t, s, domain.Ticket{Number: 42, Title: "legacy", CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, CreatedAt: testClock, UpdatedAt: testClock})
-
-	check := func(name string, tickets []domain.Ticket) {
-		t.Helper()
-		for _, ticket := range tickets {
-			if ticket.ID == pinned.ID && (ticket.WorkflowVersionID == nil || *ticket.WorkflowVersionID != versionID) {
-				t.Fatalf("%s lost pinned version: %+v", name, ticket.WorkflowVersionID)
-			}
-			if ticket.ID == legacy.ID && ticket.WorkflowVersionID != nil {
-				t.Fatalf("%s changed legacy NULL pin: %v", name, *ticket.WorkflowVersionID)
-			}
-		}
-	}
-	ctx := context.Background()
-	got, err := s.TicketStore().GetByID(ctx, pinned.ID, application.TicketQuery{Scope: application.ScopeAll})
-	if err != nil {
-		t.Fatalf("GetByID: %v", err)
-	}
-	check("GetByID", []domain.Ticket{*got})
-	list, err := s.TicketStore().List(ctx, application.TicketQuery{Scope: application.ScopeAll}, application.Page{Limit: 10})
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	check("List", list)
-	found, err := s.SearchStore().Search(ctx, application.TicketQuery{Scope: application.ScopeAll}, application.Page{Limit: 10})
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	check("Search", found)
 }

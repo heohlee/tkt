@@ -1,33 +1,36 @@
 {{define "title"}}{{tf "base.title.screen" (t "workflow.page.title") (brandHelpDesk .Brand)}}{{end}}
 {{define "content"}}
-<div class="page-foundation category-workflow-page" hx-on::before-request="if(event.target.matches('.workflow-step-card-link')){var rail=this.querySelector('.workflow-step-rail');if(rail)this.dataset.workflowRailScrollTop=rail.scrollTop;this.dataset.workflowBuilderFocus='card'};if(event.target.matches('.workflow-step-menu-actions button'))this.dataset.workflowBuilderFocus='menu';if(event.target.matches('.workflow-add-options button')){this.dataset.workflowBuilderFocus='add'}" hx-on::after-swap="if(event.target.id==='workflow-builder'){var focusMode=this.dataset.workflowBuilderFocus,rail=this.querySelector('.workflow-step-rail');delete this.dataset.workflowBuilderFocus;if(focusMode==='card'&&rail){rail.scrollTop=Number(this.dataset.workflowRailScrollTop||0);delete this.dataset.workflowRailScrollTop};if(focusMode){var control=this.querySelector('.workflow-step-card.selected .workflow-step-card-link')||this.querySelector('.workflow-add-step summary,.workflow-add-step button');if(control){if(focusMode==='add')control.scrollIntoView({block:'nearest'});control.focus({preventScroll:true})}}}">
+<div class="page-foundation category-workflow-page">
   <header class="page-header">
-    <div>
+    <div class="workflow-header-main">
       <nav class="page-breadcrumb" aria-label="{{t "workflow.page.breadcrumb_label"}}"><a href="/categories">{{t "base.nav.categories"}}</a><span aria-hidden="true"> / </span><span>{{.CategoryName}}</span></nav>
       <h1 class="page-title">{{t "workflow.page.title"}}</h1>
+      <p class="workflow-page-meta">{{if .VersionNo}}{{if .SavedBy}}<span data-workflow-saved-by>{{tf "workflow.page.saved_by" .SavedBy .SavedAt}}</span>{{end}}{{else}}<span class="workflow-version-badge workflow-version-badge-none">{{t "workflow.page.no_version"}}</span>{{end}}</p>
     </div>
     <div class="page-actions">
-      <button class="page-action" type="submit" form="workflow-form" name="action" value="save">{{t "workflow.page.save"}}</button>
-      <button class="page-action page-action-primary" type="submit" form="workflow-form" name="action" value="publish">{{t "workflow.page.publish"}}</button>
-    </div>
+{{if .CloneSources}}      <details class="workflow-reuse">
+        <summary class="btn">{{t "workflow.page.clone.heading"}}</summary>
+        <form class="workflow-reuse-body" method="post" action="/categories/{{.CategoryID}}/workflow/clone">
+          <label class="visually-hidden" for="clone-source">{{t "workflow.page.clone.label"}}</label>
+          <select id="clone-source" name="source_category_id" required>
+            <option value="">{{t "workflow.page.clone.choose"}}</option>
+{{range .CloneSources}}            <option value="{{.ID}}">{{.Name}}</option>
+{{end}}          </select>
+          <p class="help">{{t "workflow.page.clone.help"}}</p>
+          <button class="btn" type="submit">{{t "workflow.page.clone.submit"}}</button>
+        </form>
+      </details>
+{{end}}    </div>
   </header>
-{{template "workflow_builder" .}}
-      <dialog id="workflow-dirty-dialog" aria-labelledby="workflow-dirty-dialog-title" aria-describedby="workflow-dirty-dialog-copy">
-        <h2 id="workflow-dirty-dialog-title">{{t "workflow.page.dirty.title"}}</h2>
-        <p id="workflow-dirty-dialog-copy">{{t "workflow.page.dirty.body"}}</p>
-        <div>
-          <button type="button" data-workflow-save-continue>{{t "common.save_continue"}}</button>
-          <button type="button" data-workflow-discard-continue>{{t "common.discard_continue"}}</button>
-          <button type="button" data-workflow-cancel>{{t "common.cancel"}}</button>
-        </div>
-      </dialog>
-      <dialog id="workflow-leave-dialog" aria-labelledby="workflow-leave-dialog-title" aria-describedby="workflow-leave-dialog-copy">
-        <h2 id="workflow-leave-dialog-title">{{t "workflow.page.leave.title"}}</h2>
-        <p id="workflow-leave-dialog-copy">{{t "workflow.page.leave.body"}}</p>
-        <div>
-          <button type="button" data-workflow-leave-stay>{{t "common.stay"}}</button>
-          <button type="button" data-workflow-leave-discard>{{t "common.discard_changes"}}</button>
-        </div>
-      </dialog>
+{{if .CloneError}}  <div class="error-banner" role="alert">{{.CloneError}}</div>
+{{end}}{{template "workflow_builder" .}}
+  <dialog id="workflow-leave-dialog" aria-labelledby="workflow-leave-dialog-title" aria-describedby="workflow-leave-dialog-copy">
+    <h2 id="workflow-leave-dialog-title">{{t "workflow.page.leave.title"}}</h2>
+    <p id="workflow-leave-dialog-copy">{{t "workflow.page.leave.body"}}</p>
+    <div>
+      <button type="button" data-workflow-leave-stay>{{t "common.stay"}}</button>
+      <button type="button" data-workflow-leave-discard>{{t "common.discard_changes"}}</button>
     </div>
+  </dialog>
+</div>
 {{end}}

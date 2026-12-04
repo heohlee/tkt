@@ -29,6 +29,13 @@ import {
   resolveUserEditHref,
 } from "./helpers/navigation.js";
 import {
+  addWorkflowStep,
+  openWorkflowBuilder,
+  saveWorkflow,
+  setStepActor,
+  setStepInstructions,
+} from "./helpers/workflow.js";
+import {
   applyTransition,
   openPicker,
   pickAssignee,
@@ -111,59 +118,14 @@ async function createPublishedHierarchyFixture(
   });
   const categoryID = fixture.categoryID;
 
-  await page.goto(base() + `/categories/${categoryID}/workflow`);
-  const addStep = page.locator(".workflow-add-step summary").first();
-  await expect(addStep).toBeVisible();
-  await addStep.click();
-  const manualTask = page
-    .locator(".workflow-add-options button")
-    .filter({ hasText: "Give the agent a task" })
-    .first();
-  await expect(manualTask).toBeVisible();
-  await assertHtmxSwap(
-    page,
-    async () => {
-      await manualTask.click();
-    },
-    {
-      endpoint: (url) => {
-        const parsedURL = new URL(url);
-        return (
-          parsedURL.pathname === `/categories/${categoryID}/workflow` &&
-          parsedURL.searchParams.get("add_step_type") === "manual_task"
-        );
-      },
-      method: "POST",
-      expectedStatus: 200,
-      hxTarget: "#workflow-builder",
-    },
-  );
-  const instructions = page.getByLabel(/instructions/i);
-  await expect(instructions).toBeVisible();
-  // Explicit save: field edits send no workflow POST; the Publish below persists the draft.
-  let draftPost = false;
-  const onDraftPost = (request: import("@playwright/test").Request) => {
-    draftPost ||=
-      request.method() === "POST" &&
-      new URL(request.url()).pathname === `/categories/${categoryID}/workflow`;
-  };
-  page.on("request", onDraftPost);
-  await instructions.fill("Handle the published hierarchy ticket");
-  await page.waitForTimeout(700);
-  page.off("request", onDraftPost);
-  expect(draftPost, "editing must not issue a workflow POST").toBe(false);
-  await assertHtmxSwap(
-    page,
-    async () => {
-      await page.getByRole("button", { name: /publish/i }).click();
-    },
-    {
-      endpoint: `/categories/${categoryID}/workflow`,
-      method: "POST",
-      expectedStatus: 200,
-      hxTarget: "#workflow-builder",
-    },
-  );
+  // The fixture's workflow is the smallest publishable one: a person step for
+  // the assignee. Saving publishes it, which is what makes the category an offer
+  // (S3).
+  await openWorkflowBuilder(page, categoryID);
+  const card = await addWorkflowStep(page, "form");
+  await setStepActor(card, "assignee");
+  await setStepInstructions(card, "Handle the published hierarchy ticket");
+  await saveWorkflow(page);
   await expect(page.locator(".error-banner, [role='alert']")).toHaveCount(0);
 
   return fixture;

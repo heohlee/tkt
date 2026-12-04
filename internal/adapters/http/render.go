@@ -578,8 +578,6 @@ func workflowTypeKey(t domain.StepType) string {
 		return "workflow.type.assign_to_desk"
 	case domain.StepForm:
 		return "workflow.type.form"
-	case domain.StepManualTask:
-		return "workflow.type.manual_task"
 	case domain.StepResolve:
 		return "workflow.type.resolve_ticket"
 	case domain.StepClose:

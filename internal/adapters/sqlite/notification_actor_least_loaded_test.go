@@ -24,7 +24,7 @@ func TestApplyWorkflowPlanSkipsTheActorForLeastLoaded(t *testing.T) {
 	// A single-member desk: least_loaded routing can only select the agent.
 	deskID := seedDeskWithMember(t, s, agent)
 	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Triage"}},
+		personStep("Triage"),
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: deskID, Strategy: domain.StrategyLeastLoaded}},
 	}
 	versionID := seedPublished(t, s, cat, def)

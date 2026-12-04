@@ -440,141 +440,6 @@ func TestTicketViewIncludesInternalForAgentPlus(t *testing.T) {
 	}
 }
 
-// TestViews_ManualSolutionEnrichesTimelineItem (Amendment 2 WA.6): the existing
-// step-context enrichment pass copies the stored solution into the new
-// DATA-ONLY TimelineItem.StepSolution alongside StepInstruction; missing or
-// incompatible contexts degrade to the safe summary alone. Rendering stays in
-// WB — this is purely model enrichment.
-func TestViews_ManualSolutionEnrichesTimelineItem(t *testing.T) {
-	t.Run("stored solution enriches the manual completion item", func(t *testing.T) {
-		f := seedStepTimelineFixture(t)
-		f.responses.byIndex[0] = &application.WorkflowStepContext{Kind: "manual", Instruction: "Rack the server", Solution: "racked u12 in cabinet B7"}
-		f.append(t, domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowManualTask, StepIndex: ptr(0)})
-
-		item := f.view(t).Timeline[0]
-		if item.StepSolution != "racked u12 in cabinet B7" {
-			t.Fatalf("StepSolution = %q, want the stored value copied through the enrichment pass", item.StepSolution)
-		}
-		if item.StepInstruction != "Rack the server" {
-			t.Fatalf("StepInstruction = %q, want the pinned instruction alongside the solution", item.StepInstruction)
-		}
-	})
-
-	t.Run("missing context degrades to the safe summary alone", func(t *testing.T) {
-		f := seedStepTimelineFixture(t)
-		f.append(t, domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowManualTask, StepIndex: ptr(0)})
-
-		item := f.view(t).Timeline[0]
-		if item.StepSolution != "" || item.StepInstruction != "" {
-			t.Fatalf("degraded item solution/instruction = %q/%q, want both empty", item.StepSolution, item.StepInstruction)
-		}
-	})
-
-	t.Run("form events never carry a solution field", func(t *testing.T) {
-		f := seedStepTimelineFixture(t)
-		f.responses.byIndex[0] = &application.WorkflowStepContext{Kind: "manual", Instruction: "misfiled", Solution: "should not leak"}
-		f.append(t, domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowRequesterForm, StepIndex: ptr(0)})
-
-		item := f.view(t).Timeline[0]
-		if item.StepSolution != "" {
-			t.Fatalf("form item StepSolution = %q, want empty (solution binds to manual completions only)", item.StepSolution)
-		}
-	})
-}
-
-// detachedManualStore is the shared step-context fake PLUS the optional,
-// pin-independent ManualSolution capability (issue #264): the timeline asks for
-// it ONLY when the ticket's workflow pin is nil.
-type detachedManualStore struct {
-	*fakeWorkflowStepStore
-	solutions map[int]string
-}
-
-func (f *detachedManualStore) ManualSolution(_ context.Context, _ int64, stepIndex int) (string, error) {
-	return f.solutions[stepIndex], nil
-}
-
-// TestViews_DetachedManualSolutionUsesPinIndependentPath (issue #264): a ticket
-// whose workflow pin was detached by a requester rejection keeps its historical
-// manual solution through the OPTIONAL pin-independent read, while the pinned
-// instruction stays honestly absent (the detached definition is gone, not
-// guessed). A pinned ticket and a form event never take that path.
-func TestViews_DetachedManualSolutionUsesPinIndependentPath(t *testing.T) {
-	type fixture struct {
-		ticket  domain.Ticket
-		builder *application.ViewBuilder
-		audits  *fakeAuditStore
-	}
-	build := func(pinned bool) fixture {
-		tickets := newFakeTicketStore()
-		users := newFakeUserStore()
-		categories := newFakeCategoryStore()
-		comments := newFakeCommentStore()
-		audits := newFakeAuditStore()
-		requester := users.seed("Requester", "requester@example.com", true)
-		category := categories.seed("Network")
-		tk := domain.Ticket{Title: "Detached", CategoryID: category.ID, RequesterUserID: ptr(requester.ID), Priority: domain.PriorityMedium, State: domain.StateInProgress, CreatedAt: fixedClock().now, UpdatedAt: fixedClock().now}
-		if pinned {
-			version := int64(7)
-			tk.WorkflowVersionID = &version
-		}
-		ticket := tickets.seed(tk)
-		// The step-context fake resolves nothing for index 0 (the detached
-		// shape), so only the pin-independent capability can supply it.
-		responses := &detachedManualStore{fakeWorkflowStepStore: newFakeWorkflowStepStore(), solutions: map[int]string{0: "restarted the worker"}}
-		return fixture{
-			ticket:  ticket,
-			builder: application.NewViewBuilder(tickets, users, categories, comments, audits, newFakeDeskStore(), responses),
-			audits:  audits,
-		}
-	}
-	item := func(t *testing.T, f fixture, ev domain.AuditEvent) application.TimelineItem {
-		t.Helper()
-		ev.TicketID = f.ticket.ID
-		if ev.CreatedAt.IsZero() {
-			ev.CreatedAt = fixedClock().now
-		}
-		if err := f.audits.Append(context.Background(), ev); err != nil {
-			t.Fatalf("append audit: %v", err)
-		}
-		view, err := f.builder.TicketView(context.Background(), f.ticket.ID, application.TicketQuery{Scope: application.ScopeAll}, true)
-		if err != nil {
-			t.Fatalf("TicketView: %v", err)
-		}
-		if len(view.Timeline) != 1 {
-			t.Fatalf("Timeline = %d items, want 1", len(view.Timeline))
-		}
-		return view.Timeline[0]
-	}
-
-	t.Run("detached ticket keeps the historical solution without an instruction", func(t *testing.T) {
-		got := item(t, build(false), domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowManualTask, StepIndex: ptr(0)})
-		if got.StepSolution != "restarted the worker" {
-			t.Fatalf("StepSolution = %q, want the stored solution from the pin-independent path", got.StepSolution)
-		}
-		if got.StepInstruction != "" {
-			t.Fatalf("StepInstruction = %q, want empty (the detached definition is gone, not guessed)", got.StepInstruction)
-		}
-		if got.ActorLabel != "Ada" {
-			t.Fatalf("ActorLabel = %q, want the responsible person from the audit event", got.ActorLabel)
-		}
-	})
-
-	t.Run("a pinned ticket keeps the pinned step context authority", func(t *testing.T) {
-		got := item(t, build(true), domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowManualTask, StepIndex: ptr(0)})
-		if got.StepSolution != "" || got.StepInstruction != "" {
-			t.Fatalf("pinned item solution/instruction = %q/%q, want both empty (the pin-independent path must not run)", got.StepSolution, got.StepInstruction)
-		}
-	})
-
-	t.Run("a detached form event never takes the manual path", func(t *testing.T) {
-		got := item(t, build(false), domain.AuditEvent{Actor: "Ada", Action: domain.ActionWorkflowRequesterForm, StepIndex: ptr(0)})
-		if got.StepSolution != "" || got.StepFields != nil {
-			t.Fatalf("form item solution/fields = %q/%v, want both empty", got.StepSolution, got.StepFields)
-		}
-	})
-}
-
 // TestTicketViewLeavesNoActorLabelForAutomaticActors pins the automatic-actor
 // convention for the two sentinels (issue #353, S5): the hold expiry writes its
 // resume/resolved/closed events under domain.AutomaticActorSystem with no user
@@ -636,5 +501,65 @@ func TestTicketViewLeavesNoActorLabelForAutomaticActors(t *testing.T) {
 	}
 	if got := byAction[domain.ActionResume].NarrativeMsg.Key; got != "tickets.timeline.narrative.resumed" {
 		t.Errorf("resume narrative key = %q, want its normal narrative with no actor text", got)
+	}
+}
+
+// TestPersonStepWording pins the one rule that names a person step for a
+// reader (L48): the first line of its instructions, else the first field's
+// label for the queue, else nothing. Every consumer cuts the same way, so a
+// multi-line instruction names the step the same in the queue and on the
+// ticket.
+func TestPersonStepWording(t *testing.T) {
+	form := func(instructions string, fields ...domain.FormField) domain.WorkflowStep {
+		return domain.WorkflowStep{Type: domain.StepForm, Form: &domain.FormStep{
+			Actor: domain.FormActorRequester, Instructions: instructions, Fields: fields,
+		}}
+	}
+	for _, tc := range []struct {
+		name         string
+		step         domain.WorkflowStep
+		wantHeading  string
+		wantTask     string
+		wantInstruct string
+	}{
+		{
+			name:         "multi-line instructions",
+			step:         form("  Rack the switch  \n\nthen label it\n"),
+			wantHeading:  "Rack the switch",
+			wantTask:     "Rack the switch",
+			wantInstruct: "Rack the switch  \n\nthen label it",
+		},
+		{
+			name:         "fields without instructions",
+			step:         form("   ", domain.FormField{Key: "a", Label: " Asset tag "}),
+			wantHeading:  "",
+			wantTask:     "Asset tag",
+			wantInstruct: "",
+		},
+		{
+			name:         "instructions only",
+			step:         form("Call the requester"),
+			wantHeading:  "Call the requester",
+			wantTask:     "Call the requester",
+			wantInstruct: "Call the requester",
+		},
+		{
+			name:        "a routing step has no person words",
+			step:        domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: 1, Strategy: domain.StrategyClaim}},
+			wantHeading: "",
+			wantTask:    "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := application.PersonStepHeading(tc.step); got != tc.wantHeading {
+				t.Errorf("PersonStepHeading = %q, want %q", got, tc.wantHeading)
+			}
+			if got := application.PersonStepTask(tc.step); got != tc.wantTask {
+				t.Errorf("PersonStepTask = %q, want %q", got, tc.wantTask)
+			}
+			if got := application.PersonStepInstructions(tc.step); got != tc.wantInstruct {
+				t.Errorf("PersonStepInstructions = %q, want %q", got, tc.wantInstruct)
+			}
+		})
 	}
 }

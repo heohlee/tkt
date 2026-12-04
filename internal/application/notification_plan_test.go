@@ -13,7 +13,7 @@ import (
 // describes (S10/S11). Written before the plan computed them (strict TDD RED).
 //
 // In this path the actor is always the requester or the assignee (they are the
-// person a form or manual step waits on), so the S10 actor rule means exactly
+// person a form step waits on), so the S10 actor rule means exactly
 // ONE of the two is told about a workflow-driven state change — the other is
 // the person who just acted.
 
@@ -105,7 +105,7 @@ func TestPlanCompleteResolveAsksTheRequesterToConfirm(t *testing.T) {
 func TestPlanCompleteLeastLoadedCarriesTheAssigneeTemplate(t *testing.T) {
 	const requester, agent = 7, 9
 	r := application.NewWorkflowRunner(fixedClock())
-	snapshot := notifySnap(t, domain.StateInProgress, 0, wf(man(), least(1)), requester, agent)
+	snapshot := notifySnap(t, domain.StateInProgress, 0, wf(fieldlessPersonStep(), least(1)), requester, agent)
 
 	plan, err := r.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{
 		TicketID: 1, ActorUserID: agent, ActorName: "Ana", ExpectedPosition: 1,
@@ -248,7 +248,7 @@ func followerRunner(t *testing.T, requester, agent int64) (*application.Workflow
 func TestPlanCompleteTellsTheTicketsFollowers(t *testing.T) {
 	const requester, agent = 7, 9
 	runner, _, follower := followerRunner(t, requester, agent)
-	snapshot := notifySnap(t, domain.StateInProgress, 0, wf(man(), res()), requester, agent)
+	snapshot := notifySnap(t, domain.StateInProgress, 0, wf(fieldlessPersonStep(), res()), requester, agent)
 
 	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{
 		TicketID: 1, ActorUserID: agent, ActorName: "Ana", ExpectedPosition: 1,
@@ -275,7 +275,7 @@ func TestPlanCompleteTellsTheTicketsFollowers(t *testing.T) {
 func TestPlanCompleteDoesNotFanOutFormWaiting(t *testing.T) {
 	const requester, agent = 7, 9
 	runner, _, follower := followerRunner(t, requester, agent)
-	def := wf(man(), fm(domain.FormActorAssignee, domain.FormField{Key: "k", Label: "l", Kind: domain.FieldShortText}))
+	def := wf(fieldlessPersonStep(), fm(domain.FormActorAssignee, domain.FormField{Key: "k", Label: "l", Kind: domain.FieldShortText}))
 	snapshot := notifySnap(t, domain.StateInProgress, 0, def, requester, agent)
 
 	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{
@@ -316,7 +316,7 @@ func TestPlanCompleteCarriesFollowersForLeastLoadedRouting(t *testing.T) {
 	// ticket away from them must not address them afterwards.
 	followers.seedFollow(1, agent)
 
-	snapshot := notifySnap(t, domain.StateInProgress, 0, wf(man(), least(1)), requester, agent)
+	snapshot := notifySnap(t, domain.StateInProgress, 0, wf(fieldlessPersonStep(), least(1)), requester, agent)
 	plan, err := runner.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{
 		TicketID: 1, ActorUserID: agent, ActorName: "Ana", ExpectedPosition: 1,
 	})

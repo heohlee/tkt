@@ -122,8 +122,10 @@ POST endpoints also share the JSON/body errors. Endpoint sections highlight addi
 ## GET /api/v1/categories
 
 **Scope:** `catalog:read`. No body or query parameters. **Response:** 200.
-Only categories with a published, runnable workflow are listed; publication alone is not enough.
-This list is not paginated (`next_cursor` is null).
+Only categories with a saved, runnable workflow are listed. Saving a workflow is
+publishing it, so there is no separate draft; a category is left out when its saved
+workflow cannot move a ticket, for example because a desk it routes to has nobody who
+could take the work. This list is not paginated (`next_cursor` is null).
 
 ```json
 {
@@ -139,7 +141,7 @@ This list is not paginated (`next_cursor` is null).
 ```
 
 `id` is an integer; `name` is a string; `folder_path` is the array of folder names from the top level down to the category (empty at the top level). `requester_form` is null
-when absent, otherwise the **first requester form** in the published workflow. Its integer
+when absent, otherwise the **first requester form** in the saved workflow. Its integer
 `position` is one-based. Each field has string `name`, `label`, and `type`, boolean `required`,
 and string-array `options`. Types are `short_text`, `long_text`, `checkbox`, and `single_select`.
 Missing scope: 403.
@@ -195,7 +197,16 @@ No body or query parameters. **Response:** 200, a ticket summary extended with s
   "description":"The office network is unavailable.",
   "comments":[{"id":7,"author":{"id":12,"name":"Monitoring"},"visibility":"public","body":"Only the second floor is affected.","created_at":"2026-10-23T09:01:00Z"}],
   "timeline":[{"action":"created","field":null,"from":null,"to":null,"actor":{"id":12,"name":"Monitoring"},"at":"2026-10-23T09:00:00Z"}],
-  "workflow":{"current_position":1,"pending_step":{"position":1,"kind":"form","fields":[{"name":"location","label":"Location","type":"short_text","required":true,"options":[]}]}}
+  "workflow": {
+    "current_position": 1,
+    "on_finish": "resolve",
+    "pending_step": {
+      "position": 1,
+      "actor": "requester",
+      "instructions": "Describe the problem",
+      "fields": [{"name":"location","label":"Location","type":"short_text","required":true,"options":[]}]
+    }
+  }
 }
 ```
 
@@ -206,10 +217,29 @@ Timeline entries contain string `action`, nullable strings `field`, `from`, `to`
 the audit timeline; automatic events may have null actors. This projection does not include
 an audit key ID.
 
-`workflow` is null without a workflow execution. Otherwise `current_position` is one-based;
-`pending_step` is null unless the caller can act on the current active step. A pending step
-has integer `position`, string `kind` (`form` or `manual_task`), and `fields` in the category
-field shape. Queue-wide access does not make the caller the requester or assignee.
+`workflow` is null without a workflow execution. Otherwise it always has integer
+`current_position` (one-based), string `on_finish`, and `pending_step`.
+
+`on_finish` is what the ticket's workflow version does when its last step completes, and it
+is a setting, never a step: `leave_open`, `resolve`, or `close`. A ticket stays on the
+version it was created with.
+
+`pending_step` is null unless the caller may act on the current active step; queue-wide
+access does not make the caller the requester or the assignee. Otherwise it is the step
+that is waiting:
+
+- a person step, with integer `position`, string `actor` (`requester` or `assignee`), string
+  `instructions` (may be empty), and `fields` in the category field shape. A step that asks
+  only for its instructions has an empty `fields` array.
+- a claim on a desk, with integer `position`, string `actor` `"claim"`, string `desk` naming
+  the desk, and empty `instructions` and `fields`, because a claim asks for nothing. It is
+  returned only to a caller who may take it: an active agent-or-above account that belongs
+  to that desk. A key never belongs to a person and a service account is never a desk
+  member, so no REST caller receives a claim `pending_step`; an MCP client acting as a
+  person does (see `docs/mcp.md`).
+
+Once a run ends, `pending_step` is null and `current_position` is one past its last step.
+
 Missing scope: 403; missing, malformed, or out-of-scope ID: 404.
 
 ## POST /api/v1/tickets
@@ -219,7 +249,7 @@ always the requester; caller-supplied requester or assignee fields are not suppo
 
 | Body field | Type | Meaning |
 | --- | --- | --- |
-| `category_id` | integer | Existing category with a published runnable workflow. |
+| `category_id` | integer | Existing category with a saved runnable workflow. |
 | `title` | string | Required, nonblank; trimmed. |
 | `description` | string, optional | Description; defaults to empty. |
 | `priority` | string | Required: `low`, `medium`, `high`, or `critical`. |
@@ -238,9 +268,9 @@ State and assignee depend on the workflow's initial automatic steps. Creation do
 form answers: read the detail and complete its pending requester form separately.
 An agent service user **without `tickets:all` can create but cannot read back the ticket**;
 201 is a creation receipt, not a grant of read access.
-Missing category: 404; blank title or unavailable published workflow: 422 `validation`;
-invalid priority: 422 `rejected`; a workflow whose first automatic step assigns to a desk with no
-members by least load: 409 `conflict`, nothing created.
+Missing category: 404; blank title or a category without a saved runnable workflow: 422
+`validation`; invalid priority: 422 `rejected`; a workflow whose first automatic step assigns
+to a desk with no members by least load: 409 `conflict`, nothing created.
 
 `GET /api/v1/categories` lists only categories that can run now, but creation does not check that
 list. A category whose first desk step is a claim on a desk with no members still accepts the
@@ -254,24 +284,49 @@ current workflow step. Use `workflow.pending_step` from the detail, not a guesse
 
 | Body field | Type | Meaning |
 | --- | --- | --- |
-| `answers` | array, optional | Objects with integer `position` and string-array `values`. Answer positions are **zero-based field indexes**, not field names or step positions. |
-| `solution` | string or null, optional | Manual-task solution only; trimmed, at most 2,000 bytes. A nonempty solution on another step type is rejected. |
+| `answers` | array, optional | Objects with integer `position` and string-array `values`. Answer positions are **zero-based field indexes**, not field names or step positions. Leave `answers` out for a step that has no fields and for a claim. |
 
 ```json
 {"answers":[{"position":0,"values":["Second floor"]}]}
 ```
 
-Duplicate, unknown, or ambiguous answer positions (more than one value) are rejected.
-For text fields, send one string; for a selection, send an exact `options` value. For a
-checkbox, send `"on"` or `"true"` to check it; omit it or send an empty value to leave it
-unchecked. A required checkbox must be checked. The workflow validates required fields
-and their types. Only the persisted requester can
-complete a requester form; assignee actions require the persisted assignee. Service users
-cannot claim tickets, and `tickets:all` does not bypass these identity checks.
+The pending step is a person step or a claim on a desk. A person step names who acts in
+`pending_step.actor` and carries the `instructions` and `fields` it asks for. Its answers
+are validated against those fields:
+
+- Duplicate, unknown, or ambiguous answer positions (more than one value) are rejected.
+- For text fields, send one string; for a selection, send an exact `options` value.
+- For a checkbox, send `"on"` or `"true"` to check it; omit it or send an empty value to
+  leave it unchecked. A required checkbox must be checked.
+- A required field left empty is rejected.
+
+A person step that asks only for its instructions has no fields, so it is completed with an
+empty body:
+
+```json
+{}
+```
+
+A claim is completed with an empty body too. Only an active agent-or-above account that
+belongs to the step's desk can take it. A caller who cannot — an inactive or user-role
+account, or an agent who never joined that desk — is refused with 403 before anything is
+planned, and the ticket keeps its state, assignee and workflow position. The workflow
+re-checks the same facts inside the write transaction, so a membership change in between
+is refused there as well: that refusal is the 422 `rejected` a stale workflow write
+already answers. Sending `answers` to a claim is rejected. The
+workflow also refuses completion by anyone but the person the step waits on: only the
+persisted requester completes a requester step and only the persisted assignee completes an
+assignee step, and `tickets:all` does not bypass either identity check.
+
 **Response:** 200, the full ticket detail shape shown above, reflecting the advanced workflow
-and updated timeline; no additional `tickets:read` scope is required for this response.
-Missing/out-of-scope ticket: 404; wrong actor: 403; invalid answers: 422 `validation`;
-stale, invalid, or inactive step position: 422 `rejected` (not 409).
+and updated timeline; no additional `tickets:read` scope is required for this response. The
+ticket's `on_finish` setting applies when the last step completes.
+Missing/out-of-scope ticket: 404; the caller cannot complete the step — a person step whose
+actor is somebody else, or a claim by a caller who is not an active agent-or-above member of
+the step's desk: 403;
+duplicate, unknown, ambiguous, or missing required answers: 422 `validation`; stale, invalid,
+or inactive step position: 422 `rejected` (not 409); a following automatic step that routes
+to a desk with nobody to take it: 409 `conflict`, nothing written.
 
 ## POST /api/v1/tickets/{id}/transition
 
@@ -366,5 +421,6 @@ curl -sS "$TKT_URL/api/v1/tickets/42/comments" \
   -d '{"body":"Only the second floor is affected.","visibility":"public"}'
 ```
 
-If the category asks for requester information, read the new ticket and complete its pending
-form with the workflow endpoint before waiting for the team to act.
+If the category asks for requester information, read the new ticket, note the pending step's
+`actor`, `instructions`, and `fields`, and complete it with the workflow endpoint before
+waiting for the team to act.

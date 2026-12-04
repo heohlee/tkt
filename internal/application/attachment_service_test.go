@@ -27,7 +27,7 @@ func requireKey(t *testing.T, err error, key string) {
 func TestCreateWithWorkflowCarriesValidatedAttachments(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}})
+	h.versions.publish(cat.ID, domain.WorkflowDefinition{personStep("do")})
 	actor := domain.User{ID: 7, Name: "Ada", Role: domain.RoleUser}
 	in := validCreateInput(cat.ID)
 	in.Attachments = []domain.AttachmentUpload{pngUpload}
@@ -52,7 +52,7 @@ func TestCreateWithWorkflowCarriesValidatedAttachments(t *testing.T) {
 func TestCreateRejectsABadAttachmentBeforeWriting(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}})
+	h.versions.publish(cat.ID, domain.WorkflowDefinition{personStep("do")})
 	in := validCreateInput(cat.ID)
 	in.Attachments = []domain.AttachmentUpload{pngUpload, {FileName: "virus.exe", Data: []byte("MZ")}}
 
@@ -67,7 +67,7 @@ func TestCreateRejectsABadAttachmentBeforeWriting(t *testing.T) {
 func TestCreateWithoutAttachmentsIsUnchanged(t *testing.T) {
 	h := newWorkflowCreateHarness()
 	cat := h.categories.seed("Bugs")
-	h.versions.publish(cat.ID, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}})
+	h.versions.publish(cat.ID, domain.WorkflowDefinition{personStep("do")})
 	if _, err := h.svc.Create(context.Background(), domain.User{ID: 7, Role: domain.RoleUser}, validCreateInput(cat.ID)); err != nil {
 		t.Fatalf("Create: %v", err)
 	}

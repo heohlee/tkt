@@ -132,39 +132,36 @@ func TestTicketWorkflow_Authz_AssigneeFormDeniedNonAssignee(t *testing.T) {
 	}
 }
 
-// TestTicketWorkflow_Authz_ManualTaskDeniedNonAssignee proves a manual_task
+// TestTicketWorkflow_Authz_PersonStepDeniedNonAssignee proves a person-step
 // completion by a non-assignee is denied 403 with no writes; only the current
 // assignee may mark the step done.
-func TestTicketWorkflow_Authz_ManualTaskDeniedNonAssignee(t *testing.T) {
+func TestTicketWorkflow_Authz_PersonStepDeniedNonAssignee(t *testing.T) {
 	h := newHarness(t)
 	cat, err := h.categories.Create(t.Context(), "ManualOnly")
 	if err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{{
-		Type:       domain.StepManualTask,
-		ManualTask: &domain.ManualTaskStep{Instructions: "inspect the server"},
-	}})
+	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep("inspect the server")})
 
 	assignee := h.createUser(t, "Assignee Carol", "carol@tkt.test", "s3cret-pass-12")
-	tkt := h.seedTicket(t, "manual task", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
+	tkt := h.seedTicket(t, "person step task", func(in *application.CreateTicketInput) { in.CategoryID = cat.ID })
 	h.assignTicket(t, tkt.ID, assignee.ID)
 	id := strconv.FormatInt(tkt.ID, 10)
 
-	// Non-assignee (admin) posting manual completion is denied 403, no writes.
+	// Non-assignee (admin) posting a person-step completion is denied 403, no writes.
 	rec := h.postForm(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{}, false)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("non-assignee status = %d, want 403 (body %.300s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "manual_task requires the current assignee") {
-		t.Errorf("403 must carry plain manual message, body: %.300s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "form requires the current assignee") {
+		t.Errorf("403 must carry the plain actor message, body: %.300s", rec.Body.String())
 	}
 	assertNoWorkflowWrites(t, h, tkt.ID)
 
-	// Positive control: the actual assignee completes the manual step (200).
+	// Positive control: the actual assignee completes the person step (200).
 	ok := h.postFormAs(t, "/tickets/"+id+"/workflow/steps/1/complete", url.Values{}, h.sessionFor(t, assignee.ID))
 	if ok.Code != http.StatusOK {
-		t.Fatalf("assignee manual completion status = %d, want 200 (body %.300s)", ok.Code, ok.Body.String())
+		t.Fatalf("assignee person completion status = %d, want 200 (body %.300s)", ok.Code, ok.Body.String())
 	}
 }
 
@@ -287,8 +284,9 @@ func TestTicketWorkflow_Authz_XSSAnswerStoredTypedRenderedEscaped(t *testing.T) 
 }
 
 // TestTicketWorkflow_Authz_PlainEnglishPerStepError proves a required-field
-// omission surfaces as plain per-step English ('Step 1: host is required'),
-// not a technical/internal message.
+// omission surfaces as plain per-step English ('Step 1: Host is required') that
+// names the field by its label, not a technical/internal message and not the
+// field's key.
 func TestTicketWorkflow_Authz_PlainEnglishPerStepError(t *testing.T) {
 	h := newHarness(t)
 	cat, err := h.categories.Create(t.Context(), "PlainMsg")
@@ -312,8 +310,11 @@ func TestTicketWorkflow_Authz_PlainEnglishPerStepError(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422 (body %.200s)", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Step 1: host is required") {
-		t.Errorf("422 must carry plain per-step English 'Step 1: host is required', body: %.300s", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), "Step 1: Host is required") {
+		t.Errorf("422 must carry plain per-step English 'Step 1: Host is required', body: %.300s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "host is required") {
+		t.Errorf("422 must not name the internal field key, body: %.300s", rec.Body.String())
 	}
 }
 

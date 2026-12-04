@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
@@ -154,12 +153,12 @@ func TestTicketWorkflowTimelineLeastLoadedAutomaticAssignmentOmitsActor(t *testi
 }
 
 // TestTicketWorkflowTimelineDetailCopyAvoidsWorkflowTerminology asserts the
-// rendered detail over a pending manual step carries no visible copy containing
+// rendered detail over a pending person step carries no visible copy containing
 // `workflow` anywhere (ticket-workflow-execution spec: ticket-facing copy and
 // pending explanatory text use neutral wording).
 func TestTicketWorkflowTimelineDetailCopyAvoidsWorkflowTerminology(t *testing.T) {
 	h := newHarness(t)
-	tkt := h.seedTicket(t, "pending manual copy", nil)
+	tkt := h.seedTicket(t, "pending person-step copy", nil)
 	h.assignTicket(t, tkt.ID, h.admin.ID)
 
 	body := h.get(t, "/tickets/"+strconv.FormatInt(tkt.ID, 10), false).Body.String()
@@ -170,144 +169,6 @@ func TestTicketWorkflowTimelineDetailCopyAvoidsWorkflowTerminology(t *testing.T)
 		t.Errorf("rendered detail copy contains workflow terminology: %s", text)
 	}
 }
-
-// WB.6 (Amendment 2) — a manual completion's stored solution renders INSIDE
-// its static completion event as escaped plain text, attributed/timestamped by
-// that event; a completion without a solution renders the instruction alone
-// with no empty block; oldest-first ordering and the no-visible-`workflow`-copy
-// rule are preserved.
-func TestWorkflowStepTimelineManualSolutionRendersInsideEvent(t *testing.T) {
-	h := newHarness(t)
-	cat, err := h.categories.Create(t.Context(), "SolvedManual")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{{
-		Type:       domain.StepManualTask,
-		ManualTask: &domain.ManualTaskStep{Instructions: "inspect the server"},
-	}})
-
-	// Solved ticket: requester-owned, assigned to admin, completed WITH a
-	// markup-laden solution; an older comment locks the ordering.
-	requester := seedUserRole(t, h.store, "Solvetta", "solvetta@tkt.test", domain.RoleUser)
-	solved, err := h.tickets.Create(t.Context(), *requester, application.CreateTicketInput{
-		Title: "solved manual", Description: "d", CategoryID: cat.ID, Priority: domain.PriorityMedium,
-	})
-	if err != nil {
-		t.Fatalf("seed solved ticket: %v", err)
-	}
-	h.assignTicket(t, solved.ID, h.admin.ID)
-	if _, err := h.comments.Add(t.Context(), *h.admin, solved.ID, "older comment first", "public"); err != nil {
-		t.Fatalf("seed comment: %v", err)
-	}
-	// The harness clock is FIXED: a service-stamped comment ties with the
-	// completion event at the same second, and the preserved
-	// comments-before-events tie rule (views.go) would then legitimately
-	// render it above the event. Backdate the comment deterministically so
-	// the strict ordering assertion below proves order, not tie luck.
-	if _, err := h.rawDB(t).ExecContext(t.Context(),
-		`UPDATE comments SET created_at = ? WHERE ticket_id = ? AND body = 'older comment first'`,
-		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), solved.ID); err != nil {
-		t.Fatalf("backdate seeded comment: %v", err)
-	}
-	sid := strconv.FormatInt(solved.ID, 10)
-	rec := h.postForm(t, "/tickets/"+sid+"/workflow/steps/1/complete",
-		url.Values{"solution": {"<b>reseat</b> the cable & reboot"}}, false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("completion status = %d, want 200: %s", rec.Code, rec.Body.String())
-	}
-
-	body := h.get(t, "/tickets/"+sid, false).Body.String()
-	for _, want := range []string{
-		`<article class="timeline-entry timeline-event timeline-manual">`,
-		`<div class="timeline-entry-head">`,
-		`<strong class="timeline-actor">You</strong> <span class="timeline-action">completed the task</span>`,
-		`<dt>Task</dt>`,
-		`<dd>inspect the server</dd>`,
-		`<dt>Solution</dt>`,
-		`<dd>&lt;b&gt;reseat&lt;/b&gt; the cable &amp; reboot</dd>`,
-		`<div class="when"><time`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("static manual event must render escaped task/solution content, missing %q in: %s", want, body)
-		}
-	}
-	if strings.Contains(body, `<details class="timeline-entry timeline-event timeline-manual">`) || strings.Contains(body, `<summary class="timeline-event-summary">`) || strings.Contains(body, "timeline-event-summary") {
-		t.Errorf("manual event must not render disclosure or interaction markup: %s", body)
-	}
-	if strings.Contains(body, "<b>reseat</b>") {
-		t.Errorf("solution rendered as raw HTML: %s", body)
-	}
-	if !strings.Contains(body, `<dt>Task</dt>`) || !strings.Contains(body, `<dd>inspect the server</dd>`) {
-		t.Errorf("the event keeps its pinned task details: %s", body)
-	}
-	if !strings.Contains(body, `<strong class="timeline-actor">You</strong> <span class="timeline-action">completed the task</span>`) {
-		t.Errorf("solution must be attributed first by the completion event: %s", body)
-	}
-	if strings.Contains(body, `class="when"><time`) && strings.Contains(body, `</time> · Admin`) {
-		t.Errorf("completion timestamp must not duplicate the actor: %s", body)
-	}
-	if idx := strings.Index(body, "Solution"); idx >= 0 {
-		entry := body[max(0, idx-700) : idx+200]
-		if !strings.Contains(entry, `class="when"`) {
-			t.Errorf("solution must stay inside the timestamped completion event: %s", entry)
-		}
-	}
-	// Reading order (issue #438, S1): this reader never chose an order, so the
-	// feed is newest first and the just-made completion event sits ABOVE the
-	// older comment. Both still render as their own entries, in one feed.
-	eventIdx := strings.Index(body, "Solution")
-	commentIdx := strings.Index(body, "older comment first")
-	if eventIdx < 0 || commentIdx < 0 || commentIdx < eventIdx {
-		t.Errorf("newest-first ordering broken (older comment at %d, event at %d)", commentIdx, eventIdx)
-	}
-	if text := stripTags(body); strings.Contains(text, "workflow") {
-		t.Errorf("no ticket-facing copy may contain workflow, got: %s", text)
-	}
-
-	// Unsolved twin: same flow WITHOUT a solution renders the instruction
-	// alone — no solution block and no placeholder anywhere.
-	unsolvedReq := seedUserRole(t, h.store, "Unsolvetta", "unsolvetta@tkt.test", domain.RoleUser)
-	unsolved, err := h.tickets.Create(t.Context(), *unsolvedReq, application.CreateTicketInput{
-		Title: "unsolved manual", Description: "d", CategoryID: cat.ID, Priority: domain.PriorityMedium,
-	})
-	if err != nil {
-		t.Fatalf("seed unsolved ticket: %v", err)
-	}
-	h.assignTicket(t, unsolved.ID, h.admin.ID)
-	uid := strconv.FormatInt(unsolved.ID, 10)
-	if rec := h.postForm(t, "/tickets/"+uid+"/workflow/steps/1/complete", url.Values{}, false); rec.Code != http.StatusOK {
-		t.Fatalf("unsolved completion status = %d, want 200", rec.Code)
-	}
-	// Tie rule (WB.6): a comment stamped in the SAME second as the completion
-	// event — here guaranteed by the fixed harness clock — renders BEFORE the
-	// event, per the preserved comments-before-events tie behavior.
-	if _, err := h.comments.Add(t.Context(), *h.admin, unsolved.ID, "tied same-second comment", "public"); err != nil {
-		t.Fatalf("seed tied comment: %v", err)
-	}
-	ubody := h.get(t, "/tickets/"+uid, false).Body.String()
-	if !strings.Contains(ubody, `<article class="timeline-entry timeline-event timeline-manual">`) || !strings.Contains(ubody, `<div class="timeline-entry-head">`) || !strings.Contains(ubody, `<strong class="timeline-actor">You</strong> <span class="timeline-action">completed the task</span>`) || !strings.Contains(ubody, `<dt>Task</dt>`) || !strings.Contains(ubody, `<dd>inspect the server</dd>`) {
-		t.Errorf("static manual event must render actor-first task details: %s", ubody)
-	}
-	if strings.Contains(ubody, `<details class="timeline-entry timeline-event timeline-manual">`) || strings.Contains(ubody, `<summary class="timeline-event-summary">`) || strings.Contains(ubody, "timeline-event-summary") {
-		t.Errorf("manual event must not render disclosure or interaction markup: %s", ubody)
-	}
-	// The tie rule is preserved and read with the feed: the newest-first stream
-	// (issue #438, S1's default) puts the comment before the same-second event,
-	// so the tie ordering is visible without reversing anything.
-	tieComment := strings.Index(ubody, "tied same-second comment")
-	tieEvent := strings.Index(ubody, `class="timeline-entry timeline-event`)
-	if tieComment < 0 || tieEvent < 0 || tieEvent < tieComment {
-		t.Errorf("same-second tie must keep its rule under the new order (comment at %d, event at %d)", tieComment, tieEvent)
-	}
-	if strings.Contains(ubody, "<dt>Solution</dt>") || strings.Contains(stripTags(ubody), "No solution") {
-		t.Errorf("empty completion must render no solution block or placeholder: %s", ubody)
-	}
-}
-
-// stepsRegion returns the rendered Steps card alone, so an assertion about its
-// badge or its control can never be satisfied by the Assignment panel, the
-// header or the stylesheet.
 func stepsRegion(t *testing.T, body string) string {
 	t.Helper()
 	marker := strings.Index(body, `id="workflow-pending"`)
@@ -341,13 +202,13 @@ func assertNoBlankHTMLLines(t *testing.T, body string) {
 }
 
 // Issue #438 (S4, S8): only the actor who can complete the current step is
-// badged "Your turn" and given its control. manual_task belongs to the
-// assignee alone — an admin who is not assigned gets nothing — and a
+// badged "Your turn" and given its control. An assignee person step belongs to
+// the assignee alone — an admin who is not assigned gets nothing — and a
 // requester form belongs to the requester or the assignee, never to both.
 func TestWorkflowStepsYourTurnOnlyForTheActorWhoCanAct(t *testing.T) {
-	t.Run("manual task belongs to the assignee alone", func(t *testing.T) {
+	t.Run("person step belongs to the assignee alone", func(t *testing.T) {
 		h := newHarness(t)
-		tkt, requester := pendingManualFixture(t, h, "Check the cable run")
+		tkt, requester := pendingPersonStepFixture(t, h, "Check the cable run")
 		id := strconv.FormatInt(tkt.ID, 10)
 
 		mine := stepsRegion(t, h.get(t, "/tickets/"+id, false).Body.String())
@@ -355,7 +216,6 @@ func TestWorkflowStepsYourTurnOnlyForTheActorWhoCanAct(t *testing.T) {
 			`class="timeline-entry workflow-pending workflow-pending-action"`,
 			`<span class="workflow-checklist-badge">Your turn</span>`,
 			`action="/tickets/` + id + `/workflow/steps/1/complete"`,
-			`placeholder="Solution (optional)"`,
 			`>Complete</button>`,
 		} {
 			if !strings.Contains(mine, want) {
@@ -513,7 +373,7 @@ func TestWorkflowStepsClaimTicketForDeskMembersOnly(t *testing.T) {
 	}
 	for _, absent := range []string{"Your turn", ">Complete</button>", `name="solution"`} {
 		if strings.Contains(member, absent) {
-			t.Errorf("a claim is not a manual completion, must not carry %q, got: %s", absent, member)
+			t.Errorf("a claim is not a step completion, must not carry %q, got: %s", absent, member)
 		}
 	}
 
@@ -608,14 +468,15 @@ func TestWorkflowStepsClaimRouteKeepsOutcomeAndRejectsInput(t *testing.T) {
 	id := strconv.FormatInt(tkt.ID, 10)
 	path := "/tickets/" + id + "/workflow/steps/1/complete"
 
-	// The claim takes no form values: a forged solution, reason, answer or
-	// assignee id is refused before any write, exactly as the panel's claim.
+	// The claim takes no form values: a forged reason, answer or assignee id is
+	// refused before any write, exactly as the panel's claim. The removed
+	// `solution` key is no longer part of the vocabulary, so it is ignored like
+	// any other unknown field.
 	beforeAssignee, beforeCursor, beforeStatus, beforeClaimable := claimPendingFacts(t, h, tkt.ID)
 	for _, tc := range []struct {
 		form url.Values
 		want string
 	}{
-		{url.Values{"solution": {"forged"}}, "claim posts no form values"},
 		{url.Values{"reason": {"forged"}}, "claim posts no form values"},
 		{url.Values{"answer_0": {"forged"}}, "claim posts no form values"},
 		{url.Values{"user_id": {strconv.FormatInt(h.admin.ID, 10)}}, "claim posts no form values"},
@@ -650,8 +511,13 @@ func TestWorkflowStepsClaimRouteKeepsOutcomeAndRejectsInput(t *testing.T) {
 		t.Errorf("a claimed ticket must leave the claimable set, got %d", claimable)
 	}
 	claimedBody := claimed.Body.String()
-	if strings.Contains(claimedBody, `id="workflow-pending"`) {
-		t.Errorf("the completed claim must drop the Steps card, got: %.600s", claimedBody)
+	// T7, S8: the finished run keeps its steps as a read-only summary, and the
+	// claim control goes with the run.
+	if !strings.Contains(claimedBody, `id="workflow-pending"`) || !strings.Contains(claimedBody, "workflow-pending-finished") {
+		t.Errorf("the completed claim must keep the steps as a finished summary, got: %.600s", claimedBody)
+	}
+	if strings.Contains(claimedBody, `action="`+path+`"`) || strings.Contains(claimedBody, `hx-post="`+path+`"`) {
+		t.Errorf("the completed claim must drop its claim control, got: %.600s", claimedBody)
 	}
 	if !strings.Contains(claimedBody, "assigned the ticket to <strong>Admin</strong> at <strong>Network</strong>") {
 		t.Errorf("the claim must keep its exact assignment line, got: %.600s", claimedBody)

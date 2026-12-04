@@ -48,7 +48,7 @@ func newRequesterCatalog(t *testing.T, h *harness) requesterCatalogFixture {
 			t.Fatalf("create %q: %v", name, err)
 		}
 		if publish {
-			h.publishWorkflow(t, c.ID, simpleManualDef())
+			h.publishWorkflow(t, c.ID, simplePersonStepDef())
 		}
 		return c.ID
 	}

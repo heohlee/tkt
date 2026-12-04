@@ -57,7 +57,7 @@ func newRoutedFixture(t *testing.T, withSecondMember bool) *routedFixture {
 		addDeskMember(t, s, f.deskID, f.other)
 	}
 	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Triage"}},
+		personStep("Triage"),
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: f.deskID, Strategy: domain.StrategyLeastLoaded}},
 	}
 	versionID := seedPublished(t, s, cat, def)
