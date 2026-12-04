@@ -1,7 +1,7 @@
 ---
 name: e2e-playwright
 description: "Trigger: visible features, critical journeys, browser-observable bugs, or E2E coverage. Maintain versioned Playwright regression tests."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "1.6"
@@ -36,10 +36,10 @@ Activate for changes to visible screens or interactions, including cosmetic chan
 ## Execution Steps
 
 1. Consult `e2e/README.md`, Engram behavioral artifacts, actual routes, approved decisions, and existing journey ownership.
-2. Start the isolated server and inspect the browser with the CLI.
+2. Start the isolated server from `e2e/` (`npm run server:start:seeded` or `npm run server:start:empty`) and inspect the browser with the CLI (`npm run explore`, which runs `playwright cli`).
 3. Prepare fixtures with seed or helpers, then update the smallest existing test and shared helper.
 4. Run the affected spec and the full `npm test` suite from `e2e/`. Preserve trace, screenshot, and report on failure.
-5. Close browser sessions and stop the server.
+5. Close browser sessions and stop the server (`npm run server:stop`).
 
 ## Output Contract
 
