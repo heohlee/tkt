@@ -47,6 +47,75 @@ same composition. Preserve each screen's domain and interaction contract.
 - Keep labels and useful validation or consequence guidance; remove obvious repetition,
   not information necessary to operate the form.
 
+## Save and error feedback
+
+- One region, `#save-feedback`, reports mutation outcomes. Full renders include it from
+  `web/templates/partials/save_feedback.html`; `web/templates/static/save-feedback.js`
+  creates or moves it for HTMX requests. Handlers emit the outcome through the helpers in
+  `internal/adapters/http/save_feedback.go`: HTMX responses carry it in the
+  X-Save-Feedback header as a JSON object keyed save-feedback, native redirects in a
+  short-lived flash cookie.
+- Success is a polite toast that retires after five seconds. A failure becomes
+  `.error-banner.save-feedback-error` with role alert, anchored after the open drawer's
+  header or the page header, and is skipped when the page already shows an alert.
+- Reuse the helpers for any new save; do not add a second toast or banner mechanism.
+
+## Settings tabs
+
+- Settings sections share one tab rail, `web/templates/partials/settings_nav.html`, styled
+  in `web/templates/static/settings.css`. Tabs are native links with aria-current page;
+  each `.settings-nav-link` draws its icon through the `--tab-icon` mask, set per href.
+- A new section adds a nav entry and one `--tab-icon` rule; keep sections as separate pages
+  with their own forms; sections that save settings reuse the `.settings-savebar`.
+
+## Catalog tree, desks and categories
+
+- Categories and desks render a swappable background partial inside the page's drawer
+  host: `web/templates/partials/categories_background.html` and
+  `web/templates/partials/desks_background.html`. Desks deliberately keep the
+  categories-background id so they reuse `web/templates/static/categories.js` for the
+  drawer, row menus and delete confirmation.
+- The catalog is an ARIA tree edited inline by `web/templates/static/catalog-tree.js`
+  (selection, rename, move, cut and paste, drag, undo toast). Selecting a row loads
+  `web/templates/partials/catalog_details.html`. Search matches render as a mark element
+  on the amber soft fill.
+- Extend the tree through its data attributes and endpoints; keep the server-rendered
+  links as the no-script path.
+
+## Ticket detail and timeline
+
+- `web/templates/partials/ticket_detail.html` holds the header actions, cards and
+  dialogs; `web/templates/partials/timeline.html` renders history.
+  `web/templates/static/ticket_detail.js` opens the dialogs with a fallback for
+  browsers without modal support.
+- Comments are `.timeline-comment`; `.internal` uses the configured internal comment
+  colour, `.mine` and `.mentioned` tint only the head. Mentions are `.timeline-mention`,
+  with `.me` for the viewer.
+- Secondary actions (hold, resume) live in the `.detail-overflow` disclosure menu, not as
+  more header buttons. Actions needing a reason or confirmation open a dialog.
+- The requester's resolution confirmation is the `.resolution-confirmation` card with
+  confirm and reject choices in one ordinary form.
+
+## Queue rows
+
+- Ticket lists are tables (`web/templates/partials/ticket_list.html`,
+  `web/templates/partials/agent_ticket_list.html`). `web/templates/static/queue.js` makes
+  the whole row open its ticket while leaving links, controls, selections and modified
+  clicks to the browser, and folds the filters behind a disclosure under 640px.
+- Under 640px the queue stacks (`web/templates/static/users.css`): each row becomes a 12px
+  card and each cell a label and value grid whose label comes from the cell's data-label.
+  A new column needs its data-label and must read in that stacked form.
+
+## Polling and overlays
+
+- The notification bell in `web/templates/base.html` polls its count with hx-trigger
+  every 45s while the document is visible, and refreshes on notifications:changed.
+  Poll only small fragments, never while hidden, and prefer an event when one exists.
+- Menus and popovers that must escape a clipped container use the shared positioning in
+  `web/templates/static/overlay.js`; callers keep ownership of open, close and ARIA state.
+- Elevation follows the token ladder: raised for menus and popovers, drawer plus a scrim
+  backdrop for side sheets, modal plus a scrim backdrop for dialogs.
+
 ## Responsive and accessible proof
 
 - Check content and footer reachability in narrow drawers, and clipping/overflow in

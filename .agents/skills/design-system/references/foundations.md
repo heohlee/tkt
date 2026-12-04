@@ -40,6 +40,8 @@ help copy. Before this system, muted measured 3.32:1 on its own tinted canvas an
 `--accent` is the only brand colour, for the primary action and the focus ring.
 `--accent-soft` is its 10% fill and `--accent-strong` its hover. Not for decorative bars,
 not for a word inside a data column, not for a second control of equal weight.
+`--accent-ink` is accent-coloured text on `--accent-soft` or a plain surface (mentions,
+pending counts, checklist badges), tuned per theme for reading contrast.
 
 ### Inverted surfaces carry their own ladder
 
@@ -47,6 +49,18 @@ The rail and the auth presentation panel are deliberately dark and use the `--ra
 tokens: `--rail`, `--rail-ink`, `--rail-ink-soft`, `--rail-line`, `--rail-hover` and
 `--rail-surface`. Never put an alpha-black ladder on a near-black canvas; the same alpha
 buys more contrast there and makes supporting text louder instead of quieter.
+`--rail-edge` is the rail's outer border: transparent in light mode, `--rail-line` in dark.
+
+### Supporting tokens
+
+- `--elevation-raised` — menus, popovers, listbox and tooltip-like panels.
+- `--elevation-drawer` — side sheets (Users and category drawers, notifications panel).
+- `--elevation-modal` — dialogs, such as the ticket detail dialogs.
+- `--scrim` — backdrops behind drawers, dialogs, the notifications panel and the
+  narrow-screen sidebar.
+- `--mono` — the monospace stack for literal values; never a second reading family.
+- `--green-soft`, `--amber-soft`, `--red-soft`, `--gray-soft` (with `--gray-ink`) — the
+  tinted fills paired with their state ink for badges, banners and marks.
 
 ### Semantic state survives every pass
 
@@ -69,6 +83,13 @@ operating system.
 - Use the shared type scale: 12px metadata, 13px labels and controls, 14px body,
   and the existing heading styles. Compact rail metadata and individual screen headings
   have existing exceptions; do not treat those as a new global scale.
+- 11px is a scoped exception for compact labels only: rail metadata and the brand mark,
+  counters and small pills (bell badge, pending count, timeline you-tag, checklist badge),
+  workflow field captions, catalog level tags, and the metrics chart tag
+  (`.metrics-att-tag` in the metrics stylesheet). Person-mark initials use 9–10px.
+  Never use 11px for reading text.
+- Tracking: headings may tighten to -.02em or -.01em. Positive tracking (.02em) exists only
+  on the initials of the brand mark and the auth mark.
 - Weights: 400, 500 and 600 only.
 - Headings must declare their weight. `h1` to `h4` inherit the browser's bold otherwise,
   which is a rung the ladder does not contain.
@@ -82,12 +103,34 @@ Three radii plus two exceptions: 8px for controls, 12px for shells and cards, 6p
 chips, 999px for pills used by badges and filters, and 50% for a person's mark. A circle
 means a person; an 8px square means a control. Two shapes for one concept is the defect.
 
+Implemented scoped exceptions; do not spread them to new surfaces:
+
+- 10px — the auth entry mark (and its logo image) and the auth notice
+  (`.auth-entry__mark`, `.auth-entry__notice`).
+- 11px — inner heads of nested cards, the outer 12px minus the 1px border: timeline
+  comment and comment-form heads (11px 11px 0 0) and the workflow card drag handle
+  (11px 0 0 11px).
+- 8px 8px 0 0 — the active Settings tab, top corners only.
+- 4px — the inline `.timeline-mention` highlight.
+- 2–3px — glyph-sized marks: the catalog tree search match (2px) and the metrics legend
+  line (2px) and swatch (3px).
+- 0 — deliberately square rows and edges, such as catalog items and the drawer error banner.
+
 ### One button contract
 
 Every button family — `btn`, `page-action`, the `users-*-action` set, and dialog buttons —
 resolves to the same metrics: 36px tall, 8px radius, 14px horizontal padding, 13px at
 weight 500. The small variant is 30px with 10px padding and 12px text. Do not add a fourth
 family; add a modifier to an existing one.
+
+Existing deviations, scoped to where they live; new buttons follow the contract:
+
+- `.btn` hover darkens through filter brightness (0.97, and 1.08 on `.btn.primary`)
+  instead of a hover token.
+- `.btn[disabled]` fades with opacity .5 rather than with ink alpha.
+- Auth form buttons are full width and 50px tall at 14px (`.auth-entry__form-panel .btn`).
+- Ticket detail overflow-menu items are 32px, left-aligned and borderless
+  (`.detail-overflow-menu .btn`).
 
 ## The checks that enforce this
 
@@ -158,7 +201,11 @@ Prefer earlier moves over later ones:
 ## References
 
 - `web/templates/partials/styles.html` — the shared inline stylesheet and the token block.
-- `web/templates/static/users.css` — the second stylesheet, folded onto the same tokens.
+- `web/templates/static/users.css` — the page-foundation stylesheet: Users, drawers,
+  categories, desks, the ticket queue and create screens. Loaded on those pages, not
+  globally, and folded onto the same tokens.
+- `web/templates/static/settings.css` — Settings tabs, forms and the save bar; loaded only
+  on Settings pages.
 - `web/templates/static/ticket_metrics.css` — the metrics surface.
 - Behavioral requirements and design decisions live in Engram records scoped to
   `project: "tkt"`; search them before assuming behavior.
