@@ -35,8 +35,11 @@ func testDSN(t *testing.T) string {
 // embedded migration has been applied to once per test process. Running the
 // whole migration chain (plus the Go steps and the backfill) for each of the
 // package's hundreds of tests dominated its run time under -race; newTestDB
-// copies this database instead. The template's pool is never closed, which is
-// what keeps the shared-cache memory database alive for the process.
+// copies this database instead. A shared-cache memory database lives only
+// while a connection to it is open, so one dedicated connection is held for
+// the life of the process.
+var templateConn *sql.Conn
+
 var migratedTemplateURI = sync.OnceValues(func() (string, error) {
 	const uri = "file:tkt-mvp-template?mode=memory&cache=shared"
 	s, err := openDSN(uri + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate")
@@ -46,6 +49,9 @@ var migratedTemplateURI = sync.OnceValues(func() (string, error) {
 	s.db.SetMaxOpenConns(1)
 	if err := s.Migrate(context.Background()); err != nil {
 		return "", fmt.Errorf("migrate template db: %w", err)
+	}
+	if templateConn, err = s.db.Conn(context.Background()); err != nil {
+		return "", fmt.Errorf("pin template db: %w", err)
 	}
 	return uri, nil
 })
@@ -558,6 +564,9 @@ func snapshotDB(t *testing.T, s *Store) string {
 		if typ == "table" {
 			tables = append(tables, name)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate sqlite_master: %v", err)
 	}
 	if err := rows.Close(); err != nil {
 		t.Fatalf("close sqlite_master rows: %v", err)
