@@ -1,7 +1,7 @@
 ---
 name: container-governance
 description: "Trigger: Dockerfile, docker-compose, container image, healthcheck, data volume, or image publishing work. Govern the container contract as a deliberate set and prove alignment with the machine check in internal/container."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "1.1"
@@ -78,7 +78,7 @@ The release workflow `.github/workflows/release-container.yml` builds once and p
 
 1. Change both sides of the contract in the same edit: the Dockerfile and every consumer the alignment table names.
 2. Run the machine check: `go test ./internal/container -count=1`.
-3. Run the closing gate: `go test ./... -race -count=1`.
+3. Run the closing gate: the race run of go-tests rule 14, with the flags `.github/workflows/quality.yml` uses (a serial run over every package needs its `-timeout`; Go's 10-minute default stops it first).
 4. Prove the change runs: `docker build`, then start a container against a throwaway named volume and wait for healthy before calling container work done.
 5. Report the exact commands and their results, including the build and smoke test.
 

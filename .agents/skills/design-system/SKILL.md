@@ -1,7 +1,7 @@
 ---
 name: design-system
 description: "Trigger: templates, CSS, layout, visual components, responsive behavior, accessibility, or visible HTMX interactions. Extend TKT's approved design patterns, theme tokens, and measured checks."
-license: MIT
+license: Apache-2.0
 metadata:
   author: "heohlee"
   version: "2.0"
@@ -52,6 +52,23 @@ Skip backend-only, documentation-only, and nonvisual tooling changes.
    on an isolated server, which is required even when lower-layer tests cover it. Read
    computed styles, font loading, actual-surface contrast, and overflow; a screenshot
    alone is not proof.
+
+## Keeping this skill current
+
+The references describe the UI as implemented; a change that alters the UI updates them
+in the same change.
+
+- Adding or changing a token, stylesheet, component, or visible interaction pattern:
+  record it in `./references/foundations.md` (tokens, type, shape, buttons, stylesheets)
+  or `./references/patterns.md` (what it is, its files, the rule to reuse it).
+- Knowingly deviating from a documented rule: add it as a scoped exception that names the
+  value and where it applies. A deviation without a documented exception is a defect:
+  fix it or document it.
+- Removing a pattern, token, class, or file: remove or correct its entry.
+- Checking drift: confirm every documented token, class, and file still exists in the
+  templates and stylesheets, and run the repository references check in
+  `internal/references` plus the golden stylesheet check in
+  `internal/adapters/http/golden_test.go`.
 
 ## Output Contract
 
