@@ -54,7 +54,8 @@ Iniciá sesión como root.
 3. **Mesas** y **Categorías**: una mesa es un equipo de agentes, las carpetas agrupan
    categorías, y una categoría agrupa pedidos que siguen un mismo flujo, cuyos pasos los envían a
    una mesa. Creá una mesa, después una categoría (en una carpeta si querés), abrí el flujo de la
-   categoría, agregá un paso y publicalo.
+   categoría, agregá un paso y guardalo: guardar publica la versión con la que corren los tickets
+   nuevos.
 4. **Usuarios**: creá las cuentas que trabajan en tickets, dales el rol **Agente** y sumalas a la
    mesa. Quien solo reporta problemas necesita el rol **Usuario** y ninguna mesa.
 5. **Configuración → Seguridad**: la longitud mínima de las contraseñas nuevas y los dos
@@ -65,12 +66,12 @@ Iniciá sesión como root.
    dirección de remitente. La **Dirección de TKT** se lee de Instancia;
    [Despliegue](deployment.md#la-url-base-pública) explica la dirección.
 
-Comprobá abriendo **Nuevo ticket**: la categoría publicada está en el selector.
+Comprobá abriendo **Nuevo ticket**: la categoría guardada está en el selector.
 
 ## 4. Crear un primer ticket
 
 Cerrá sesión, entrá como alguien con el rol **Usuario**, abrí **Nuevo ticket**, elegí la
-categoría publicada, escribí un título y una descripción, y enviá.
+categoría guardada, escribí un título y una descripción, y enviá.
 
 Comprobá que el ticket aparece en la lista de esa persona y que los miembros de la mesa lo ven en
 su cola a medida que el flujo lo asigna.

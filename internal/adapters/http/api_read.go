@@ -69,8 +69,10 @@ func (h *APIHandlers) listCategories(w http.ResponseWriter, r *http.Request) {
 	if !requireScope(w, r, domain.ScopeCatalogRead) {
 		return
 	}
-	// Published is not enough: the shared assessment also excludes workflows
-	// whose desks no longer have eligible staff. Never use availability alone.
+	// A saved current version and a workflow that can run now: saving IS
+	// publishing (S3), so there is no draft to consult, and the shared assessment
+	// also excludes a saved version whose desks lost their eligible staff. Never
+	// use availability alone.
 	summaries, err := h.reads.Workflows.ListRequesterSummaries(r.Context())
 	if err != nil {
 		writeErrorProblem(w, r, err)
@@ -90,16 +92,16 @@ func (h *APIHandlers) listCategories(w http.ResponseWriter, r *http.Request) {
 		if !runnable[c.ID] {
 			continue
 		}
-		published, err := h.reads.Versions.GetCurrentVersion(r.Context(), c.ID)
+		current, err := h.reads.Versions.GetCurrentVersion(r.Context(), c.ID)
 		if err != nil {
 			writeErrorProblem(w, r, err)
 			return
 		}
-		if published == nil {
+		if current == nil {
 			continue
 		}
 		item := apiCategory{ID: c.ID, Name: c.Name, FolderPath: append([]string{}, c.FolderPath...)}
-		for index, step := range published.Workflow {
+		for index, step := range current.Workflow {
 			if step.Type != domain.StepForm || step.Form == nil || step.Form.Actor != domain.FormActorRequester {
 				continue
 			}

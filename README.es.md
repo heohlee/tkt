@@ -46,9 +46,9 @@ Mediciones locales, no garantías de rendimiento.
 
 ## Capacidades
 
-- **Flujos por categoría.** Cada categoría ejecuta los pasos que diseñes: formularios de
-  solicitante y de agente, tareas manuales, asignación a una mesa, resolución y cierre, con
-  traza de auditoría.
+- **Flujos por categoría.** Cada categoría ejecuta los pasos que diseñes: pasos de persona para
+  el solicitante o el responsable, asignación a una mesa, y si el ticket termina resuelto, cerrado
+  o abierto, con traza de auditoría.
 - **Roles y mesas.** Cuatro roles (Usuario, Agente, Administrador, Root); la membresía de mesa
   decide quién trabaja cada cola.
 - **SLA sobre el horario laboral.** Objetivos por categoría en horas y días laborables; la
@@ -92,7 +92,7 @@ El servidor corre en primer plano en esa terminal.
 
 ### Primer inicio
 
-Creá la primera cuenta en `http://localhost:8080/setup`, que pasa a ser root, y publicá el flujo
+Creá la primera cuenta en `http://localhost:8080/setup`, que pasa a ser root, y guardá el flujo
 de una categoría para que la cola reciba su primer ticket.
 [Primeros pasos](docs-es/getting-started.md) tiene los detalles.
 

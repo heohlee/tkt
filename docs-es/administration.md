@@ -72,13 +72,13 @@ eliminar vacía. Un cambio rechazado conserva lo que escribiste y explica por qu
 confirmación y no se puede deshacer. **Requiere atención** muestra las categorías sin flujo
 publicado y las categorías cuyo flujo publicado no puede ejecutarse.
 
-**Mesas** tiene su propia pantalla: lista cada mesa con sus agentes, las categorías cuyo flujo
-publicado le envía tickets y sus tickets abiertos, y su panel crea, renombra y asigna miembros a
-una mesa. Los miembros de una mesa necesitan rol Agente o superior. No se puede eliminar una
-mesa que todavía usa un flujo o el historial de asignaciones.
+**Mesas** tiene su propia pantalla: lista cada mesa con sus agentes, las categorías cuyo flujo le
+envía tickets y sus tickets abiertos, y su panel crea, renombra y asigna miembros a una mesa. Los
+miembros de una mesa necesitan rol Agente o superior. No se puede eliminar una mesa que todavía
+usa un flujo o el historial de asignaciones.
 
-Quien reporta solo ve las carpetas que llevan a una categoría publicada. Una carpeta que solo
-contiene otra carpeta se saltea y se muestra la ruta completa.
+Quien reporta solo ve las carpetas que llevan a una categoría que acepta tickets. Una carpeta que
+solo contiene otra carpeta se saltea y se muestra la ruta completa.
 
 Al actualizar desde una versión con departamentos, cada categoría queda donde estaba: cada
 departamento pasa a ser una carpeta y cada mesa una carpeta dentro de ella, con la categoría
@@ -86,32 +86,48 @@ adentro. Las carpetas copiadas del departamento y la mesa **General** iniciales 
 quedaron vacías.
 
 Cada categoría tiene **Palabras clave para sugerencias** para el motor local y objetivos de
-**SLA** propios o de la instancia. Su flujo tiene que estar publicado para aceptar tickets.
+**SLA** propios o de la instancia. Acepta tickets cuando su flujo está guardado: guardar es lo que
+publica la versión con la que corren los tickets nuevos.
 
 ## Flujos de trabajo
 
-1. Abrí **Configurar flujo** en una categoría y agregá sus pasos.
-2. **Guardar** conserva el borrador; **Publicar** lo convierte en la versión con la que corren los
-   tickets nuevos.
-3. Creá un ticket en la categoría para confirmar que corre el paso publicado.
+1. Abrí **Configurar flujo** en una categoría y agregá sus pasos: **Enviar a una mesa** o
+   **Pedir a una persona**.
+2. Elegí qué pasa en **Cuando termina el flujo**: **Dejar abierto**, **Resolver el ticket** o
+   **Cerrar el ticket**.
+3. **Guardar versión N**. Guardar la publica: los tickets nuevos corren con ella y la página pasa
+   a decir **Guardado · la versión N está activa**.
+4. Creá un ticket en la categoría para confirmar que corre los pasos guardados.
 
-- Un borrador no cambia los tickets existentes: cada ticket conserva la versión con la que fue
-  creado.
-- Publicar valida la definición: al menos un paso, claves de campo únicas y como máximo un
-  cierre, que debe ser el último paso.
-- Publicar rechaza los flujos que nunca podrían mover un ticket, como una asignación Por menor
-  carga a una mesa sin agentes disponibles. Si solo falta que una persona asigne el ticket, se
-  muestra una advertencia y no un rechazo.
-- **Reutilizar un flujo** copia a la categoría actual un flujo publicado de otra categoría sin
-  publicarlo.
+- No hay borrador. Cada guardado crea una versión nueva, y cada ticket conserva la versión con la
+  que fue creado, así que una edición nunca cambia un ticket que ya está en curso.
+- Un guardado lleva la versión en la que se basó. Si otra persona guardó antes, tkt rechaza el
+  guardado, mantiene la edición en pantalla y muestra la versión actual en lugar de pisarla.
+- Todo hallazgo de validación impide guardar, y la barra de guardado los cuenta (**1 problema
+  impide guardar**). Cada hallazgo se muestra en el paso al que pertenece o, cuando no pertenece a
+  ninguno, como un flujo sin ningún paso, en la página: un paso de persona sin instrucciones ni
+  campos, un paso de mesa sin mesa, una mesa sin miembros activos, dos campos con la misma clave y
+  una selección única con menos de dos opciones.
+- Reordená arrastrando una tarjeta por su manija (⋮⋮), apretando Alt+Flecha arriba o
+  Alt+Flecha abajo sobre un paso enfocado, o con los botones **Mover el paso N arriba** y
+  **Mover el paso N abajo** de la tarjeta.
+- **Reutilizar un flujo** copia aquí los pasos de otra categoría y los guarda como una versión
+  nueva; reemplaza el flujo de esta categoría.
+- Editar sin guardar muestra **Cambios sin guardar**. **Descartar cambios** vuelve a la última
+  versión guardada, y salir de la página con cambios sin guardar pregunta **¿Salir sin guardar?**
+  con **Quedarme** y **Descartar cambios**.
+- El editor necesita JavaScript: edita toda la definición en la página y la guarda en una sola
+  solicitud.
 
 | Paso | Qué hace |
 | --- | --- |
-| **Enviar a una mesa** | Enruta el ticket a una mesa. Con **Autoasignación**, lo toman los miembros de la mesa. Con **Por menor carga**, tkt lo asigna al miembro activo con menos tickets abiertos. |
-| **Pedir información** | Pide al solicitante o al responsable un texto corto, un texto largo, una casilla o una opción de una lista, cada campo opcionalmente obligatorio. |
-| **Dar una tarea al agente** | Da instrucciones al responsable para ejecutarlas y marcarlas como hechas. |
-| **Marcar el ticket como resuelto** | Termina el flujo resolviéndolo. Se ejecuta solo. |
-| **Cerrar el ticket** | Termina el flujo cerrándolo. Se ejecuta solo. |
+| **Enviar a una mesa** | Enruta el ticket a una mesa. Con **Autoasignación**, cualquier miembro activo de la mesa lo toma desde su cola de disponibles. Con **Por menor carga**, tkt lo asigna al miembro activo con menos tickets abiertos. |
+| **Pedir a una persona** | Pide al **Solicitante** o al **Responsable** **Instrucciones** u opcionalmente campos de cuatro tipos: **Texto corto**, **Texto largo**, **Casilla** y **Selección única**. Cada campo es opcionalmente **Obligatorio**, y una selección única se responde desde sus **Opciones**, una por línea. Un paso con instrucciones y sin campos es una tarea: la persona la hace y la marca como completada. |
+
+Al actualizar a esta versión se eliminan los flujos existentes y sus ejecuciones en curso
+(migración 0049): cada categoría arranca sin flujo, así que configurá y guardá el suyo antes de
+que vuelva a aceptar tickets. Las entradas del historial escritas por las tareas manuales
+eliminadas conservan solo su título.
 
 ## Acuerdos de nivel de servicio
 

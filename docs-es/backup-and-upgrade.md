@@ -168,6 +168,12 @@ Las imágenes salen de las etiquetas de lanzamiento descritas en
 4. **Verificar.** Un ticket y las páginas de configuración se muestran bien después de iniciar
    sesión; para la salida de salud, ver [Despliegue](deployment.md#comprobar-que-corre).
 
+> [!WARNING]
+> La versión que incorpora el editor de flujos con un solo guardado elimina todos los flujos y sus
+> ejecuciones en curso (migración 0049). Cada categoría arranca sin flujo y no acepta tickets
+> hasta que su flujo esté configurado y guardado; [Administración](administration.md#flujos-de-trabajo)
+> describe el editor.
+
 ### Volver atrás
 
 No hay migraciones inversas, y una imagen vieja no puede correr contra una base que una versión más

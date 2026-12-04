@@ -63,6 +63,28 @@ func assertAPIProblem(t *testing.T, w *httptest.ResponseRecorder, kind apiProble
 	}
 }
 
+// assertAPIWorkflow compares the detail's workflow member with the exact JSON
+// the contract promises: every key and value must match and no member may
+// appear that the literal does not name. Both sides are compared decoded, so
+// key order is irrelevant but an extra or missing field is a failure.
+func assertAPIWorkflow(t *testing.T, detail map[string]any, want string) {
+	t.Helper()
+	raw, err := json.Marshal(detail["workflow"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, expected any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(want), &expected); err != nil {
+		t.Fatalf("expected workflow JSON %s: %v", want, err)
+	}
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("workflow = %s, want %s", raw, want)
+	}
+}
+
 // Domain counters have no aggregate store port. All individual key state is
 // read through APIAccessStore, not raw SQL.
 func (f *apiFixture) domainCounts(t *testing.T) [3]int64 {

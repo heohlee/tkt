@@ -41,8 +41,9 @@ Without JavaScript, folder links, catalog search, and the native category select
 Category suggestions, when the instance offers them, are a hint: up to three, never applied for
 you, and the catalog stays available.
 
-A category appears in the picker only after its workflow is published, so an empty picker means
-no category is published yet.
+A category appears in the picker only after its workflow is saved, so an empty picker means no
+category has a saved workflow yet. A saved workflow that cannot run yet shows its reason instead of
+letting you pick the category.
 
 ### Reply, hold and confirm
 
@@ -52,7 +53,7 @@ no category is published yet.
   the reply box. The **On hold** label next to the title jumps there. Your reply ends the hold.
 - When the team marks the ticket **Resolved**, the ticket asks **Is your issue solved?**. Choose
   **Yes, close ticket**, or **No, I still need help** to send it back. A rejected resolution
-  reopens the ticket as a manual ticket, so a workflow cannot close it behind your back.
+  reopens the ticket without a workflow, so a workflow cannot close it behind your back.
 - Resolved and closed tickets have no reply box.
 
 Your list uses the labels **Received**, **In progress**, **Resolved**, **Closed**, and
@@ -105,8 +106,30 @@ waits in the claimable list.
 
 ### Workflow steps
 
-A published workflow drives the ticket, and its steps are described in
+The ticket follows the workflow its category had when it was created, so editing a workflow
+never changes a ticket already in flight. The **Steps** card in the ticket's activity lists
+every step, how many are done and the one waiting now. The steps are described in
 [Administration](administration.md#workflows).
+
+**Send to a desk** gives the ticket to a desk. With **Claim**, any member of the desk takes it
+from **Available to claim**; with **Least loaded**, tkt assigns it to the member with the fewest
+open tickets.
+
+**Ask a person** waits for the requester or the assignee. Whoever it waits for sees the
+**Your turn** badge, or **Your desk** for a claim, and completes the step on that card:
+
+- The fields the step asks for appear there: short text, long text, a checkbox, or one choice
+  from a list. A required field cannot be left empty. Fill them and choose **Complete**.
+- A step with instructions and no fields is a task: read what to do, do it, and choose
+  **Complete**.
+- The answers stay on the ticket, under the step that asked them.
+
+Everyone else sees who the step waits for: **Waiting on <name>**, **Waiting on the requester**,
+and **Waiting on you** for the person who can act. A step that needs an agent on a ticket nobody
+holds says so instead of leaving the ticket stuck silently.
+
+When the last step is done, the workflow ends as its category was set to: the ticket stays open,
+is marked **Resolved**, or is **Closed**.
 
 ## Notifications and preferences
 
