@@ -7,9 +7,12 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+
+	msqlite "modernc.org/sqlite"
 )
 
 // Tests for Open, the migration runner, and the test-database helper
@@ -28,19 +31,65 @@ func testDSN(t *testing.T) string {
 	return "file:" + name + "?mode=memory&cache=shared&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
 }
 
-// newTestDB opens the shared-cache memory database, applies ALL embedded
-// migrations, and keeps a single connection pool (design: single-pool
-// semantics → no "no such table" flakes).
+// migratedTemplateURI names a shared-cache memory database that every
+// embedded migration has been applied to once per test process. Running the
+// whole migration chain (plus the Go steps and the backfill) for each of the
+// package's hundreds of tests dominated its run time under -race; newTestDB
+// copies this database instead. The template's pool is never closed, which is
+// what keeps the shared-cache memory database alive for the process.
+var migratedTemplateURI = sync.OnceValues(func() (string, error) {
+	const uri = "file:tkt-mvp-template?mode=memory&cache=shared"
+	s, err := openDSN(uri + "&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate")
+	if err != nil {
+		return "", fmt.Errorf("open template db: %w", err)
+	}
+	s.db.SetMaxOpenConns(1)
+	if err := s.Migrate(context.Background()); err != nil {
+		return "", fmt.Errorf("migrate template db: %w", err)
+	}
+	return uri, nil
+})
+
+// newTestDB opens the shared-cache memory database with a single connection
+// pool (design: single-pool semantics → no "no such table" flakes) and fills
+// it with a copy of the fully migrated template, so it is identical to a
+// database Migrate just built (TestNewTestDBMatchesFreshMigration).
 func newTestDB(t *testing.T) *Store {
 	t.Helper()
+	uri, err := migratedTemplateURI()
+	if err != nil {
+		t.Fatal(err)
+	}
 	s, err := openDSN(testDSN(t))
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
 	}
 	s.db.SetMaxOpenConns(1)
 	t.Cleanup(func() { s.db.Close() })
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate test db: %v", err)
+	conn, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("test db conn: %v", err)
+	}
+	defer conn.Close()
+	err = conn.Raw(func(driverConn any) error {
+		restorer, ok := driverConn.(interface {
+			NewRestore(string) (*msqlite.Backup, error)
+		})
+		if !ok {
+			return fmt.Errorf("driver connection %T cannot restore a backup", driverConn)
+		}
+		backup, err := restorer.NewRestore(uri)
+		if err != nil {
+			return err
+		}
+		if _, err := backup.Step(-1); err != nil {
+			backup.Finish()
+			return err
+		}
+		return backup.Finish()
+	})
+	if err != nil {
+		t.Fatalf("copy migrated template into test db: %v", err)
 	}
 	return s
 }
@@ -485,5 +534,84 @@ func TestStorePingClose(t *testing.T) {
 	// must fail — the composition root defer must not mask a released db.
 	if err := s.Ping(context.Background()); err == nil {
 		t.Fatal("Ping after Close must fail")
+	}
+}
+
+// snapshotDB renders what a migration leaves behind: every schema object's
+// SQL, the row count of every table, the applied migration versions and the
+// user_version, so two databases built differently can be compared.
+func snapshotDB(t *testing.T, s *Store) string {
+	t.Helper()
+	ctx := context.Background()
+	var b strings.Builder
+	rows, err := s.db.QueryContext(ctx, `SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master ORDER BY type, name`)
+	if err != nil {
+		t.Fatalf("read sqlite_master: %v", err)
+	}
+	var tables []string
+	for rows.Next() {
+		var typ, name, tbl, sqlText string
+		if err := rows.Scan(&typ, &name, &tbl, &sqlText); err != nil {
+			t.Fatalf("scan sqlite_master: %v", err)
+		}
+		fmt.Fprintf(&b, "%s %s %s %s\n", typ, name, tbl, sqlText)
+		if typ == "table" {
+			tables = append(tables, name)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("close sqlite_master rows: %v", err)
+	}
+	for _, table := range tables {
+		var n int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM "`+table+`"`).Scan(&n); err != nil {
+			t.Fatalf("count %s: %v", table, err)
+		}
+		fmt.Fprintf(&b, "rows %s %d\n", table, n)
+	}
+	var versions string
+	if err := s.db.QueryRowContext(ctx, `SELECT group_concat(version, ',') FROM (SELECT version FROM schema_migrations ORDER BY version)`).Scan(&versions); err != nil {
+		t.Fatalf("read schema_migrations: %v", err)
+	}
+	var userVersion int
+	if err := s.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&userVersion); err != nil {
+		t.Fatalf("read user_version: %v", err)
+	}
+	fmt.Fprintf(&b, "versions %s\nuser_version %d\n", versions, userVersion)
+	return b.String()
+}
+
+// newTestDB copies a template instead of migrating; the copy must be exactly
+// what running every migration on an empty database produces.
+func TestNewTestDBMatchesFreshMigration(t *testing.T) {
+	fresh, err := openDSN(testDSN(t))
+	if err != nil {
+		t.Fatalf("open fresh db: %v", err)
+	}
+	fresh.db.SetMaxOpenConns(1)
+	t.Cleanup(func() { fresh.db.Close() })
+	if err := fresh.Migrate(context.Background()); err != nil {
+		t.Fatalf("migrate fresh db: %v", err)
+	}
+
+	want := snapshotDB(t, fresh)
+	if got := snapshotDB(t, newTestDB(t)); got != want {
+		t.Errorf("newTestDB differs from a freshly migrated database\n--- newTestDB\n%s\n--- fresh\n%s", got, want)
+	}
+}
+
+// Copies of the template must stay independent of each other and of the
+// template: a write in one test database is invisible to the next one.
+func TestNewTestDBCopiesAreIsolated(t *testing.T) {
+	first := newTestDB(t)
+	seedCategory(t, first, "only in first")
+
+	second := newTestDB(t)
+	var n int
+	if err := second.db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM categories WHERE name = 'only in first'`).Scan(&n); err != nil {
+		t.Fatalf("count categories: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("second test db sees %d rows written to the first", n)
 	}
 }
