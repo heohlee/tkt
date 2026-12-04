@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 
 /**
  * Structural baseline helper — shared across every canonical screen.
@@ -65,10 +65,37 @@ export function collectObservability(page: Page): {
     if (msg.type() === "error") consoleErrors.push(msg.text());
   });
   page.on("pageerror", (err) => pageErrors.push(String(err)));
+  // When a new main-frame navigation replaces the document (a link, goto or
+  // reload issued before the previous page finished loading, or a request the
+  // page fires as the user follows a link), the browser cancels every request
+  // of the old document still in flight with net::ERR_ABORTED, and Playwright
+  // 1.65 reports them as failed. Such a request is not a failure when another
+  // main-frame navigation was issued after the document that sent it was
+  // committed. Any other failure, an ERR_ABORTED with no newer navigation
+  // included, is recorded.
+  let committed = 0; // request count at the latest main-frame commit
+  let issued = 0;
+  let lastNavigation: { request: Request; at: number } | undefined;
+  const documentOf = new WeakMap<Request, number>();
+  page.on("request", (req) => {
+    documentOf.set(req, committed);
+    issued += 1;
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+      lastNavigation = { request: req, at: issued };
+    }
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) committed = issued;
+  });
   page.on("requestfailed", (req) => {
     const url = req.url();
     if (!isLoopbackUrl(url)) return; // ignore external origins
     const failure = req.failure();
+    const superseded =
+      lastNavigation !== undefined &&
+      lastNavigation.request !== req &&
+      lastNavigation.at > (documentOf.get(req) ?? issued);
+    if (failure?.errorText === "net::ERR_ABORTED" && superseded) return;
     failedRequests.push(`${req.method()} ${url} :: ${failure?.errorText ?? "unknown"}`);
   });
   page.on("response", (resp) => {

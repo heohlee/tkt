@@ -626,7 +626,15 @@ test.describe("Categories", () => {
       "Words people use for this category. Comma separated; accents and capitals do not matter.",
     );
     await keywords.fill("impresora, tóner");
+    // The save is a fetch: wait for it to land before the reload below, or the
+    // reload cancels it in flight.
+    const saved = page.waitForResponse(
+      (r) =>
+        /^\/categories\/\d+\/edit$/.test(new URL(r.url()).pathname) &&
+        r.request().method() === "POST",
+    );
     await drawer.getByRole("button", { name: /save changes/i }).click();
+    expect((await saved).status()).toBe(200);
     await expect(page).toHaveURL(/\/categories/);
     await expect(catalogCategoryRow(page, name)).toHaveCount(1);
 
