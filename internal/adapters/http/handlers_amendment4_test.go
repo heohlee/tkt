@@ -17,9 +17,8 @@ func TestTicketCatalogDirectSelectionRejectsUnpublishedCategory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create unpublished category: %v", err)
 	}
-	if err := h.workflows.SaveDraft(t.Context(), *h.admin, unpublished.ID, simpleManualDef()); err != nil {
-		t.Fatalf("save draft: %v", err)
-	}
+	// Nothing is saved for this category: availability is a saved version (S3),
+	// so a category nobody saved is unpublished.
 
 	catalog := application.NewCatalogService(h.store.CatalogStore(), h.store.CategoryStore(), h.clock).WithFolders(h.store.FolderStore())
 	mux := http.NewServeMux()
@@ -48,49 +47,6 @@ func TestTicketCatalogDirectSelectionRejectsUnpublishedCategory(t *testing.T) {
 		t.Fatalf("published category missing from direct-selection response: %s", rec.Body.String())
 	}
 }
-
-func TestAmendment4_CurrentStepChecklistPreservesManualCompletionMarkup(t *testing.T) {
-	h := newHarness(t)
-	ticket, _ := pendingManualFixture(t, h, "Check the cable run")
-
-	rec := h.get(t, "/tickets/"+strconv.FormatInt(ticket.ID, 10), false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET ticket = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		`class="timeline-entry workflow-pending workflow-pending-action"`,
-		`<h3 id="workflow-steps-title">Steps</h3>`,
-		`<span class="workflow-checklist-count">0 of 1 done</span>`,
-		`role="progressbar" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"`,
-		`class="workflow-checklist-step is-current"`,
-		`<span class="workflow-checklist-name">Check the cable run</span>`,
-		`<label class="visually-hidden" for="solution">Solution (optional)</label>`,
-		`placeholder="Solution (optional)"`,
-		`action="/tickets/` + strconv.FormatInt(ticket.ID, 10) + `/workflow/steps/1/complete"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("current step checklist missing %q", want)
-		}
-	}
-	if strings.Contains(body, "<h2>Pending Actions</h2>") {
-		t.Error("the step checklist must not render a Pending Actions heading")
-	}
-	if strings.Contains(body, "Current task") {
-		t.Error("the single Current task card must be replaced by the checklist")
-	}
-	style := extractStyleBlock(t, body)
-	if !cssRuleDeclares(style, ".workflow-checklist-progress{", "height:3px") {
-		t.Error("the progress bar must stay the thin 3px track")
-	}
-	if !cssRuleDeclares(style, ".workflow-checklist-progress{", "background:var(--hover)") {
-		t.Error("the progress track must use the neutral hover token, not an accent state fill")
-	}
-	if !cssRuleDeclares(style, ".workflow-checklist-progress > span{", "background:var(--ink-soft)") {
-		t.Error("the progress fill must use the neutral ink-soft token")
-	}
-}
-
 func TestAmendment4_CurrentStepFormRetainsRequiredNativeControls(t *testing.T) {
 	h := newHarness(t)
 	category, err := h.categories.Create(t.Context(), "Current task form")
@@ -176,28 +132,5 @@ func TestAmendment4_FullPageHasNoTrailingWhitespace(t *testing.T) {
 				t.Fatalf("rendered output has %d trailing-whitespace lines: %s", len(violations), strings.Join(violations, ", "))
 			}
 		})
-	}
-}
-
-func TestAmendment4_BuilderRendersMasterDetail(t *testing.T) {
-	h := newHarness(t)
-	category, err := h.categories.Create(t.Context(), "Linear workflow")
-	if err != nil {
-		t.Fatalf("create category: %v", err)
-	}
-	path := "/categories/" + strconv.FormatInt(category.ID, 10) + "/workflow"
-	draft := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Inspect intake"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Resolve request"}},
-	}
-	rec := h.postForm(t, path, builderFieldForm("select_step", defToSteps(draft)...), false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("backend select_step action = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{`class="workflow-step-rail"`, `class="workflow-step-card"`, `class="workflow-editor-panel"`, "Inspect intake", "Resolve request", "Drag to reorder."} {
-		if !strings.Contains(body, want) {
-			t.Errorf("builder layout missing %q", want)
-		}
 	}
 }

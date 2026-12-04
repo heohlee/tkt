@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"refreshOnHistoryMiss":true}'>
-<title>Category workflow · Help desk</title>
+<title>Configure workflow · Help desk</title>
 
 <script src="/static/overlay.js?v=VERSION" defer></script>
 <link rel="stylesheet" href="/static/users.css?v=VERSION"><script src="/static/workflow.js?v=VERSION" defer></script><script src="/static/save-feedback.js?v=VERSION" defer></script><script src="/static/htmx.min.js?v=VERSION" defer></script><script src="/static/notifications.js?v=VERSION" defer></script><script src="/static/shell.js?v=VERSION" defer></script>
@@ -84,82 +84,368 @@
   <button class="save-feedback-dismiss" type="button" aria-label="Dismiss confirmation">Dismiss</button>
 </div>
 
-<div class="page-foundation category-workflow-page" hx-on::before-request="if(event.target.matches('.workflow-step-card-link')){var rail=this.querySelector('.workflow-step-rail');if(rail)this.dataset.workflowRailScrollTop=rail.scrollTop;this.dataset.workflowBuilderFocus='card'};if(event.target.matches('.workflow-step-menu-actions button'))this.dataset.workflowBuilderFocus='menu';if(event.target.matches('.workflow-add-options button')){this.dataset.workflowBuilderFocus='add'}" hx-on::after-swap="if(event.target.id==='workflow-builder'){var focusMode=this.dataset.workflowBuilderFocus,rail=this.querySelector('.workflow-step-rail');delete this.dataset.workflowBuilderFocus;if(focusMode==='card'&&rail){rail.scrollTop=Number(this.dataset.workflowRailScrollTop||0);delete this.dataset.workflowRailScrollTop};if(focusMode){var control=this.querySelector('.workflow-step-card.selected .workflow-step-card-link')||this.querySelector('.workflow-add-step summary,.workflow-add-step button');if(control){if(focusMode==='add')control.scrollIntoView({block:'nearest'});control.focus({preventScroll:true})}}}">
+<div class="page-foundation category-workflow-page">
   <header class="page-header">
-    <div>
-      <nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/categories">Catalog</a><span aria-hidden="true"> / </span><span></span></nav>
-      <h1 class="page-title">Category workflow</h1>
+    <div class="workflow-header-main">
+      <nav class="page-breadcrumb" aria-label="Breadcrumb"><a href="/categories">Catalog</a><span aria-hidden="true"> / </span><span>Laptop request</span></nav>
+      <h1 class="page-title">Configure workflow</h1>
+      <p class="workflow-page-meta"><span class="workflow-version-badge" data-workflow-version>Version 7</span><span data-workflow-saved-by>saved by Ana Ruiz, 10:00 · 06-08-2026</span><span class="workflow-dirty" data-workflow-dirty hidden><span class="workflow-dirty-dot" aria-hidden="true"></span>Unsaved changes</span></p>
     </div>
     <div class="page-actions">
-      <button class="page-action" type="submit" form="workflow-form" name="action" value="save">Save</button>
-      <button class="page-action page-action-primary" type="submit" form="workflow-form" name="action" value="publish">Publish</button>
+      <details class="workflow-reuse">
+        <summary class="btn">Reuse a workflow</summary>
+        <form class="workflow-reuse-body" method="post" action="/categories/1/workflow/clone">
+          <label for="clone-source">Copy the steps from another category</label>
+          <select id="clone-source" name="source_category_id" required>
+            <option value="">Choose a category</option>
+            <option value="2">Printer support</option>
+            <option value="3">Account access</option>
+          </select>
+          <p class="help">Copies its steps here and saves them as a new version. This workflow is replaced.</p>
+          <button class="btn" type="submit">Copy and save</button>
+        </form>
+      </details>
     </div>
   </header>
 
-<section id="workflow-builder" class="workflow-builder page-panel" aria-labelledby="workflow-builder-title" hx-on::before-swap="if(event.detail.xhr.status === 422 || event.detail.xhr.status === 409){event.detail.shouldSwap = true; event.detail.isError = false}">
-  <div class="workflow-builder-head">
-    <p>Select a step to configure it. Drag to reorder.</p>
-    <span class="htmx-indicator spinner" aria-hidden="true"></span>
-  </div>
-
-  <div class="workflow-version-bar">
-    <p class="workflow-live" role="status" aria-live="polite" data-workflow-live>Use Up and Down to change a step position.</p>
-  </div>
-  <form method="post" action="/categories/1/workflow" id="workflow-form" hx-post="/categories/1/workflow" hx-target="#workflow-builder" hx-swap="outerHTML" hx-sync="this:queue last" hx-indicator="#workflow-form" hx-on::before-request="this.setAttribute('aria-busy','true')" hx-on::after-request="this.removeAttribute('aria-busy')"><input type="hidden" name="selected_step_index" value="0">
-    <input type="hidden" name="draft_revision" value="0">
-    <input type="hidden" name="source_index" value=""><input type="hidden" name="target_index" value=""><button class="visually-hidden" type="submit" name="action" value="reorder" data-workflow-reorder aria-hidden="true" tabindex="-1" formaction="/categories/1/workflow" hx-post="/categories/1/workflow" hx-target="#workflow-builder" hx-swap="outerHTML" hx-include="closest form">Reorder</button>
-
-    <div class="workflow-builder-panels">
-      <div class="workflow-rail-wrap">
-        <div class="workflow-pane-label"><h2 id="workflow-builder-title">Workflow steps</h2></div>
-        <ol class="workflow-step-rail" aria-label="Workflow steps"><li class="empty compact">No steps yet. Add a step to begin configuration.</li><li class="workflow-add-step">
-<details class="workflow-add-popover"><summary class="btn ghost">+ Add step</summary><div class="workflow-add-options">
-  <button type="submit" name="action" value="add_step" formaction="/categories/1/workflow?add_step_type=manual_task" hx-post="/categories/1/workflow?add_step_type=manual_task" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">Give the agent a task</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/1/workflow?add_step_type=assign_to_desk" hx-post="/categories/1/workflow?add_step_type=assign_to_desk" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">Send to a desk</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/1/workflow?add_step_type=form" hx-post="/categories/1/workflow?add_step_type=form" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">Ask for information</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/1/workflow?add_step_type=resolve_ticket" hx-post="/categories/1/workflow?add_step_type=resolve_ticket" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">Mark the ticket resolved</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/1/workflow?add_step_type=close_ticket" hx-post="/categories/1/workflow?add_step_type=close_ticket" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">Close the ticket</button>
-</div></details>
-</li>
-        </ol>
-      </div>    </div>
+<section id="workflow-builder" class="workflow-builder" aria-label="Workflow steps">
+  <form method="post" action="/categories/1/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{&#34;chooseDesk&#34;:&#34;Choose a desk&#34;,&#34;noFields&#34;:&#34;Task with no fields&#34;,&#34;actorNames&#34;:{&#34;assignee&#34;:&#34;Assignee&#34;,&#34;requester&#34;:&#34;Requester&#34;},&#34;strategyNames&#34;:{&#34;claim&#34;:&#34;Claim&#34;,&#34;least_loaded&#34;:&#34;Least loaded&#34;},&#34;fieldCountOne&#34;:&#34;%s field&#34;,&#34;fieldCountOther&#34;:&#34;%s fields&#34;,&#34;requiredCountOne&#34;:&#34;1 required&#34;,&#34;requiredCountOther&#34;:&#34;%s required&#34;,&#34;fieldRequired&#34;:&#34;Required&#34;,&#34;fieldMustBeTicked&#34;:&#34;Must be ticked&#34;,&#34;fieldLabelIndex&#34;:&#34;Field %s label&#34;,&#34;fieldKindIndex&#34;:&#34;Field %s type&#34;,&#34;fieldRemoveIndex&#34;:&#34;Remove field %s&#34;,&#34;moveUpIndex&#34;:&#34;Move step %s up&#34;,&#34;moveDownIndex&#34;:&#34;Move step %s down&#34;,&#34;removeStepIndex&#34;:&#34;Remove step %s&#34;,&#34;liveAdded&#34;:&#34;Step added.&#34;,&#34;liveRemoved&#34;:&#34;Step removed.&#34;,&#34;liveMoved&#34;:&#34;Step moved to position %s.&#34;,&#34;liveFieldAdded&#34;:&#34;Field added.&#34;,&#34;liveFieldRemoved&#34;:&#34;Field removed.&#34;,&#34;saved&#34;:&#34;Saved · version %s is live&#34;,&#34;dirty&#34;:&#34;Unsaved changes · saving creates version %s&#34;,&#34;blockedOne&#34;:&#34;1 problem blocks saving&#34;,&#34;blockedOther&#34;:&#34;%s problems block saving&#34;}" data-workflow-version="7" data-workflow-issues="0" data-workflow-page-issues="0">
+    <input type="hidden" name="definition" value="[{&#34;type&#34;:&#34;assign_to_desk&#34;,&#34;assign_to_desk&#34;:{&#34;desk_id&#34;:1,&#34;strategy&#34;:&#34;least_loaded&#34;}},{&#34;type&#34;:&#34;form&#34;,&#34;form&#34;:{&#34;actor&#34;:&#34;assignee&#34;,&#34;instructions&#34;:&#34;Verify connectivity&#34;,&#34;fields&#34;:null}},{&#34;type&#34;:&#34;form&#34;,&#34;form&#34;:{&#34;actor&#34;:&#34;requester&#34;,&#34;instructions&#34;:&#34;Describe what you need&#34;,&#34;fields&#34;:[{&#34;key&#34;:&#34;laptop&#34;,&#34;label&#34;:&#34;Laptop model&#34;,&#34;kind&#34;:&#34;short_text&#34;,&#34;required&#34;:true},{&#34;key&#34;:&#34;notes&#34;,&#34;label&#34;:&#34;What they need it for&#34;,&#34;kind&#34;:&#34;long_text&#34;,&#34;required&#34;:true},{&#34;key&#34;:&#34;dock&#34;,&#34;label&#34;:&#34;Needs a dock&#34;,&#34;kind&#34;:&#34;checkbox&#34;,&#34;required&#34;:false}]}}]" data-workflow-definition>
+    <input type="hidden" name="expected_version" value="7">
+    <ol class="workflow-step-list" aria-label="Workflow steps" data-workflow-steps>
+<li class="workflow-step-card is-open" id="workflow-step-1" data-workflow-card data-step-type="assign_to_desk">
+      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <div class="workflow-card-head">
+        <span class="workflow-step-position" data-workflow-position>1</span>
+        <button class="workflow-card-toggle" type="button" aria-expanded="true" aria-controls="workflow-step-1-body" data-workflow-toggle>
+          <span class="workflow-step-titles">
+            <span class="workflow-step-name">Send to a desk</span>
+            <span class="workflow-step-summary" data-workflow-summary>Support · Least loaded</span>
+          </span>
+          <svg class="workflow-card-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="workflow-card-tools">
+          <button class="workflow-icon" type="button" data-workflow-move="up" aria-label="Move step 1 up" disabled>↑</button>
+          <button class="workflow-icon" type="button" data-workflow-move="down" aria-label="Move step 1 down">↓</button>
+          <button class="workflow-icon workflow-icon-danger" type="button" data-workflow-remove aria-label="Remove step 1">✕</button>
+        </span>
+      </div>
+      <div class="workflow-card-body" id="workflow-step-1-body" data-workflow-body>
+        <div class="workflow-card-row">
+          <div class="field">
+            <label for="workflow-step-1-desk">Desk</label>
+            <select class="workflow-select" id="workflow-step-1-desk" data-workflow-desk>
+              <option value="">Choose a desk</option>
+              <option value="1" selected>Support</option>
+            </select>
+            <p class="help">Only a desk with active members can take the ticket.</p>
+          </div>
+          <fieldset class="workflow-seg-fieldset">
+            <legend>Who takes it</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-1-strategy" value="claim" data-workflow-strategy> Claim</label>
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-1-strategy" value="least_loaded" data-workflow-strategy checked> Least loaded</label>
+            </div>
+            <p class="help">Claim lets anyone in the desk take the ticket; least loaded picks the member with the fewest open tickets.</p>
+          </fieldset>
+        </div>
+      </div>
+    </li>
+<li class="workflow-step-card" id="workflow-step-2" data-workflow-card data-step-type="form">
+      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <div class="workflow-card-head">
+        <span class="workflow-step-position" data-workflow-position>2</span>
+        <button class="workflow-card-toggle" type="button" aria-expanded="false" aria-controls="workflow-step-2-body" data-workflow-toggle>
+          <span class="workflow-step-titles">
+            <span class="workflow-step-name">Ask a person</span>
+            <span class="workflow-step-summary" data-workflow-summary>Assignee · Verify connectivity</span>
+          </span>
+          <svg class="workflow-card-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="workflow-card-tools">
+          <button class="workflow-icon" type="button" data-workflow-move="up" aria-label="Move step 2 up">↑</button>
+          <button class="workflow-icon" type="button" data-workflow-move="down" aria-label="Move step 2 down">↓</button>
+          <button class="workflow-icon workflow-icon-danger" type="button" data-workflow-remove aria-label="Remove step 2">✕</button>
+        </span>
+      </div>
+      <div class="workflow-card-body" id="workflow-step-2-body" data-workflow-body hidden>
+        <div class="workflow-card-row">
+          <fieldset class="workflow-seg-fieldset">
+            <legend>Who answers</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-2-actor" value="requester" data-workflow-actor> Requester</label>
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-2-actor" value="assignee" data-workflow-actor checked> Assignee</label>
+            </div>
+            <p class="help">The ticket waits until this person answers.</p>
+          </fieldset>
+          <div class="field">
+            <label for="workflow-step-2-instructions">Instructions</label>
+            <textarea class="workflow-textarea" id="workflow-step-2-instructions" rows="2" data-workflow-instructions placeholder="What should this person do?">Verify connectivity</textarea>
+          </div>
+        </div>
+        <div class="workflow-fields-head">
+          <h3 class="workflow-fields-title">Fields</h3>
+          <p class="help">A step with no fields is a task: the person just marks it done.</p>
+        </div>
+        <ul class="workflow-field-list" data-workflow-fields>
+        </ul>
+        <button class="btn small" type="button" data-workflow-add-field>&#43; Add field</button>
+      </div>
+    </li>
+<li class="workflow-step-card" id="workflow-step-3" data-workflow-card data-step-type="form">
+      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <div class="workflow-card-head">
+        <span class="workflow-step-position" data-workflow-position>3</span>
+        <button class="workflow-card-toggle" type="button" aria-expanded="false" aria-controls="workflow-step-3-body" data-workflow-toggle>
+          <span class="workflow-step-titles">
+            <span class="workflow-step-name">Ask a person</span>
+            <span class="workflow-step-summary" data-workflow-summary>Requester · 3 fields, 2 required</span>
+          </span>
+          <svg class="workflow-card-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="workflow-card-tools">
+          <button class="workflow-icon" type="button" data-workflow-move="up" aria-label="Move step 3 up">↑</button>
+          <button class="workflow-icon" type="button" data-workflow-move="down" aria-label="Move step 3 down" disabled>↓</button>
+          <button class="workflow-icon workflow-icon-danger" type="button" data-workflow-remove aria-label="Remove step 3">✕</button>
+        </span>
+      </div>
+      <div class="workflow-card-body" id="workflow-step-3-body" data-workflow-body hidden>
+        <div class="workflow-card-row">
+          <fieldset class="workflow-seg-fieldset">
+            <legend>Who answers</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-3-actor" value="requester" data-workflow-actor checked> Requester</label>
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-3-actor" value="assignee" data-workflow-actor> Assignee</label>
+            </div>
+            <p class="help">The ticket waits until this person answers.</p>
+          </fieldset>
+          <div class="field">
+            <label for="workflow-step-3-instructions">Instructions</label>
+            <textarea class="workflow-textarea" id="workflow-step-3-instructions" rows="2" data-workflow-instructions placeholder="What should this person do?">Describe what you need</textarea>
+          </div>
+        </div>
+        <div class="workflow-fields-head">
+          <h3 class="workflow-fields-title">Fields</h3>
+          <p class="help">A step with no fields is a task: the person just marks it done.</p>
+        </div>
+        <ul class="workflow-field-list" data-workflow-fields>
+          <li class="workflow-field-row" data-workflow-field data-field-key="laptop">
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-3-field-1-label" data-workflow-field-label-caption>Field 1 label</label>
+              <input id="workflow-step-3-field-1-label" type="text" value="Laptop model" data-workflow-field-label autocomplete="off">
+            </div>
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-3-field-1-kind" data-workflow-field-kind-caption>Field 1 type</label>
+              <select id="workflow-step-3-field-1-kind" data-workflow-field-kind>
+                <option value="short_text" selected>Short text</option>
+                <option value="long_text">Long text</option>
+                <option value="checkbox">Checkbox</option>
+                <option value="single_select">Single select</option>
+              </select>
+            </div>
+            <label class="workflow-field-required"><input type="checkbox" data-workflow-field-required checked> <span data-workflow-field-required-label>Required</span></label>
+            <button class="workflow-icon" type="button" data-workflow-field-remove aria-label="Remove field 1">✕</button>
+            <div class="workflow-field-options" data-workflow-field-options hidden>
+              <label class="visually-hidden" for="workflow-step-3-field-1-options" data-workflow-field-options-caption>Options</label>
+              <textarea id="workflow-step-3-field-1-options" rows="2" data-workflow-field-options-input></textarea>
+              <p class="help">One option per line.</p>
+            </div>
+          </li>
+          <li class="workflow-field-row" data-workflow-field data-field-key="notes">
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-3-field-2-label" data-workflow-field-label-caption>Field 2 label</label>
+              <input id="workflow-step-3-field-2-label" type="text" value="What they need it for" data-workflow-field-label autocomplete="off">
+            </div>
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-3-field-2-kind" data-workflow-field-kind-caption>Field 2 type</label>
+              <select id="workflow-step-3-field-2-kind" data-workflow-field-kind>
+                <option value="short_text">Short text</option>
+                <option value="long_text" selected>Long text</option>
+                <option value="checkbox">Checkbox</option>
+                <option value="single_select">Single select</option>
+              </select>
+            </div>
+            <label class="workflow-field-required"><input type="checkbox" data-workflow-field-required checked> <span data-workflow-field-required-label>Required</span></label>
+            <button class="workflow-icon" type="button" data-workflow-field-remove aria-label="Remove field 2">✕</button>
+            <div class="workflow-field-options" data-workflow-field-options hidden>
+              <label class="visually-hidden" for="workflow-step-3-field-2-options" data-workflow-field-options-caption>Options</label>
+              <textarea id="workflow-step-3-field-2-options" rows="2" data-workflow-field-options-input></textarea>
+              <p class="help">One option per line.</p>
+            </div>
+          </li>
+          <li class="workflow-field-row" data-workflow-field data-field-key="dock">
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-3-field-3-label" data-workflow-field-label-caption>Field 3 label</label>
+              <input id="workflow-step-3-field-3-label" type="text" value="Needs a dock" data-workflow-field-label autocomplete="off">
+            </div>
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-3-field-3-kind" data-workflow-field-kind-caption>Field 3 type</label>
+              <select id="workflow-step-3-field-3-kind" data-workflow-field-kind>
+                <option value="short_text">Short text</option>
+                <option value="long_text">Long text</option>
+                <option value="checkbox" selected>Checkbox</option>
+                <option value="single_select">Single select</option>
+              </select>
+            </div>
+            <label class="workflow-field-required"><input type="checkbox" data-workflow-field-required> <span data-workflow-field-required-label>Must be ticked</span></label>
+            <button class="workflow-icon" type="button" data-workflow-field-remove aria-label="Remove field 3">✕</button>
+            <div class="workflow-field-options" data-workflow-field-options hidden>
+              <label class="visually-hidden" for="workflow-step-3-field-3-options" data-workflow-field-options-caption>Options</label>
+              <textarea id="workflow-step-3-field-3-options" rows="2" data-workflow-field-options-input></textarea>
+              <p class="help">One option per line.</p>
+            </div>
+          </li>
+        </ul>
+        <button class="btn small" type="button" data-workflow-add-field>&#43; Add field</button>
+      </div>
+    </li>
+    </ol>
+    <p class="workflow-empty" data-workflow-empty hidden>No steps yet. Add a step to begin.</p>
+    <div class="workflow-add">
+      <span class="workflow-add-label">Add step</span>
+      <div class="workflow-add-actions">
+        <button class="btn" type="button" data-workflow-add="assign_to_desk">Send to a desk</button>
+        <button class="btn" type="button" data-workflow-add="form">Ask a person</button>
+      </div>
+    </div>
+    <section class="workflow-finish" aria-labelledby="workflow-finish-title">
+      <div class="workflow-finish-head">
+        <span class="workflow-finish-mark" aria-hidden="true">→</span>
+        <div class="workflow-finish-titles">
+          <h2 class="workflow-finish-title" id="workflow-finish-title">When the workflow ends</h2>
+          <p class="help">Applied once the last step is done. A workflow setting, not a step.</p>
+        </div>
+      </div>
+      <fieldset class="workflow-seg-fieldset">
+        <legend class="visually-hidden">When the workflow ends</legend>
+        <div class="workflow-seg">
+          <label class="workflow-seg-option"><input type="radio" name="on_finish" value="leave_open"> Leave open</label>
+          <label class="workflow-seg-option"><input type="radio" name="on_finish" value="resolve" checked> Resolve the ticket</label>
+          <label class="workflow-seg-option"><input type="radio" name="on_finish" value="close"> Close the ticket</label>
+        </div>
+      </fieldset>
+    </section>
+    <div class="workflow-save-bar" data-workflow-save-bar>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>Saved · version 7 is live</span></p>
+      <div class="workflow-save-actions">
+        <button class="btn" type="button" data-workflow-discard>Discard changes</button>
+        <button class="btn primary" type="submit" data-workflow-save>Save version 8</button>
+      </div>
+    </div>
+    <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
   </form>
-    <dialog id="workflow-remove-step-dialog" data-workflow-remove-dialog aria-labelledby="workflow-remove-step-title" aria-describedby="workflow-remove-step-copy">
-      <h2 id="workflow-remove-step-title">Remove this step?</h2>
-      <p id="workflow-remove-step-copy">The step and its fields will be removed from the workflow.</p>
-      <div>
-        <button type="button" data-workflow-remove-cancel>Cancel</button>
-        <button type="button" data-workflow-remove-confirm>Remove step</button>
+  <template id="workflow-blank-assign"><li class="workflow-step-card is-open" id="workflow-step-__uid__" data-workflow-card data-step-type="assign_to_desk">
+      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <div class="workflow-card-head">
+        <span class="workflow-step-position" data-workflow-position>1</span>
+        <button class="workflow-card-toggle" type="button" aria-expanded="true" aria-controls="workflow-step-__uid__-body" data-workflow-toggle>
+          <span class="workflow-step-titles">
+            <span class="workflow-step-name">Send to a desk</span>
+            <span class="workflow-step-summary" data-workflow-summary>Choose a desk</span>
+          </span>
+          <svg class="workflow-card-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="workflow-card-tools">
+          <button class="workflow-icon" type="button" data-workflow-move="up" aria-label="Move step 1 up" disabled>↑</button>
+          <button class="workflow-icon" type="button" data-workflow-move="down" aria-label="Move step 1 down" disabled>↓</button>
+          <button class="workflow-icon workflow-icon-danger" type="button" data-workflow-remove aria-label="Remove step 1">✕</button>
+        </span>
       </div>
-    </dialog>
-    <dialog id="workflow-remove-field-dialog" data-workflow-remove-dialog aria-labelledby="workflow-remove-field-title" aria-describedby="workflow-remove-field-copy">
-      <h2 id="workflow-remove-field-title">Remove this field?</h2>
-      <p id="workflow-remove-field-copy">The field will be removed from this step.</p>
-      <div>
-        <button type="button" data-workflow-remove-cancel>Cancel</button>
-        <button type="button" data-workflow-remove-confirm>Remove field</button>
+      <div class="workflow-card-body" id="workflow-step-__uid__-body" data-workflow-body>
+        <div class="workflow-card-row">
+          <div class="field">
+            <label for="workflow-step-__uid__-desk">Desk</label>
+            <select class="workflow-select" id="workflow-step-__uid__-desk" data-workflow-desk>
+              <option value="">Choose a desk</option>
+              <option value="1">Support</option>
+            </select>
+            <p class="help">Only a desk with active members can take the ticket.</p>
+          </div>
+          <fieldset class="workflow-seg-fieldset">
+            <legend>Who takes it</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-__uid__-strategy" value="claim" data-workflow-strategy checked> Claim</label>
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-__uid__-strategy" value="least_loaded" data-workflow-strategy> Least loaded</label>
+            </div>
+            <p class="help">Claim lets anyone in the desk take the ticket; least loaded picks the member with the fewest open tickets.</p>
+          </fieldset>
+        </div>
       </div>
-    </dialog>
+    </li></template>
+  <template id="workflow-blank-form"><li class="workflow-step-card is-open" id="workflow-step-__uid__" data-workflow-card data-step-type="form">
+      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <div class="workflow-card-head">
+        <span class="workflow-step-position" data-workflow-position>1</span>
+        <button class="workflow-card-toggle" type="button" aria-expanded="true" aria-controls="workflow-step-__uid__-body" data-workflow-toggle>
+          <span class="workflow-step-titles">
+            <span class="workflow-step-name">Ask a person</span>
+            <span class="workflow-step-summary" data-workflow-summary>Requester · Task with no fields</span>
+          </span>
+          <svg class="workflow-card-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="workflow-card-tools">
+          <button class="workflow-icon" type="button" data-workflow-move="up" aria-label="Move step 1 up" disabled>↑</button>
+          <button class="workflow-icon" type="button" data-workflow-move="down" aria-label="Move step 1 down" disabled>↓</button>
+          <button class="workflow-icon workflow-icon-danger" type="button" data-workflow-remove aria-label="Remove step 1">✕</button>
+        </span>
+      </div>
+      <div class="workflow-card-body" id="workflow-step-__uid__-body" data-workflow-body>
+        <div class="workflow-card-row">
+          <fieldset class="workflow-seg-fieldset">
+            <legend>Who answers</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-__uid__-actor" value="requester" data-workflow-actor checked> Requester</label>
+              <label class="workflow-seg-option"><input type="radio" name="workflow-step-__uid__-actor" value="assignee" data-workflow-actor> Assignee</label>
+            </div>
+            <p class="help">The ticket waits until this person answers.</p>
+          </fieldset>
+          <div class="field">
+            <label for="workflow-step-__uid__-instructions">Instructions</label>
+            <textarea class="workflow-textarea" id="workflow-step-__uid__-instructions" rows="2" data-workflow-instructions placeholder="What should this person do?"></textarea>
+          </div>
+        </div>
+        <div class="workflow-fields-head">
+          <h3 class="workflow-fields-title">Fields</h3>
+          <p class="help">A step with no fields is a task: the person just marks it done.</p>
+        </div>
+        <ul class="workflow-field-list" data-workflow-fields>
+        </ul>
+        <button class="btn small" type="button" data-workflow-add-field>&#43; Add field</button>
+      </div>
+    </li></template>
+  <template id="workflow-blank-field">          <li class="workflow-field-row" data-workflow-field data-field-key="">
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-__uid__-field-__index__-label" data-workflow-field-label-caption>Field __index__ label</label>
+              <input id="workflow-step-__uid__-field-__index__-label" type="text" value="" data-workflow-field-label autocomplete="off">
+            </div>
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="workflow-step-__uid__-field-__index__-kind" data-workflow-field-kind-caption>Field __index__ type</label>
+              <select id="workflow-step-__uid__-field-__index__-kind" data-workflow-field-kind>
+                <option value="short_text" selected>Short text</option>
+                <option value="long_text">Long text</option>
+                <option value="checkbox">Checkbox</option>
+                <option value="single_select">Single select</option>
+              </select>
+            </div>
+            <label class="workflow-field-required"><input type="checkbox" data-workflow-field-required> <span data-workflow-field-required-label>Required</span></label>
+            <button class="workflow-icon" type="button" data-workflow-field-remove aria-label="Remove field __index__">✕</button>
+            <div class="workflow-field-options" data-workflow-field-options hidden>
+              <label class="visually-hidden" for="workflow-step-__uid__-field-__index__-options" data-workflow-field-options-caption>Options</label>
+              <textarea id="workflow-step-__uid__-field-__index__-options" rows="2" data-workflow-field-options-input></textarea>
+              <p class="help">One option per line.</p>
+            </div>
+          </li></template>
 </section>
 
-      <dialog id="workflow-dirty-dialog" aria-labelledby="workflow-dirty-dialog-title" aria-describedby="workflow-dirty-dialog-copy">
-        <h2 id="workflow-dirty-dialog-title">Save your workflow changes?</h2>
-        <p id="workflow-dirty-dialog-copy">This structural action needs a decision about your unsaved workflow edits.</p>
-        <div>
-          <button type="button" data-workflow-save-continue>Save and continue</button>
-          <button type="button" data-workflow-discard-continue>Discard and continue</button>
-          <button type="button" data-workflow-cancel>Cancel</button>
-        </div>
-      </dialog>
-      <dialog id="workflow-leave-dialog" aria-labelledby="workflow-leave-dialog-title" aria-describedby="workflow-leave-dialog-copy">
-        <h2 id="workflow-leave-dialog-title">Leave without saving?</h2>
-        <p id="workflow-leave-dialog-copy">Your workflow edits have not been saved yet.</p>
-        <div>
-          <button type="button" data-workflow-leave-stay>Stay</button>
-          <button type="button" data-workflow-leave-discard>Discard changes</button>
-        </div>
-      </dialog>
+  <dialog id="workflow-leave-dialog" aria-labelledby="workflow-leave-dialog-title" aria-describedby="workflow-leave-dialog-copy">
+    <h2 id="workflow-leave-dialog-title">Leave without saving?</h2>
+    <p id="workflow-leave-dialog-copy">Your workflow edits have not been saved yet.</p>
+    <div>
+      <button type="button" data-workflow-leave-stay>Stay</button>
+      <button type="button" data-workflow-leave-discard>Discard changes</button>
     </div>
+  </dialog>
+</div>
 </main>
     <nav class="tabbar" aria-label="Sections">
       <a class="tabbar-item" href="/tickets">

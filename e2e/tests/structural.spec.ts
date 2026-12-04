@@ -174,7 +174,7 @@ function authenticatedScreens(deps: {
     {
       label: `/categories/{id}/workflow`,
       path: () => Promise.resolve(deps.workflowHref),
-      heading: (p) => p.locator("h1").filter({ hasText: /category workflow/i }),
+      heading: (p) => p.locator("h1").filter({ hasText: /configure workflow/i }),
       control: (p) => p.locator("#workflow-builder"),
     },
     {

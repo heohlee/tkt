@@ -23,6 +23,13 @@ import { startServer, stopServer } from "../server-lifecycle.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
 import { applyAssignee, pickerButton } from "./helpers/ticket.js";
 import {
+  addWorkflowStep,
+  openWorkflowBuilder,
+  saveWorkflow,
+  setStepInstructions,
+  workflowCards,
+} from "./helpers/workflow.js";
+import {
   assertNoHorizontalOverflow,
   assertNothingClipped,
   collectObservability,
@@ -291,49 +298,34 @@ test.describe("The bell's polling never drives the page behind it", () => {
     await stopServer();
   });
 
-  test("a poll during a workflow save keeps the builder's next step", async ({ page }) => {
+  test("a poll while the builder has unsaved cards changes nothing", async ({ page }) => {
     test.setTimeout(60000);
     await page.setViewportSize({ width: 1280, height: 800 });
     await loginAs(page, seededCredentials.email, seededCredentials.password);
     const categoryId = await createCategoryViaUi(page, `Bell builder ${uniq}`);
-    await page.goto(base() + `/categories/${categoryId}/workflow`);
-    await expect(page.locator("#workflow-builder")).toBeVisible();
-    const addSummary = page.locator(".workflow-add-step summary").first();
-    const option = (label: RegExp) =>
-      page.locator(".workflow-add-options button").filter({ hasText: label }).first();
-    await addSummary.click();
-    await option(/^give the agent a task/i).click();
-    await page.getByLabel(/instructions/i).fill("Provision the account");
+    await openWorkflowBuilder(page, categoryId);
+    const card = await addWorkflowStep(page, "form");
+    await setStepInstructions(page, card, "Provision the account");
+    const instructions = card.locator("[data-workflow-instructions]");
+    await expect(instructions).toHaveValue("Provision the account");
 
-    // Hold the save on the wire, poll the bell meanwhile, then let it land.
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let entered: () => void = () => undefined;
-    const saveEntered = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    await page.route(`**/categories/${categoryId}/workflow`, async (route) => {
-      const request = route.request();
-      if (request.method() === "POST" && (request.postData() ?? "").includes("action=save")) {
-        entered();
-        await held;
-      }
-      await route.continue();
-    });
-    await page.locator('.page-actions button[name="action"][value="save"]').click();
-    await saveEntered;
+    // The bell's htmx poll bubbles through the document on every page: it must
+    // not open the leave dialog, drop a card, or move focus out of the field
+    // the operator is editing.
     await refreshBell(page);
-    release();
-    await expect(page.locator("#save-feedback .save-feedback-message")).toHaveText("Saved");
+    await expect(instructions).toHaveValue("Provision the account");
+    await expect(page.locator("#workflow-leave-dialog")).not.toBeVisible();
+    await expect(page.locator("[data-workflow-dirty]")).toBeVisible();
+    await expect(workflowCards(page)).toHaveCount(1);
 
-    await addSummary.click();
-    await option(/^mark the ticket resolved/i).click();
-    await expect(page.locator("#workflow-dirty-dialog")).not.toBeVisible();
-    await expect(
-      page.locator(".workflow-step-card").last().locator(".workflow-step-actor"),
-    ).toHaveText("Automatic");
+    // A second card after the poll is added and saved like the first: the poll
+    // never held the editor behind a dialog.
+    const second = await addWorkflowStep(page, "form");
+    await setStepInstructions(page, second, "Confirm the account works");
+    await expect(page.locator("#workflow-leave-dialog")).not.toBeVisible();
+    await saveWorkflow(page);
+    await expect(workflowCards(page)).toHaveCount(2);
+    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
   });
 
   test("a poll keeps focus where it is in the users drawer", async ({ page }) => {

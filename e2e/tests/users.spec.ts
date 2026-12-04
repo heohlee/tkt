@@ -38,6 +38,13 @@ import {
 } from "./helpers/pending.js";
 import { applyAssignee, currentAssignee, pickerButton } from "./helpers/ticket.js";
 import {
+  addWorkflowStep,
+  openWorkflowBuilder,
+  saveWorkflow,
+  setStepDesk,
+  setStepStrategy,
+} from "./helpers/workflow.js";
+import {
   catalogNode,
   catalogRowMenu,
   createCategoryViaUi,
@@ -542,58 +549,21 @@ test.describe("Users", () => {
     ).toBeVisible();
   }
 
+  // A workflow whose only step routes the ticket to the desk, least loaded. The
+  // builder edits the whole definition in place and saves it in ONE native POST
+  // (S8): adding the step is local, and Save creates version 1.
   async function configureLeastLoadedWorkflow(
     page: import("@playwright/test").Page,
     categoryId: string,
     deskName: string,
   ): Promise<void> {
-    await page.goto(base() + `/categories/${categoryId}/workflow`);
-    await expect(page.locator("#workflow-builder")).toBeVisible({ timeout: 10_000 });
-    const cards = page.locator(".workflow-step-card");
-    const before = await cards.count();
-    const addSummary = page.locator(".workflow-add-step summary").first();
-    await addSummary.click();
-    const addBtn = page
-      .locator(".workflow-add-options button")
-      .filter({ hasText: "Send to a desk" })
-      .first();
-    await expect(addBtn).toBeVisible();
-    await assertHtmxSwap(
-      page,
-      async () => {
-        await addBtn.click();
-      },
-      {
-        endpoint: (url) =>
-          new URL(url).pathname === `/categories/${categoryId}/workflow` &&
-          new URL(url).searchParams.get("add_step_type") === "assign_to_desk",
-        method: "POST",
-        expectedStatus: 200,
-        hxTarget: "#workflow-builder",
-      },
-    );
-    await expect(cards).toHaveCount(before + 1);
-    const deskSelect = page.getByLabel(/^desk$/i);
-    await expect(deskSelect).toBeVisible();
-    await expect(deskSelect.locator(`option:has-text("${deskName}")`)).toBeAttached();
-    await deskSelect.selectOption({ label: deskName });
-    const strategySelect = page.getByLabel(/^strategy$/i);
-    await expect(strategySelect).toBeVisible();
-    await strategySelect.selectOption("least_loaded");
-    const publishResp = await assertHtmxSwap(
-      page,
-      async () => {
-        await page.getByRole("button", { name: /publish/i }).click();
-      },
-      {
-        endpoint: `/categories/${categoryId}/workflow`,
-        method: "POST",
-        expectedStatus: 200,
-        hxTarget: "#workflow-builder",
-      },
-    );
-    expect(publishResp.status()).toBe(200);
+    await openWorkflowBuilder(page, categoryId);
+    const card = await addWorkflowStep(page, "assign_to_desk");
+    await setStepDesk(card, deskName);
+    await setStepStrategy(card, "least_loaded");
+    await saveWorkflow(page);
     await expect(page.locator(".error-banner, [role='alert']")).toHaveCount(0);
+    await expect(page.locator("[data-workflow-version]")).toHaveText("Version 1");
   }
 
   // The assignee picker shows the ticket's current assignee on its button

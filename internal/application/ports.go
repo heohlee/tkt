@@ -264,7 +264,7 @@ type WorkflowUnitOfWork interface {
 	// state, and the relevant user/desk-membership preconditions). Any mismatch
 	// is a typed ErrWorkflowPositionConflict with ZERO writes — the adapter never
 	// overwrites or chooses a different fact. On success it applies only the
-	// fixed data-only operations (form/manual/known-claim/transition) plus the
+	// fixed data-only operations (form/known-claim/transition) plus the
 	// ticket-write and cursor CAS already decided by the plan, and returns a
 	// REFRESHED WorkflowExecutionResult read back after the writes — never the
 	// caller-provided Result.
@@ -275,7 +275,8 @@ type WorkflowUnitOfWork interface {
 // S5):
 //   - the expected category/current-version facts the adapter rechecks
 //     atomically, so a concurrent publish aborts creation,
-//   - the pinned immutable workflow definition the run executes — an
+//   - the pinned immutable workflow definition the run executes, as
+//     authored steps followed by the runtime finish step (WithFinish) — an
 //     application-OWNED deep snapshot (domain.WorkflowDefinition.Clone at the
 //     trust boundary) that never aliases version-store/caller memory and is
 //     never shared with runner-side work,
@@ -899,9 +900,17 @@ type WorkflowRun struct {
 	CompletedAt      *time.Time
 }
 type WorkflowExecutionSnapshot struct {
-	Ticket   *domain.Ticket
-	Run      *WorkflowRun
+	Ticket *domain.Ticket
+	Run    *WorkflowRun
+	// Workflow is the AUTHORED definition stored on the pinned version: exactly
+	// the steps an administrator wrote, with no runtime step appended. A run
+	// walks Workflow.WithFinish(OnFinish), so the finish setting runs as the
+	// final automatic step while step indexes — and therefore the stored cursor,
+	// the views, and the persisted answers — keep meaning the authored step.
 	Workflow domain.WorkflowDefinition
+	// OnFinish is the pinned version's setting: what happens to the ticket when
+	// the last authored step completes.
+	OnFinish domain.OnFinish
 	// Requester and Assignee are the notification policy facts about the two
 	// candidate recipients of a workflow-driven ticket change (S10): identity,
 	// role, and active state. The READ model answers them because they are
@@ -927,11 +936,6 @@ type CompleteWorkflowCommand struct {
 	ActorName        string
 	ExpectedPosition int
 	RawAnswers       RawPositionalValues
-	// Solution is the OPTIONAL manual-task solution (Amendment 2): trimmed by
-	// the HTTP layer, so whitespace-only submissions arrive empty and complete
-	// normally without one. Only a manual_task completion may carry a non-empty
-	// value — any other step type receiving one is a plan contradiction.
-	Solution string
 }
 
 // WorkflowOperation is the sealed, ordered, data-only mutation contract: only
@@ -1102,18 +1106,14 @@ type TransitionOperation struct {
 	Audit     domain.AuditEvent
 }
 
-// WorkflowStepOperation records human step completion with its semantic
-// workflow-completion audit (workflow_manual_task, workflow_requester_form, or
-// workflow_assignee_form — human actor, step index, timestamp). The legacy
-// workflow_step action is read-only history and is never written to new events.
-// Solution is the optional manual-task completion solution (Amendment 2): it
-// persists in ticket_manual_solutions reusing the audit's actor-user-id and
-// created-at facts; empty means none, and a form-step operation must never
-// carry one.
+// WorkflowStepOperation records human form completion with its semantic
+// workflow-completion audit (workflow_requester_form or workflow_assignee_form —
+// human actor, step index, timestamp). The legacy workflow_step and
+// workflow_manual_task actions are read-only history and are never written to
+// new events.
 type WorkflowStepOperation struct {
 	StepIndex int
 	Audit     domain.AuditEvent
-	Solution  string
 }
 
 func (FormAnswerOperation) isWorkflowOperation()            {}
@@ -1135,7 +1135,9 @@ func (WorkflowStepOperation) isWorkflowOperation()          {}
 // nil vs a non-nil pointer is a mismatch. RequesterUserID/AssigneeUserID are
 // expected CURRENT identities read from the persisted ticket's
 // requester_user_id / user_id; Workflow is the immutable deep snapshot
-// (WorkflowDefinition.Clone) the run executes; ExpectedVersionID is the pinned
+// (WorkflowDefinition.Clone) the run executes, with the version's on-finish
+// step appended (WithFinish) so the adapter can recheck the whole walk;
+// ExpectedVersionID is the pinned
 // workflow version the ticket references. All values are immutable — no
 // callback, function payload, or generic transaction API.
 type WorkflowMutationPlan struct {
@@ -1191,17 +1193,13 @@ type WorkflowResponseField struct {
 
 // WorkflowStepContext is the read-only, trusted projection of ONE pinned step's
 // presentation context, resolved strictly by an audit row's persisted step_index.
-// Kind is "form" or "manual"; a form context carries FormActor and the decoded,
-// definition-validated Fields; a manual context carries the pinned Instruction.
+// Kind is "form": a form context carries FormActor and the decoded,
+// definition-validated Fields. A pinned step with no presentation context
+// (routing, or the runtime finish step) degrades to (nil, nil).
 type WorkflowStepContext struct {
-	Kind        string
-	FormActor   domain.FormActor
-	Fields      []WorkflowResponseField
-	Instruction string
-	// Solution is the stored manual-task solution (Amendment 2), joined only in
-	// the manual branch by the event's exact persisted step index; a missing or
-	// legacy row yields an empty value — never a fabricated placeholder.
-	Solution string
+	Kind      string
+	FormActor domain.FormActor
+	Fields    []WorkflowResponseField
 }
 
 // WorkflowResponseStore projects completed workflow form answers for an
@@ -1238,12 +1236,11 @@ type WorkflowRunStore interface {
 }
 
 // InitialAutomaticPlan is the creation-time automatic advancement of a fresh
-// run (design S5): from cursor 0, every automatic step (least_loaded,
-// resolve_ticket, close_ticket) is planned until a human-pending step (claim,
-// form, manual_task) stops the walk or the definition ends. NextRunStatus is
-// "completed" when the walk reaches the end of the pinned definition at
-// creation; NextTicketState is the application-decided final state after the
-// planned transitions.
+// run (design S5): from cursor 0, every automatic step (least_loaded and the
+// runtime finish step) is planned until a human-pending step (claim or form)
+// stops the walk or the definition ends. NextRunStatus is "completed" when the
+// walk reaches the end of the definition at creation; NextTicketState is the
+// application-decided final state after the planned transitions.
 type InitialAutomaticPlan struct {
 	Operations      []WorkflowOperation
 	NextCursor      int
@@ -1254,26 +1251,20 @@ type InitialAutomaticPlan struct {
 // WorkflowSummary is the derived state of one category's workflow, as FACTS
 // rather than as a label, so every surface composes the same truth.
 //
-// It replaces a three-valued Badge string ("none | Draft | Published") that
-// collapsed two genuinely different states into one word: a category published
-// with edits not yet live, and a category never published at all, both read as
-// "Draft". It also could not say that a published category is unable to move a
-// ticket, so a broken category looked exactly like a healthy one.
+// Saving IS publishing (S3): there is no draft, so a category has either a
+// current version or none, and the only question left about a live version is
+// whether it can still move a ticket.
 type WorkflowSummary struct {
 	CategoryID   int64
 	CategoryName string
-	// Version is the live published version number, or 0 when nothing is published.
+	// Version is the live version number, or 0 when nothing is saved yet.
 	Version int
-	// HasDraft reports whether an unpublished definition exists at all, which is
-	// what separates "draft, never published" from "not configured".
-	HasDraft bool
-	// PendingSteps counts the steps that differ between the draft and the live
-	// version. Non-zero means the live version is not what the draft says.
-	PendingSteps int
-	// CannotRun is the reason the LIVE version cannot move a ticket, or the zero
-	// message when it can. It is a catalogue reference (nested under the
-	// categories.badge.cannot_run sentence), so the badge follows the instance
-	// language while the domain keeps the English wording.
+	// CannotRun is the reason the saved version cannot move a ticket, or the zero
+	// message when it can. It is recomputed from the stored definition and the
+	// desks it names, so a desk emptied AFTER the save is reported too. It is a
+	// catalogue reference (nested under the categories.badge.cannot_run
+	// sentence), so the badge follows the instance language while the domain
+	// keeps the English wording.
 	CannotRun Msg
 	// OpenTickets counts the tickets in this category that are neither closed nor
 	// cancelled. It is the number that says where the work actually is, which no
@@ -1282,49 +1273,55 @@ type WorkflowSummary struct {
 	OpenTickets int
 }
 
-// WorkflowStore persists the category workflow draft and published versions (category-workflows spec).
-// GetDraft is safe: absent row returns nil,nil and creates no row. UpsertDraft lazily creates on first mutation.
-// Publish validates via domain, rechecks desks, allocates version_no, and switches current pointer atomically.
+// WorkflowStore persists a category's saved workflow versions. Saving IS
+// publishing (S3): there is one write, and it creates a new immutable version
+// that new tickets run on.
 type WorkflowStore interface {
-	GetDraft(ctx context.Context, categoryID int64) ([]byte, error)
-	UpsertDraft(ctx context.Context, categoryID int64, draft []byte) error
-	// Publish keeps its historical signature for the callers that arrange a
-	// published version directly (the HTTP harness and adapter fixtures). It
-	// publishes against the CURRENT revision and still advances it in the same
-	// transaction, so a later save at the previous revision is refused; the
-	// guarded production path is PublishAtRevision.
-	Publish(ctx context.Context, categoryID int64, draft []byte, publishedByUserID *int64) (int64, []domain.WorkflowValidationIssue, error)
-	// PublishAtRevision is the guarded publish (issue #254). expectedRevision is
-	// compared-and-swapped in the SAME immediate transaction that allocates the
-	// version and switches current_version_id, so a stale tab that publishes
-	// superseded bytes writes NOTHING and is refused with
-	// ErrDraftRevisionConflict. On success the stored draft_revision advances by
-	// exactly one and is returned, so the next save must carry the new value.
-	PublishAtRevision(ctx context.Context, categoryID int64, draft []byte, expectedRevision int64, publishedByUserID *int64) (versionID int64, draftRevision int64, issues []domain.WorkflowValidationIssue, err error)
+	// SaveVersion is the ONE authoring write. Inside one immediate transaction it
+	// validates the definition (shape plus the desks it names, so nothing is
+	// written for an unrunnable workflow), compares the category's current
+	// version number against expectedVersionNo (0 = the category has no version
+	// yet), and — when both hold — inserts the next immutable version with its
+	// on-finish setting and points category_workflows at it. A stale expectation
+	// writes NOTHING and returns ErrVersionConflict; a refused definition writes
+	// NOTHING and returns its issues. On success it reports the version number it
+	// created.
+	SaveVersion(ctx context.Context, categoryID int64, steps []byte, onFinish domain.OnFinish, expectedVersionNo int64, by *int64) (versionNo int64, issues []domain.WorkflowValidationIssue, err error)
 	ListSummaries(ctx context.Context) ([]WorkflowSummary, error)
 	ListAvailableCategories(ctx context.Context) ([]domain.Category, error)
 }
 
-// PublishedWorkflow is the immutable current version a new ticket pins at
-// creation (design S5): the category's current version id and its validated
-// definition. New tickets read current_version_id only, never draft_json. The
-// Workflow field is the store/caller-owned object: the application MUST
-// deep-snapshot it (domain.WorkflowDefinition.Clone) at the trust boundary
-// before planning or capture and must never alias it into the runner or a
-// persisted plan.
+// PublishedWorkflow is a category's current saved version: the id a new ticket
+// pins at creation (design S5), its number, its on-finish setting, and its
+// validated definition. New tickets read the current pointer only. The Workflow
+// field is the store/caller-owned object: the application MUST deep-snapshot it
+// (domain.WorkflowDefinition.Clone) at the trust boundary before planning or
+// capture and must never alias it into the runner or a persisted plan.
+//
+// PublishedByUserID/PublishedByName/PublishedAt answer the builder's "who saved
+// this, and when": the version row keeps them because a save IS a publication.
 type PublishedWorkflow struct {
 	CategoryID int64
 	VersionID  int64
-	Workflow   domain.WorkflowDefinition
+	// VersionNo is the stored version number (1 for the first save).
+	VersionNo int64
+	// OnFinish is what the version does to the ticket when its last step
+	// completes.
+	OnFinish domain.OnFinish
+	Workflow domain.WorkflowDefinition
+	// PublishedByUserID is the saver's id, nil when the version was written
+	// without an actor (a fixture or a legacy row). PublishedByName is that
+	// person's current display name, empty when unknown.
+	PublishedByUserID *int64
+	PublishedByName   string
+	PublishedAt       time.Time
 }
 
-// WorkflowVersionStore resolves a category's current published workflow for
-// ticket creation (design S5: availability = a published version exists). A
-// category without a published version (no workflow row or draft-only) returns
-// (nil, nil) and is unavailable for new tickets — the application answers the
-// exact 422 category message and performs no writes. The SQLite adapter for
-// this port lands with PR5 Batch B; the application contract is served by fakes
-// in Batch A.
+// WorkflowVersionStore resolves a category's current saved workflow for ticket
+// creation (design S5: availability = a saved version exists) and for the
+// builder's read. A category without a saved version returns (nil, nil) and is
+// unavailable for new tickets — the application answers the exact 422 category
+// message and performs no writes.
 type WorkflowVersionStore interface {
 	GetCurrentVersion(ctx context.Context, categoryID int64) (*PublishedWorkflow, error)
 }

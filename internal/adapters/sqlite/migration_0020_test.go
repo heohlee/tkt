@@ -42,7 +42,9 @@ func pre0020Migrations(t *testing.T) fstest.MapFS {
 // draft_updated_at is TEXT, and draft_updated_by_user_id carries the users
 // foreign key.
 func TestMigration0020AttributionColumnShape(t *testing.T) {
-	s := newTestDB(t)
+	// Migrated exactly through 0020: 0049 rebuilds category_workflows without the
+	// attribution columns, so the shape this migration produced is what it asserts.
+	s := newTestDBThrough(t, "0020_draft_attribution.sql")
 
 	for _, tc := range []struct {
 		column  string
@@ -135,7 +137,9 @@ func TestMigration0020UpgradePathPreservesExistingDraft(t *testing.T) {
 		t.Fatalf("insert pre-0020 draft: %v", err)
 	}
 
-	if err := migrate(ctx, pre.db, migrationsFS); err != nil {
+	// The upgrade target is exactly 0020: later migrations are outside this
+	// test's contract (0049 rebuilds this table without the attribution columns).
+	if err := migrate(ctx, pre.db, migrationsBefore(t, "0020_draft_attribution.sql", true)); err != nil {
 		t.Fatalf("upgrade pre-0020 db: %v", err)
 	}
 

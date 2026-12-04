@@ -178,7 +178,6 @@ func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Requ
 			Position int      `json:"position"`
 			Values   []string `json:"values"`
 		} `json:"answers"`
-		Solution *string `json:"solution"`
 	}
 	if !decodeJSON(w, r, &in) {
 		return
@@ -202,16 +201,7 @@ func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Requ
 		writeErrorProblem(w, r, domain.NewWorkflowPositionConflictError("workflow position conflict"))
 		return
 	}
-	var solution string
 	form := url.Values{}
-	if in.Solution != nil {
-		solution = strings.TrimSpace(*in.Solution)
-		form.Set("solution", solution)
-	}
-	if len(solution) > maxSolutionLength {
-		writeErrorProblem(w, r, &domain.ValidationError{Field: "solution", Message: domain.ErrMsgSolutionTooLong, Key: "error.solution_too_long"})
-		return
-	}
 	var raw application.RawPositionalValues
 	for _, answer := range in.Answers {
 		raw = append(raw, application.RawPositionalValue{Position: answer.Position, Values: answer.Values})
@@ -230,7 +220,7 @@ func (h *APIHandlers) completeTicketWorkflow(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	plan, err := h.writes.Runner.PlanComplete(r.Context(), *snap, application.CompleteWorkflowCommand{
-		TicketID: id, ActorUserID: actor.ID, ActorName: actor.Name, ExpectedPosition: pos, RawAnswers: raw, Solution: solution,
+		TicketID: id, ActorUserID: actor.ID, ActorName: actor.Name, ExpectedPosition: pos, RawAnswers: raw,
 	})
 	if err == nil {
 		_, err = h.writes.Workflow.ApplyWorkflowPlan(r.Context(), plan)
@@ -267,7 +257,7 @@ func apiWorkflowFor(snap *application.WorkflowExecutionSnapshot, actor domain.Us
 	if step.Type == domain.StepForm && step.Form != nil && step.Form.Actor == domain.FormActorRequester {
 		canAct = ticket.RequesterUserID != nil && *ticket.RequesterUserID == actor.ID
 	}
-	if !canAct || (step.Type != domain.StepForm && step.Type != domain.StepManualTask) {
+	if !canAct || step.Type != domain.StepForm {
 		return out
 	}
 	pending := &apiPendingStep{Position: cur + 1, Kind: string(step.Type), Fields: make([]apiFormField, 0)}

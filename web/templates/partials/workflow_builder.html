@@ -1,125 +1,134 @@
 {{define "workflow_builder"}}
-<section id="workflow-builder" class="workflow-builder page-panel" aria-labelledby="workflow-builder-title" hx-on::before-swap="if(event.detail.xhr.status === 422 || event.detail.xhr.status === 409){event.detail.shouldSwap = true; event.detail.isError = false}">
-  <div class="workflow-builder-head">
-    <p>{{t "workflow.builder.subtitle"}}</p>
-    <span class="htmx-indicator spinner" aria-hidden="true"></span>
-  </div>
-{{/* Issue #395 (option A): the version facts, the transient success live
-region and the clone control share one bar above the two panes. The clone form
-is deliberately OUTSIDE the builder form: the dirty baseline tracks every
-control inside #workflow-form, so a clone source choice here must never look
-like an unsaved workflow edit. */}}
-  <div class="workflow-version-bar">
-{{if .LiveVersion}}    <p class="workflow-badge workflow-badge-published" data-workflow-version>{{t "workflow.builder.published"}} v{{.LiveVersion}}{{if .PublishedByName}} · {{t "workflow.builder.by"}} {{.PublishedByName}}{{end}}{{if .PublishedAt}} · {{.PublishedAt}}{{end}}</p>
-{{end}}{{if .DraftUpdatedByName}}    <p class="workflow-badge workflow-badge-draft" data-workflow-draft-author>{{t "workflow.builder.draft_author"}} {{.DraftUpdatedByName}}{{if .DraftUpdatedAt}} · {{.DraftUpdatedAt}}{{end}}</p>
-{{end}}{{if .Live}}    <p class="workflow-live" role="status" aria-live="polite" data-workflow-live>{{.Live}}</p>
-{{end}}{{if .CloneSources}}    <details class="workflow-clone"><summary class="btn ghost small">{{t "workflow.page.clone.heading"}}</summary>
-      <form class="workflow-clone-body" method="post" action="/categories/{{.CategoryID}}/workflow/clone">
-        <label for="clone-source">{{t "workflow.page.clone.label"}}</label>
-        <select id="clone-source" name="source_category_id" required>
-          <option value="">{{t "workflow.page.clone.choose"}}</option>
-{{range .CloneSources}}          <option value="{{.ID}}">{{.Name}}</option>
-{{end}}        </select>
-        <button class="btn small" type="submit">{{t "workflow.page.clone.submit"}}</button>
-      </form>
-    </details>
-{{end}}  </div>
-{{if .CloneError}}  <div class="error-banner" role="alert">{{.CloneError}}</div>
-{{end}}{{range .Issues}}  <div class="error-banner" role="alert">{{issueMessage .}}</div>
-{{end}}  <form method="post" action="/categories/{{.CategoryID}}/workflow" id="workflow-form" hx-post="/categories/{{.CategoryID}}/workflow" hx-target="#workflow-builder" hx-swap="outerHTML" hx-sync="this:queue last" hx-indicator="#workflow-form" hx-on::before-request="this.setAttribute('aria-busy','true')" hx-on::after-request="this.removeAttribute('aria-busy')">
-    {{- if ge .SelectedStepIndex 0}}<input type="hidden" name="selected_step_index" value="{{.SelectedStepIndex}}">{{end}}
-    <input type="hidden" name="draft_revision" value="{{.DraftRevision}}">
-    <input type="hidden" name="source_index" value=""><input type="hidden" name="target_index" value=""><button class="visually-hidden" type="submit" name="action" value="reorder" data-workflow-reorder aria-hidden="true" tabindex="-1" formaction="/categories/{{.CategoryID}}/workflow" hx-post="/categories/{{.CategoryID}}/workflow" hx-target="#workflow-builder" hx-swap="outerHTML" hx-include="closest form">{{t "workflow.builder.reorder"}}</button>
-{{range .Steps}}{{if not .Selected}}    <input type="hidden" name="step_{{.Index}}_snapshot" value="{{.Snapshot}}">
-{{- end}}{{end}}
-    <div class="workflow-builder-panels">
-      <div class="workflow-rail-wrap">
-        <div class="workflow-pane-label"><h2 id="workflow-builder-title">{{t "workflow.builder.title"}}</h2></div>
-        <ol class="workflow-step-rail" aria-label="{{t "workflow.builder.title"}}">
-        {{- range .Steps}}
-        {{- if .Final}}<li class="workflow-add-step">{{template "workflow_add" $}}</li>{{end}}
-        <li class="workflow-step-card{{if .Selected}} selected{{end}}">
-          {{- if not .Final}}<span class="workflow-drag-handle" draggable="true" aria-hidden="true">⋮⋮</span>{{end}}
-          <button class="workflow-step-card-link" type="submit" name="selection_step_index" value="{{.Index}}" formaction="/categories/{{$.CategoryID}}/workflow?action=select_step" hx-post="/categories/{{$.CategoryID}}/workflow" hx-include="closest form" hx-vals='{"action":"select_step","selection_step_index":"{{.Index}}"}' hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false"{{if .Selected}} aria-current="step"{{end}}><span class="workflow-step-position">{{.Position}}</span><span class="workflow-step-body"><strong>{{workflowTypeLabel .Step.Type}}</strong><span class="workflow-step-summary">{{msg .Summary}}</span><span class="workflow-step-meta">{{if not .Actor.Empty}}<span class="workflow-step-actor">{{msg .Actor}}</span>{{end}}{{if not .Outcome.Empty}}<span class="workflow-step-outcome">→ {{msg .Outcome}}</span>{{end}}</span>{{if .Final}}<span class="workflow-final-badge">{{t "workflow.builder.final"}}</span>{{end}}</span></button>
-{{if not .Final}}          <details class="workflow-step-menu"><summary class="workflow-trigger" aria-label="{{t "workflow.builder.step_actions"}}">⋯</summary><div class="workflow-step-menu-actions">
-            {{- if .CanMoveLeft}}<button class="btn ghost small" type="submit" name="action" value="move_up" formaction="/categories/{{$.CategoryID}}/workflow?step_index={{.Index}}&amp;selected_step_index={{$.SelectedStepIndex}}" hx-post="/categories/{{$.CategoryID}}/workflow?step_index={{.Index}}&amp;selected_step_index={{$.SelectedStepIndex}}">{{t "workflow.builder.move_up"}}</button>{{end}}
-            {{- if .CanMoveRight}}<button class="btn ghost small" type="submit" name="action" value="move_down" formaction="/categories/{{$.CategoryID}}/workflow?step_index={{.Index}}&amp;selected_step_index={{$.SelectedStepIndex}}" hx-post="/categories/{{$.CategoryID}}/workflow?step_index={{.Index}}&amp;selected_step_index={{$.SelectedStepIndex}}">{{t "workflow.builder.move_down"}}</button>{{end}}
-            <span class="workflow-menu-sep" aria-hidden="true"></span>
-            <button class="btn danger small" type="submit" name="action" value="remove_step" data-workflow-confirm="step" formaction="/categories/{{$.CategoryID}}/workflow?step_index={{.Index}}&amp;selected_step_index={{$.SelectedStepIndex}}" hx-post="/categories/{{$.CategoryID}}/workflow?step_index={{.Index}}&amp;selected_step_index={{$.SelectedStepIndex}}">{{t "workflow.builder.remove_step"}}</button>
-          </div></details>{{end}}
-        </li>
-        {{- else}}<li class="empty compact">{{t "workflow.builder.empty"}}</li>{{end}}
-        {{- if not .HasFinal}}<li class="workflow-add-step">{{template "workflow_add" $}}</li>{{end}}
-        </ol>
+<section id="workflow-builder" class="workflow-builder" aria-label="{{t "workflow.builder.title"}}">
+  <form method="post" action="/categories/{{.CategoryID}}/workflow" id="workflow-form" class="workflow-form" data-workflow-form data-workflow-copy="{{.CopyJSON}}" data-workflow-version="{{.VersionNo}}" data-workflow-issues="{{.IssueCount}}" data-workflow-page-issues="{{len .PageIssues}}">
+    <input type="hidden" name="definition" value="{{.DefinitionJSON}}" data-workflow-definition>
+    <input type="hidden" name="expected_version" value="{{.ExpectedVersion}}">
+{{if .PageIssues}}    <div class="error-banner" role="alert" data-workflow-page-issues>{{range .PageIssues}}{{issueMessage .}} {{end}}</div>
+{{end}}    <ol class="workflow-step-list" aria-label="{{t "workflow.builder.title"}}" data-workflow-steps>
+{{range .Steps}}{{template "workflow_step_card" (dict "View" . "Root" $)}}
+{{end}}    </ol>
+    <p class="workflow-empty" data-workflow-empty{{if .Steps}} hidden{{end}}>{{t "workflow.builder.empty"}}</p>
+    <div class="workflow-add">
+      <span class="workflow-add-label">{{t "workflow.builder.add_label"}}</span>
+      <div class="workflow-add-actions">
+        <button class="btn" type="button" data-workflow-add="{{.BlankAssign.Kind}}">{{workflowTypeLabel .BlankAssign.Kind}}</button>
+        <button class="btn" type="button" data-workflow-add="{{.BlankForm.Kind}}">{{workflowTypeLabel .BlankForm.Kind}}</button>
       </div>
-{{- if .HasSelection}}{{$sel := index .Steps .SelectedStepIndex}}
-    <section class="workflow-editor-panel" aria-labelledby="workflow-editor-title">
-      <div class="workflow-editor-head"><div><h3 id="workflow-editor-title">{{t "workflow.editor.step"}} {{.SelectedStepPosition}} · {{workflowTypeLabel $sel.Step.Type}}</h3></div></div>
-      <div class="step-body">
-        {{- if or (eq $sel.Step.Type "resolve_ticket") (eq $sel.Step.Type "close_ticket")}}
-        <p class="workflow-final-helper">{{t "workflow.editor.terminal_help"}}</p>
-        <div class="field workflow-terminal-type"><label for="step_{{.SelectedStepIndex}}_terminal">{{t "workflow.editor.final_type"}}</label><select id="step_{{.SelectedStepIndex}}_terminal" name="step_{{.SelectedStepIndex}}_type"><option value="resolve_ticket" {{if eq $sel.Step.Type "resolve_ticket"}}selected{{end}}>{{workflowTypeLabel "resolve_ticket"}}</option><option value="close_ticket" {{if eq $sel.Step.Type "close_ticket"}}selected{{end}}>{{workflowTypeLabel "close_ticket"}}</option></select></div>
-        <noscript><button class="btn ghost small" type="submit" name="action" value="change_type" formaction="/categories/{{$.CategoryID}}/workflow?step_index={{.SelectedStepIndex}}">{{t "common.apply"}}</button></noscript>
-        {{- else}}
-        <input type="hidden" name="step_{{.SelectedStepIndex}}_type" value="{{$sel.Step.Type}}">
-        {{- if eq $sel.Step.Type "manual_task"}}
-        <div class="field"><label for="step_{{.SelectedStepIndex}}_instructions">{{t "workflow.editor.instructions"}}</label><textarea id="step_{{.SelectedStepIndex}}_instructions" name="step_{{.SelectedStepIndex}}_instructions">{{$sel.Step.ManualTask.Instructions}}</textarea></div>
-        {{- end}}
-        {{- if eq $sel.Step.Type "assign_to_desk"}}
-        <div class="field-row">
-          <div class="field"><label for="step_{{.SelectedStepIndex}}_desk">{{t "workflow.editor.desk"}}</label><select id="step_{{.SelectedStepIndex}}_desk" name="step_{{.SelectedStepIndex}}_desk">{{$current := $sel.Step.AssignToDesk.DeskID}}{{if eq $current 0}}<option value="" selected>{{t "workflow.step.choose_desk"}}</option>{{end}}{{range $.Desks}}<option value="{{.ID}}" {{if eq $current .ID}}selected{{end}}>{{.Name}}</option>{{end}}{{if and (gt $current 0) (not (hasDesk $.Desks $current))}}<option value="{{$current}}" selected>{{t "workflow.editor.desk"}} {{$current}}</option>{{end}}</select></div>
-          <div class="field"><label for="step_{{.SelectedStepIndex}}_strategy">{{t "workflow.editor.strategy"}}</label><select id="step_{{.SelectedStepIndex}}_strategy" name="step_{{.SelectedStepIndex}}_strategy"><option value="claim" {{if eq $sel.Step.AssignToDesk.Strategy "claim"}}selected{{end}}>{{t "workflow.editor.strategy.claim"}}</option><option value="least_loaded" {{if eq $sel.Step.AssignToDesk.Strategy "least_loaded"}}selected{{end}}>{{t "workflow.editor.strategy.least_loaded"}}</option></select></div>
+    </div>
+    <section class="workflow-finish" aria-labelledby="workflow-finish-title">
+      <div class="workflow-finish-head">
+        <span class="workflow-finish-mark" aria-hidden="true">→</span>
+        <div class="workflow-finish-titles">
+          <h2 class="workflow-finish-title" id="workflow-finish-title">{{t "workflow.finish.title"}}</h2>
+          <p class="help">{{t "workflow.finish.help"}}</p>
         </div>
-        {{- end}}
-        {{- if eq $sel.Step.Type "form"}}
-        <div class="field"><label for="step_{{.SelectedStepIndex}}_actor">{{t "workflow.editor.actor"}}</label><select id="step_{{.SelectedStepIndex}}_actor" name="step_{{.SelectedStepIndex}}_actor"><option value="requester" {{if eq $sel.Step.Form.Actor "requester"}}selected{{end}}>{{t "workflow.editor.actor.requester"}}</option><option value="assignee" {{if eq $sel.Step.Form.Actor "assignee"}}selected{{end}}>{{t "workflow.editor.actor.assignee"}}</option></select></div>
-        <div class="workflow-fields-head"><h4>{{t "workflow.editor.fields"}}</h4><button class="btn ghost small" type="submit" name="action" value="add_field" formaction="/categories/{{$.CategoryID}}/workflow?step_index={{.SelectedStepIndex}}" hx-post="/categories/{{$.CategoryID}}/workflow?step_index={{.SelectedStepIndex}}">{{th "workflow.editor.add_field"}}</button></div>
-          <div class="workflow-form-fields">
-          {{- $stepIdx := .SelectedStepIndex}}
-          {{- range $fi, $f := $sel.Step.Form.Fields}}
-          <div class="workflow-field-row">
-            <input type="hidden" name="step_{{$stepIdx}}_field_{{$fi}}_key" value="{{$f.Key}}">
-            <div class="field workflow-field-label"><label for="step_{{$stepIdx}}_field_{{$fi}}_label">{{t "workflow.editor.field_label"}}</label><input id="step_{{$stepIdx}}_field_{{$fi}}_label" type="text" name="step_{{$stepIdx}}_field_{{$fi}}_label" value="{{$f.Label}}"></div>
-            <div class="field workflow-field-kind"><label for="step_{{$stepIdx}}_field_{{$fi}}_kind">{{t "workflow.editor.field_kind"}}</label><select id="step_{{$stepIdx}}_field_{{$fi}}_kind" name="step_{{$stepIdx}}_field_{{$fi}}_kind" hx-trigger="change" hx-post="/categories/{{$.CategoryID}}/workflow" hx-include="closest form" hx-vals='{"action":"select_step","selection_step_index":"{{$.SelectedStepIndex}}"}' hx-target="#workflow-builder" hx-swap="outerHTML"><option value="short_text" {{if eq $f.Kind "short_text"}}selected{{end}}>{{t "workflow.editor.kind.short_text"}}</option><option value="long_text" {{if eq $f.Kind "long_text"}}selected{{end}}>{{t "workflow.editor.kind.long_text"}}</option><option value="checkbox" {{if eq $f.Kind "checkbox"}}selected{{end}}>{{t "workflow.editor.kind.checkbox"}}</option><option value="single_select" {{if eq $f.Kind "single_select"}}selected{{end}}>{{t "workflow.editor.kind.single_select"}}</option></select></div>
-            {{- if eq $f.Kind "single_select"}}<div class="field workflow-field-options"><label for="step_{{$stepIdx}}_field_{{$fi}}_options">{{t "workflow.editor.options"}}</label><textarea id="step_{{$stepIdx}}_field_{{$fi}}_options" name="step_{{$stepIdx}}_field_{{$fi}}_options">{{range $oi, $opt := $f.Options}}{{if $oi}}
-{{end}}{{$opt}}{{end}}</textarea><p class="help">{{t "workflow.editor.options_help"}}</p></div>{{end}}
-            <div class="field checkbox-field workflow-field-required"><label><input type="checkbox" name="step_{{$stepIdx}}_field_{{$fi}}_required" value="on" {{if $f.Required}}checked{{end}}> {{workflowFieldRequiredLabel $f.Kind}}</label></div>
-            <div class="workflow-field-actions"><details class="workflow-field-menu"><summary class="workflow-trigger" aria-label="{{t "workflow.editor.field_actions"}}">⋯</summary><div class="workflow-field-menu-actions"><button class="btn danger small" type="submit" name="action" value="remove_field" data-workflow-confirm="field" formaction="/categories/{{$.CategoryID}}/workflow?step_index={{$stepIdx}}&amp;field_index={{$fi}}" hx-post="/categories/{{$.CategoryID}}/workflow?step_index={{$stepIdx}}&amp;field_index={{$fi}}">{{t "workflow.editor.remove_field"}}</button></div></details></div>
-          </div>
-          {{- end}}
-          </div>
-        {{- end}}
-        {{- end}}
       </div>
+      <fieldset class="workflow-seg-fieldset">
+        <legend class="visually-hidden">{{t "workflow.finish.title"}}</legend>
+        <div class="workflow-seg">
+          <label class="workflow-seg-option"><input type="radio" name="on_finish" value="leave_open"{{if eq .OnFinish "leave_open"}} checked{{end}}> {{t "workflow.finish.leave_open"}}</label>
+          <label class="workflow-seg-option"><input type="radio" name="on_finish" value="resolve"{{if eq .OnFinish "resolve"}} checked{{end}}> {{t "workflow.finish.resolve"}}</label>
+          <label class="workflow-seg-option"><input type="radio" name="on_finish" value="close"{{if eq .OnFinish "close"}} checked{{end}}> {{t "workflow.finish.close"}}</label>
+        </div>
+      </fieldset>
     </section>
-{{end}}    </div>
+    <div class="workflow-save-bar" data-workflow-save-bar>
+      <p class="workflow-save-state" role="status" aria-live="polite" data-workflow-save-state><span class="workflow-save-dot" aria-hidden="true"></span><span data-workflow-save-text>{{if .IssueCount}}{{if eq .IssueCount 1}}{{t "workflow.save.blocked_one"}}{{else}}{{tf "workflow.save.blocked_other" (print .IssueCount)}}{{end}}{{else if .VersionNo}}{{tf "workflow.save.saved" (print .VersionNo)}}{{else}}{{tf "workflow.save.dirty" (print .NextVersionNo)}}{{end}}</span></p>
+      <div class="workflow-save-actions">
+        <button class="btn" type="button" data-workflow-discard>{{t "workflow.builder.discard"}}</button>
+        <button class="btn primary" type="submit" data-workflow-save>{{tf "workflow.page.save_version" (print .NextVersionNo)}}</button>
+      </div>
+    </div>
+    <p class="visually-hidden" role="status" aria-live="polite" data-workflow-live></p>
   </form>
-    <dialog id="workflow-remove-step-dialog" data-workflow-remove-dialog aria-labelledby="workflow-remove-step-title" aria-describedby="workflow-remove-step-copy">
-      <h2 id="workflow-remove-step-title">{{t "workflow.dialog.remove_step.title"}}</h2>
-      <p id="workflow-remove-step-copy">{{t "workflow.dialog.remove_step.body"}}</p>
-      <div>
-        <button type="button" data-workflow-remove-cancel>{{t "common.cancel"}}</button>
-        <button type="button" data-workflow-remove-confirm>{{t "workflow.builder.remove_step"}}</button>
-      </div>
-    </dialog>
-    <dialog id="workflow-remove-field-dialog" data-workflow-remove-dialog aria-labelledby="workflow-remove-field-title" aria-describedby="workflow-remove-field-copy">
-      <h2 id="workflow-remove-field-title">{{t "workflow.dialog.remove_field.title"}}</h2>
-      <p id="workflow-remove-field-copy">{{t "workflow.dialog.remove_field.body"}}</p>
-      <div>
-        <button type="button" data-workflow-remove-cancel>{{t "common.cancel"}}</button>
-        <button type="button" data-workflow-remove-confirm>{{t "workflow.editor.remove_field"}}</button>
-      </div>
-    </dialog>
+  <template id="workflow-blank-assign">{{template "workflow_step_card" (dict "View" .BlankAssign "Root" .)}}</template>
+  <template id="workflow-blank-form">{{template "workflow_step_card" (dict "View" .BlankForm "Root" .)}}</template>
+  <template id="workflow-blank-field">{{template "workflow_field_row" (dict "ID" "workflow-step-__uid__" "Index" "__index__" "Field" .BlankField)}}</template>
 </section>
 {{end}}
 
-{{define "workflow_add"}}
-<details class="workflow-add-popover"><summary class="btn ghost">{{th "workflow.add.label"}}</summary><div class="workflow-add-options">
-  <button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=manual_task" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=manual_task" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">{{workflowTypeLabel "manual_task"}}</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=assign_to_desk" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=assign_to_desk" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">{{workflowTypeLabel "assign_to_desk"}}</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=form" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=form" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">{{workflowTypeLabel "form"}}</button>
-  {{/* A workflow can hold only one ending, so once .HasFinal is set the two terminal kinds cannot be added. They stay VISIBLE and DISABLED, each carrying its reason, instead of silently vanishing from the menu: the category picker's cannotRunLabel contract (a disabled control whose own copy says why) is reused here. */}}{{if .HasFinal}}<button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=resolve_ticket" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=resolve_ticket" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false" disabled>{{workflowTypeLabel "resolve_ticket"}} {{th "workflow.add.cannot_add"}}</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=close_ticket" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=close_ticket" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false" disabled>{{workflowTypeLabel "close_ticket"}} {{th "workflow.add.cannot_add"}}</button>{{else}}<button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=resolve_ticket" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=resolve_ticket" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">{{workflowTypeLabel "resolve_ticket"}}</button>
-  <button type="submit" name="action" value="add_step" formaction="/categories/{{.CategoryID}}/workflow?add_step_type=close_ticket" hx-post="/categories/{{.CategoryID}}/workflow?add_step_type=close_ticket" hx-include="closest form" hx-target="#workflow-builder" hx-swap="outerHTML show:none" hx-push-url="false">{{workflowTypeLabel "close_ticket"}}</button>{{end}}
-</div></details>
-{{end}}
+{{define "workflow_step_card"}}{{$view := .View}}{{$root := .Root}}<li class="workflow-step-card{{if $view.Selected}} is-open{{end}}{{if $view.IssueCount}} has-error{{end}}" id="{{$view.ID}}" data-workflow-card data-step-type="{{$view.Kind}}">
+      <span class="workflow-card-drag" data-workflow-drag aria-hidden="true">⋮⋮</span>
+      <div class="workflow-card-head">
+        <span class="workflow-step-position" data-workflow-position>{{$view.Position}}</span>
+        <button class="workflow-card-toggle" type="button" aria-expanded="{{if $view.Selected}}true{{else}}false{{end}}" aria-controls="{{$view.ID}}-body"{{if $view.IssueCount}} aria-describedby="{{$view.ID}}-error"{{end}} data-workflow-toggle>
+          <span class="workflow-step-titles">
+            <span class="workflow-step-name">{{workflowTypeLabel $view.Kind}}</span>
+            <span class="workflow-step-summary" data-workflow-summary>{{$view.Summary}}</span>
+          </span>
+          <svg class="workflow-card-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </button>
+        <span class="workflow-card-tools">
+          <button class="workflow-icon" type="button" data-workflow-move="up" aria-label="{{tf "workflow.builder.move_up" (print $view.Position)}}"{{if not $view.CanMoveUp}} disabled{{end}}>↑</button>
+          <button class="workflow-icon" type="button" data-workflow-move="down" aria-label="{{tf "workflow.builder.move_down" (print $view.Position)}}"{{if not $view.CanMoveDown}} disabled{{end}}>↓</button>
+          <button class="workflow-icon workflow-icon-danger" type="button" data-workflow-remove aria-label="{{tf "workflow.builder.remove_step" (print $view.Position)}}">✕</button>
+        </span>
+      </div>
+{{if $view.IssueCount}}      <p class="workflow-card-error" id="{{$view.ID}}-error" role="alert" data-workflow-card-error>{{range $view.Issues}}<span>{{.}}</span> {{end}}</p>
+{{end}}      <div class="workflow-card-body" id="{{$view.ID}}-body" data-workflow-body{{if not $view.Selected}} hidden{{end}}>
+{{if eq $view.Kind "assign_to_desk"}}        <div class="workflow-card-row">
+          <div class="field">
+            <label for="{{$view.ID}}-desk">{{t "workflow.editor.desk"}}</label>
+            <select class="workflow-select" id="{{$view.ID}}-desk" data-workflow-desk>
+              <option value="">{{t "workflow.step.choose_desk"}}</option>
+{{range $root.Desks}}              <option value="{{.ID}}"{{if and $view.Step.AssignToDesk (eq $view.Step.AssignToDesk.DeskID .ID)}} selected{{end}}>{{.Name}}</option>
+{{end}}            </select>
+            <p class="help">{{t "workflow.editor.desk_help"}}</p>
+          </div>
+          <fieldset class="workflow-seg-fieldset">
+            <legend>{{t "workflow.editor.strategy"}}</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-strategy" value="claim" data-workflow-strategy{{if and $view.Step.AssignToDesk (eq $view.Step.AssignToDesk.Strategy "claim")}} checked{{end}}> {{t "workflow.editor.strategy.claim"}}</label>
+              <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-strategy" value="least_loaded" data-workflow-strategy{{if and $view.Step.AssignToDesk (eq $view.Step.AssignToDesk.Strategy "least_loaded")}} checked{{end}}> {{t "workflow.editor.strategy.least_loaded"}}</label>
+            </div>
+            <p class="help">{{t "workflow.editor.strategy_help"}}</p>
+          </fieldset>
+        </div>
+{{else}}        <div class="workflow-card-row">
+          <fieldset class="workflow-seg-fieldset">
+            <legend>{{t "workflow.editor.actor"}}</legend>
+            <div class="workflow-seg">
+              <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-actor" value="requester" data-workflow-actor{{if or (not $view.Step.Form) (eq $view.Step.Form.Actor "requester")}} checked{{end}}> {{t "workflow.step.actor.requester"}}</label>
+              <label class="workflow-seg-option"><input type="radio" name="{{$view.ID}}-actor" value="assignee" data-workflow-actor{{if and $view.Step.Form (eq $view.Step.Form.Actor "assignee")}} checked{{end}}> {{t "workflow.step.actor.assignee"}}</label>
+            </div>
+            <p class="help">{{t "workflow.editor.actor_help"}}</p>
+          </fieldset>
+          <div class="field">
+            <label for="{{$view.ID}}-instructions">{{t "workflow.editor.instructions"}}</label>
+            <textarea class="workflow-textarea" id="{{$view.ID}}-instructions" rows="2" data-workflow-instructions placeholder="{{t "workflow.editor.instructions_placeholder"}}">{{if $view.Step.Form}}{{$view.Step.Form.Instructions}}{{end}}</textarea>
+          </div>
+        </div>
+        <div class="workflow-fields-head">
+          <h3 class="workflow-fields-title">{{t "workflow.editor.fields"}}</h3>
+          <p class="help">{{t "workflow.editor.fields_help"}}</p>
+        </div>
+        <ul class="workflow-field-list" data-workflow-fields>
+{{if $view.Step.Form}}{{range $i, $f := $view.Step.Form.Fields}}{{template "workflow_field_row" (dict "ID" $view.ID "Index" (inc $i) "Field" $f)}}
+{{end}}{{end}}        </ul>
+        <button class="btn small" type="button" data-workflow-add-field>{{t "workflow.editor.add_field"}}</button>
+{{end}}      </div>
+    </li>{{end}}
+
+{{define "workflow_field_row"}}          <li class="workflow-field-row" data-workflow-field data-field-key="{{.Field.Key}}">
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="{{.ID}}-field-{{.Index}}-label" data-workflow-field-label-caption>{{tf "workflow.editor.field_label_index" (print .Index)}}</label>
+              <input id="{{.ID}}-field-{{.Index}}-label" type="text" value="{{.Field.Label}}" data-workflow-field-label autocomplete="off">
+            </div>
+            <div class="workflow-field-cell">
+              <label class="visually-hidden" for="{{.ID}}-field-{{.Index}}-kind" data-workflow-field-kind-caption>{{tf "workflow.editor.field_kind_index" (print .Index)}}</label>
+              <select id="{{.ID}}-field-{{.Index}}-kind" data-workflow-field-kind>
+                <option value="short_text"{{if eq .Field.Kind "short_text"}} selected{{end}}>{{t "workflow.editor.kind.short_text"}}</option>
+                <option value="long_text"{{if eq .Field.Kind "long_text"}} selected{{end}}>{{t "workflow.editor.kind.long_text"}}</option>
+                <option value="checkbox"{{if eq .Field.Kind "checkbox"}} selected{{end}}>{{t "workflow.editor.kind.checkbox"}}</option>
+                <option value="single_select"{{if eq .Field.Kind "single_select"}} selected{{end}}>{{t "workflow.editor.kind.single_select"}}</option>
+              </select>
+            </div>
+            <label class="workflow-field-required"><input type="checkbox" data-workflow-field-required{{if .Field.Required}} checked{{end}}> <span data-workflow-field-required-label>{{workflowFieldRequiredLabel .Field.Kind}}</span></label>
+            <button class="workflow-icon" type="button" data-workflow-field-remove aria-label="{{tf "workflow.editor.field_remove_index" (print .Index)}}">✕</button>
+            <div class="workflow-field-options" data-workflow-field-options{{if ne .Field.Kind "single_select"}} hidden{{end}}>
+              <label class="visually-hidden" for="{{.ID}}-field-{{.Index}}-options" data-workflow-field-options-caption>{{t "workflow.editor.options"}}</label>
+              <textarea id="{{.ID}}-field-{{.Index}}-options" rows="2" data-workflow-field-options-input>{{range $i, $o := .Field.Options}}{{if $i}}
+{{end}}{{$o}}{{end}}</textarea>
+              <p class="help">{{t "workflow.editor.options_help"}}</p>
+            </div>
+          </li>{{end}}

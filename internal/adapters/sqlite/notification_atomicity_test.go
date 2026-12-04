@@ -142,11 +142,10 @@ func TestApplyWorkflowPlanInsertsTheComputedNotifications(t *testing.T) {
 	cat := seedCategory(t, s, "Plan-Notif")
 	requester := seedUserRole(t, s, "Rita", "rita-plan@x", true, domain.RoleUser)
 	agent := seedUserRole(t, s, "Ana", "ana-plan@x", true, domain.RoleAgent)
-	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Rack it"}},
-		{Type: domain.StepResolve},
-	}
-	versionID := seedPublished(t, s, cat, def)
+	// The person step is the LAST authored step; the version's on-finish setting
+	// resolves the ticket in the same request (S5).
+	def := domain.WorkflowDefinition{personStep("Rack it")}
+	versionID := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	ticket := seedPinnedTicket(t, s, domain.Ticket{Number: 2, Title: "Rack", CategoryID: cat,
 		Priority: domain.PriorityMedium, State: domain.StateNew, RequesterUserID: &requester,
 		UserID: &agent, CreatedAt: testClock, UpdatedAt: testClock, WorkflowVersionID: &versionID})
@@ -157,6 +156,7 @@ func TestApplyWorkflowPlanInsertsTheComputedNotifications(t *testing.T) {
 		Ticket:    &ticket,
 		Run:       &application.WorkflowRun{TicketID: ticket.ID, CurrentStepIndex: 0, Status: "active", StartedAt: testClock},
 		Workflow:  def,
+		OnFinish:  domain.OnFinishResolve,
 		Requester: &application.NotificationRecipient{UserID: requester, Role: domain.RoleUser, Active: true},
 		Assignee:  &application.NotificationRecipient{UserID: agent, Role: domain.RoleAgent, Active: true},
 	}
@@ -212,7 +212,7 @@ func TestApplyWorkflowPlanFillsTheLeastLoadedRecipient(t *testing.T) {
 	chosen := seedUserRole(t, s, "Bea", "bea-least@x", true, domain.RoleAgent)
 	deskID := seedDeskWithMember(t, s, chosen)
 	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Triage"}},
+		personStep("Triage"),
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: deskID, Strategy: domain.StrategyLeastLoaded}},
 	}
 	versionID := seedPublished(t, s, cat, def)
@@ -268,11 +268,10 @@ func TestApplyWorkflowPlanRollsBackWhenANotificationIsRefused(t *testing.T) {
 	cat := seedCategory(t, s, "Plan-Rollback")
 	requester := seedUserRole(t, s, "Rita", "rita-rb@x", true, domain.RoleUser)
 	agent := seedUserRole(t, s, "Ana", "ana-rb@x", true, domain.RoleAgent)
-	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Rack it"}},
-		{Type: domain.StepResolve},
-	}
-	versionID := seedPublished(t, s, cat, def)
+	// The person step is the LAST authored step; the version's on-finish setting
+	// resolves the ticket in the same request (S5).
+	def := domain.WorkflowDefinition{personStep("Rack it")}
+	versionID := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	ticket := seedPinnedTicket(t, s, domain.Ticket{Number: 4, Title: "Rollback", CategoryID: cat,
 		Priority: domain.PriorityMedium, State: domain.StateNew, RequesterUserID: &requester,
 		UserID: &agent, CreatedAt: testClock, UpdatedAt: testClock, WorkflowVersionID: &versionID})
@@ -283,6 +282,7 @@ func TestApplyWorkflowPlanRollsBackWhenANotificationIsRefused(t *testing.T) {
 		Ticket:    &ticket,
 		Run:       &application.WorkflowRun{TicketID: ticket.ID, CurrentStepIndex: 0, Status: "active", StartedAt: testClock},
 		Workflow:  def,
+		OnFinish:  domain.OnFinishResolve,
 		Requester: &application.NotificationRecipient{UserID: requester, Role: domain.RoleUser, Active: true},
 		Assignee:  &application.NotificationRecipient{UserID: agent, Role: domain.RoleAgent, Active: true},
 	}
@@ -343,7 +343,7 @@ func TestWorkflowExecutionSnapshotCarriesRecipientFacts(t *testing.T) {
 	cat := seedCategory(t, s, "Snapshot-Facts")
 	requester := seedUserRole(t, s, "Rita", "rita-snap@x", true, domain.RoleUser)
 	agent := seedUserRole(t, s, "Ana", "ana-snap@x", true, domain.RoleAgent)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Do"}}}
+	def := domain.WorkflowDefinition{personStep("Do")}
 	versionID := seedPublished(t, s, cat, def)
 	ticket := seedPinnedTicket(t, s, domain.Ticket{Number: 5, Title: "Facts", CategoryID: cat,
 		Priority: domain.PriorityMedium, State: domain.StateNew, RequesterUserID: &requester,

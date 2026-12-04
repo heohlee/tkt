@@ -75,14 +75,16 @@ type TimelineItem struct {
 	SuppressDetail bool
 	// StepFields carries the pinned form answers joined strictly by the event's
 	// persisted step_index (PR10 task 10.2); nil when no compatible context
-	// resolves. StepInstruction carries a manual step's pinned instruction.
-	// Structural seam only: enrichment lands with task 10.2.
-	StepFields      []WorkflowResponseField
+	// resolves.
+	StepFields []WorkflowResponseField
+	// StepInstruction and StepSolution are LEGACY-ONLY display facts: the manual
+	// task step and its stored solution were removed from the model (S4), so no
+	// new completion can bind them. They stay because the timeline template
+	// renders the historical workflow_manual_task rows that survive in
+	// audit_events, and a template field that no longer exists fails the whole
+	// render.
 	StepInstruction string
-	// StepSolution carries the stored manual-task solution (Amendment 2) joined
-	// through the same enrichment pass as StepInstruction; empty when none was
-	// submitted or for legacy completions. Data-only: rendering lands in WB.
-	StepSolution string
+	StepSolution    string
 	// Attachments are the files of a COMMENT entry (issue #366): the HTTP layer
 	// stamps them after the scoped ticket read, because the file list is read
 	// with the same includeInternal the timeline was, so a requester never
@@ -248,24 +250,6 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 					return err
 				}
 				item.bindStepContext(stepCtx)
-				// Issue #264: a requester rejection detaches the pin by design
-				// (D4), so the pinned read above cannot resolve the completion
-				// even though its solution row survives. On the pin-independent
-				// path, re-read ONLY the stored solution and bind it to this
-				// manual completion event: the historical solution stays
-				// reachable, while the pinned instruction — genuinely gone with
-				// the detached definition — is honestly omitted rather than
-				// reconstructed from an unpinned guess.
-				if stepCtx == nil && view.Ticket.WorkflowVersionID == nil &&
-					item.Event.Action == domain.ActionWorkflowManualTask {
-					if reader, ok := b.responses.(manualSolutionReader); ok {
-						solution, err := reader.ManualSolution(ctx, view.Ticket.ID, *item.Event.StepIndex)
-						if err != nil {
-							return err
-						}
-						item.bindStepContext(&WorkflowStepContext{Kind: "manual", Solution: solution})
-					}
-				}
 			}
 		}
 		if item.Event.Action == domain.ActionWorkflowAssignment {
@@ -332,17 +316,6 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 	return nil
 }
 
-// manualSolutionReader is the OPTIONAL, pin-independent half of the response
-// store: it resolves one manual completion's stored solution by the ticket and
-// the event's exact persisted step index, without ever consulting the pinned
-// definition. The timeline uses it ONLY for a detached ticket, so the
-// WorkflowStepContextStore contract keeps its documented (nil, nil) degradation
-// for a missing pin. A store that cannot answer simply omits the capability and
-// the timeline renders the safe summary alone, exactly as before.
-type manualSolutionReader interface {
-	ManualSolution(ctx context.Context, ticketID int64, stepIndex int) (string, error)
-}
-
 // bindStepContext attaches a resolved pinned-step projection when it is
 // compatible with the completion event's kind; any missing or incompatible
 // context leaves the timeline item as its safe summary alone (nothing is
@@ -352,11 +325,6 @@ func (t *TimelineItem) bindStepContext(stepCtx *WorkflowStepContext) {
 		return
 	}
 	switch t.Event.Action {
-	case domain.ActionWorkflowManualTask:
-		if stepCtx.Kind == "manual" {
-			t.StepInstruction = stepCtx.Instruction
-			t.StepSolution = stepCtx.Solution
-		}
 	case domain.ActionWorkflowRequesterForm:
 		if stepCtx.Kind == "form" && stepCtx.FormActor == domain.FormActorRequester {
 			t.StepFields = stepCtx.Fields
@@ -372,9 +340,8 @@ func (t *TimelineItem) bindStepContext(stepCtx *WorkflowStepContext) {
 // completes the given pinned step — the single step-type → action
 // correspondence the view layer shares instead of restating it. It mirrors the
 // recognition the workflow runner writes and the unit of work enforces:
-// workflow_manual_task for a manual task (workflow_runner.go stepAudit),
 // workflow_requester_form / workflow_assignee_form for the matching form actor
-// (workflow_runner.go:135-139; workflow_uow.go validateWorkflowStepOp), and
+// (workflow_runner.go stepAudit; workflow_uow.go validateWorkflowStepOp), and
 // workflow_assignment for an assign_to_desk step of either strategy — a claim
 // (workflow_runner.go newClaimOperation) or the automatic least_loaded row
 // (workflow_uow.go:1865). The action alone does not attribute a step: callers
@@ -397,8 +364,6 @@ func StepCompletionAction(step domain.WorkflowStep) string {
 			return domain.ActionWorkflowRequesterForm
 		}
 		return domain.ActionWorkflowAssigneeForm
-	case domain.StepManualTask:
-		return domain.ActionWorkflowManualTask
 	case domain.StepAssignToDesk:
 		return domain.ActionWorkflowAssignment
 	default:

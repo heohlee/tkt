@@ -371,9 +371,7 @@ func TestCategorySuggestionsNeverNameAnUnavailableOrUnpublishedCategory(t *testi
 	if err != nil {
 		t.Fatalf("create unpublished category: %v", err)
 	}
-	if err := h.workflows.SaveDraft(t.Context(), *h.admin, draft.ID, assignToDeskDef(desk.ID)); err != nil {
-		t.Fatalf("save draft: %v", err)
-	}
+	_ = draft
 	broken, err := h.categories.CreateWithKeywordsFor(t.Context(), *h.admin, "Reparaciones", "impresora, toner", "impresora, toner")
 	if err != nil {
 		t.Fatalf("create unrunnable category: %v", err)

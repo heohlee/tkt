@@ -7,61 +7,41 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
 )
 
 func TestDeskStoreDeleteWorkflowReferences(t *testing.T) {
-	for _, source := range []string{"draft", "published", "superseded", "pinned"} {
+	// Saving IS publishing, so a definition exists only as a version: either the
+	// current one, a superseded one a ticket may still pin, or the version a
+	// ticket actually pins.
+	for _, source := range []string{"current", "superseded", "pinned"} {
 		t.Run(source, func(t *testing.T) {
 			s := newTestDB(t)
 			ctx := context.Background()
 			cat := seedCategory(t, s, "workflow")
 			agent := seedUserRole(t, s, "Agent", "agent@test", true, domain.RoleAgent)
 			desk := seedDeskWithMemberNamed(t, s, agent, "Protected")
-			ws := s.WorkflowStore()
 			def := claimDef(desk)
-			bytes := mustCanon(t, def)
-			if source == "draft" {
-				if err := ws.UpsertDraft(ctx, cat, bytes); err != nil {
+			vid := seedSaved(t, s, cat, def, domain.OnFinishLeaveOpen)
+			if source == "pinned" {
+				in := buildCreateInput(cat, vid, agent, def, nil, 0, "active", domain.StateNew, nil)
+				if _, err := newWorkflowUnitOfWork(s.db).CreateTicketWithRun(ctx, in); err != nil {
 					t.Fatal(err)
 				}
-			} else {
-				vid, issues, err := ws.Publish(ctx, cat, bytes, nil)
-				if err != nil || len(issues) != 0 {
-					t.Fatalf("publish: %v %v", issues, err)
-				}
-				if source == "pinned" {
-					in := buildCreateInput(cat, vid, agent, def, nil, 0, "active", domain.StateNew, nil)
-					if _, err := newWorkflowUnitOfWork(s.db).CreateTicketWithRun(ctx, in); err != nil {
-						t.Fatal(err)
-					}
-				}
-				plain := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "work"}}})
-				if source == "published" {
-					if err := ws.UpsertDraft(ctx, cat, plain); err != nil {
-						t.Fatal(err)
-					}
-				} else if _, issues, err := ws.Publish(ctx, cat, plain, nil); err != nil || len(issues) != 0 {
-					t.Fatalf("supersede: %v %v", issues, err)
-				}
 			}
-			before, revision, err := ws.(application.WorkflowDraftRevisionStore).GetDraftWithRevision(ctx, cat)
-			if err != nil {
-				t.Fatal(err)
+			if source == "superseded" {
+				// A newer version supersedes it; the old one survives because
+				// versions are immutable and tickets may still pin it.
+				publishFixture(t, s, cat, mustCanon(t, domain.WorkflowDefinition{personStep("work")}))
 			}
 			current, err := s.WorkflowVersionStore().GetCurrentVersion(ctx, cat)
 			if err != nil {
 				t.Fatal(err)
 			}
 			assertDeskDeleteReferenced(t, s, desk)
-			after, afterRevision, err := ws.(application.WorkflowDraftRevisionStore).GetDraftWithRevision(ctx, cat)
-			if err != nil || string(before) != string(after) || revision != afterRevision {
-				t.Fatalf("draft changed: %s/%d -> %s/%d (%v)", before, revision, after, afterRevision, err)
-			}
 			afterCurrent, err := s.WorkflowVersionStore().GetCurrentVersion(ctx, cat)
 			if err != nil || !reflect.DeepEqual(current, afterCurrent) {
-				t.Fatalf("published version changed: %v", err)
+				t.Fatalf("saved version changed: %v", err)
 			}
 		})
 	}
@@ -124,11 +104,9 @@ func TestDeskStoreDeleteUnreferencedAndNotFound(t *testing.T) {
 	for i := desk + 1; i <= desk*10; i++ {
 		seedDesk(t, s, fmt.Sprintf("Other %d", i))
 	}
-	def := claimDef(desk * 10)
-	def = append(def, domain.WorkflowStep{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: fmt.Sprintf("desk_id: %d", desk)}})
-	if err := s.WorkflowStore().UpsertDraft(ctx, cat, mustCanon(t, def)); err != nil {
-		t.Fatal(err)
-	}
+	// A person step that merely MENTIONS the id is not a reference, and the
+	// neighbouring desks are there to make a numeric prefix match impossible.
+	seedSaved(t, s, cat, domain.WorkflowDefinition{personStep(fmt.Sprintf("desk_id: %d", desk))}, domain.OnFinishLeaveOpen)
 	if err := s.DeskStore().Delete(ctx, desk); err != nil {
 		t.Fatalf("delete unreferenced: %v", err)
 	}

@@ -117,17 +117,11 @@ func resolveAgentQueueRow(userID sql.NullInt64, status sql.NullString, cursor sq
 }
 
 // agentTaskText derives the queue row's current-task text from the resolved
-// pinned step, following the existing presentation conventions: a manual task
-// shows its pinned instruction verbatim, a form shows its pinned field
-// labels, and the claim/automatic steps show their operational label. An
-// unresolvable step yields "".
+// pinned step, following the existing presentation conventions: a form shows
+// its pinned field labels, and the claim/automatic steps show their operational
+// label. An unresolvable step yields "".
 func agentTaskText(step domain.WorkflowStep) string {
 	switch step.Type {
-	case domain.StepManualTask:
-		if step.ManualTask == nil {
-			return ""
-		}
-		return step.ManualTask.Instructions
 	case domain.StepForm:
 		if step.Form == nil {
 			return ""
@@ -135,6 +129,11 @@ func agentTaskText(step domain.WorkflowStep) string {
 		labels := make([]string, 0, len(step.Form.Fields))
 		for _, field := range step.Form.Fields {
 			labels = append(labels, field.Label)
+		}
+		if len(labels) == 0 {
+			// An instructions-only step asks for nothing: its instruction IS the
+			// task (admin-authored content, shown verbatim).
+			return step.Form.Instructions
 		}
 		return "Form: " + strings.Join(labels, ", ")
 	case domain.StepAssignToDesk:

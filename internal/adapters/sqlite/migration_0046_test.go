@@ -107,10 +107,8 @@ func TestCategoryStoreDesklessLifecycle(t *testing.T) {
 			if err != nil || got.Name != "Renamed" {
 				t.Fatalf("update = %+v, %v", got, err)
 			}
-			definition := mustCanon(t, domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "Handle"}}})
-			if _, issues, err := s.WorkflowStore().Publish(ctx, c.ID, definition, nil); err != nil || len(issues) != 0 {
-				t.Fatalf("publish: %v %v", err, issues)
-			}
+			definition := mustCanon(t, domain.WorkflowDefinition{personStep("Handle")})
+			publishFixture(t, s, c.ID, definition)
 			available, err := s.WorkflowStore().ListAvailableCategories(ctx)
 			if err != nil || len(available) != 1 || available[0].ID != c.ID {
 				t.Fatalf("available = %+v, %v", available, err)

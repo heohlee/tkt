@@ -93,8 +93,10 @@ func TestPlanCompleteFormWaitingNotifiesTheAssignee(t *testing.T) {
 func TestPlanCompleteFormWaitingSkipsTheActor(t *testing.T) {
 	const requester, agent = 7, 9
 	r := application.NewWorkflowRunner(fixedClock())
-	field := domain.FormField{Key: "k", Label: "l", Kind: domain.FieldShortText}
-	def := wf(fm(domain.FormActorRequester, field), fm(domain.FormActorRequester, field))
+	def := wf(
+		fm(domain.FormActorRequester, domain.FormField{Key: "first", Label: "l", Kind: domain.FieldShortText}),
+		fm(domain.FormActorRequester, domain.FormField{Key: "second", Label: "l", Kind: domain.FieldShortText}),
+	)
 	snapshot := notifySnap(t, domain.StateInProgress, 0, def, requester, agent)
 
 	plan, err := r.PlanComplete(context.Background(), snapshot, application.CompleteWorkflowCommand{

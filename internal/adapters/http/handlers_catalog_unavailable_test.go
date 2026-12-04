@@ -194,17 +194,10 @@ func TestCatalogUnpublishedCategoryStaysAbsent(t *testing.T) {
 	mux := http.NewServeMux()
 	NewTicketHandlers(h.tickets, h.comments, h.search, h.categories, h.users, h.store.DeskStore(), h.workflows, application.NewWorkflowRunner(h.clock), h.store.WorkflowRunStore(), h.store.WorkflowUnitOfWork(), h.renderer, catalog).Register(mux)
 
-	desk, err := h.desks.Create(t.Context(), *h.admin, "Support")
-	if err != nil {
-		t.Fatalf("create desk: %v", err)
-	}
-	draftOnly, err := h.categories.CreateWithDescriptionFor(t.Context(), *h.admin, "Refunds", "Money back")
-	if err != nil {
+	if _, err := h.categories.CreateWithDescriptionFor(t.Context(), *h.admin, "Refunds", "Money back"); err != nil {
 		t.Fatalf("create category: %v", err)
 	}
-	if err := h.workflows.SaveDraft(t.Context(), *h.admin, draftOnly.ID, assignToDeskDef(desk.ID)); err != nil {
-		t.Fatalf("save draft: %v", err)
-	}
+	// A category with no saved version (S3) is the unpublished state.
 
 	body := catalogPickerPage(t, h, mux, "")
 	if strings.Contains(body, "Refunds") {

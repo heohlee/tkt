@@ -45,6 +45,23 @@ func newTestDB(t *testing.T) *Store {
 	return s
 }
 
+// newTestDBThrough opens a test database migrated exactly through the named
+// migration, so a numbered migration test can assert the schema ITS OWN version
+// produced — including objects a LATER migration removes.
+func newTestDBThrough(t *testing.T, name string) *Store {
+	t.Helper()
+	s, err := openDSN(testDSN(t))
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	s.db.SetMaxOpenConns(1)
+	t.Cleanup(func() { s.db.Close() })
+	if err := migrate(context.Background(), s.db, migrationsBefore(t, name, true)); err != nil {
+		t.Fatalf("migrate test db through %s: %v", name, err)
+	}
+	return s
+}
+
 // seedCategory inserts a category directly (test arrange) and returns its id.
 func seedCategory(t *testing.T, s *Store, name string) int64 {
 	t.Helper()
@@ -249,12 +266,13 @@ func TestMigrateCreatesSchema(t *testing.T) {
 // password rotation, issue #414), 0037 (service users and API keys, issue
 // #488), 0038 (audit API key attribution, issue #489), 0039 (instance
 // address) and 0042 (OAuth grants for MCP, issue #493) are all here: a merge of
-// branches, not a renumbering. 0043 to 0048 (catalog folders, departments and
-// the category desk leaving, issues #484, #487, #491) follow main's 0042: they
-// were renumbered when both branches reached main. The runner sorts and applies
+// branches, not a renumbering. 0043 to 0049 (catalog folders, departments, the
+// category desk leaving, and workflows getting one person step plus an on-finish
+// setting, issues #484, #487, #491, and feat/simplify-workflows) follow main's 0042: they were
+// renumbered when both branches reached main. The runner sorts and applies
 // whatever files are embedded, so the recorded set is exactly this list — an
 // absent number is not a hole a later migration can collide with.
-var wantMigrationVersions = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 33, 34, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48}
+var wantMigrationVersions = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 33, 34, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49}
 
 func TestMigrateRerunIsNoOp(t *testing.T) {
 	s := newTestDB(t)

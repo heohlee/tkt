@@ -21,14 +21,14 @@ func seedAgentQueueDeskAudit(t *testing.T, s *Store, ticketID, deskID int64) {
 
 // seedAgentQueueClaimTicket seeds a dedicated category whose published
 // workflow ends in the requested claim/least_loaded step (after stepsBefore
-// manual steps), creates the ticket pinned to it, and starts its run at the
+// person steps), creates the ticket pinned to it, and starts its run at the
 // requested cursor/status (arrange).
 func seedAgentQueueClaimTicket(t *testing.T, s *Store, number int, title string, deskID int64, strategy domain.AssignmentStrategy, stepsBefore int, cursor int, status string, assignee *int64) int64 {
 	t.Helper()
 	catID := seedCategory(t, s, fmt.Sprintf("Queue %d", number))
 	def := domain.WorkflowDefinition{}
 	for i := 0; i < stepsBefore; i++ {
-		def = append(def, domain.WorkflowStep{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: fmt.Sprintf("step %d", i)}})
+		def = append(def, personStep(fmt.Sprintf("step %d", i)))
 	}
 	def = append(def, domain.WorkflowStep{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: deskID, Strategy: strategy}})
 	return seedAgentQueueRunTicket(t, s, number, title, catID, def, cursor, status, assignee)
@@ -176,7 +176,7 @@ func TestAgentQueueContextClaimPositionOnlyForCurrentUnassignedClaimStep(t *test
 	// manual at step 2, run sitting on the manual step.
 	moved := seedAgentQueueRunTicket(t, s, 1, "Moved past claim", cat, domain.WorkflowDefinition{
 		{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desk, Strategy: domain.StrategyClaim}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "already moved"}},
+		personStep("already moved"),
 	}, 1, "active", nil)
 	leastLoaded := seedAgentQueueClaimTicket(t, s, 2, "Least loaded", desk, domain.StrategyLeastLoaded, 0, 0, "active", nil)
 	assigned := seedAgentQueueClaimTicket(t, s, 3, "Assigned at claim", desk, domain.StrategyClaim, 0, 0, "active", &agent)

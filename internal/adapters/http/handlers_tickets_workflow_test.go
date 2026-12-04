@@ -16,7 +16,7 @@ import (
 // advancement). It is the workhorse fixture for tests that need a category to be
 // available for new tickets without mutating the ticket's state.
 func simpleManualDef() domain.WorkflowDefinition {
-	return domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "handle"}}}
+	return domain.WorkflowDefinition{personStep("handle")}
 }
 
 // TestTicketCreateCategoryWithoutWorkflow422 proves a category with no current
@@ -108,12 +108,12 @@ func TestTicketCreateLeastLoadedPublishRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("canonical: %v", err)
 	}
-	vid, iss, err := h.store.WorkflowStore().Publish(t.Context(), cat.ID, b, nil)
+	versionNo, iss, err := h.store.WorkflowStore().SaveVersion(t.Context(), cat.ID, b, domain.OnFinishLeaveOpen, 0, nil)
 	if err != nil {
-		t.Fatalf("publish: %v", err)
+		t.Fatalf("save: %v", err)
 	}
-	if vid != 0 || len(iss) == 0 {
-		t.Fatalf("an unrunnable workflow must be refused at publish, got vid=%d issues=%v", vid, iss)
+	if versionNo != 0 || len(iss) == 0 {
+		t.Fatalf("an unrunnable workflow must be refused at save, got version %d issues=%v", versionNo, iss)
 	}
 	if n := scanOneInt(t, h.rawDB(t), "SELECT COUNT(*) FROM workflow_versions WHERE category_id=?", cat.ID); n != 0 {
 		t.Errorf("a refused publish must write no version, got %d", n)

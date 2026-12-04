@@ -389,7 +389,7 @@ func TestMCPToolsAsAUser(t *testing.T) {
 	}
 	f.h.publishWorkflow(t, access.ID, domain.WorkflowDefinition{
 		{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText, Required: true}}}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "handle"}},
+		personStep("handle"),
 	})
 	// A user's role drops comments:internal at consent.
 	token, _ := f.mint(t, person, "")
@@ -488,11 +488,11 @@ func TestMCPToolsAsAnAgent(t *testing.T) {
 		t.Fatalf("internal comment = %#v", internal)
 	}
 	detail := toolObject(t, callTool(t, cs, "get_ticket", map[string]any{"ticket_id": ticket.ID}))
-	if len(detail["comments"].([]any)) != 1 || detail["workflow"].(map[string]any)["pending_step"].(map[string]any)["kind"] != "manual_task" {
+	if len(detail["comments"].([]any)) != 1 || detail["workflow"].(map[string]any)["pending_step"].(map[string]any)["kind"] != "form" {
 		t.Fatalf("detail = %#v", detail)
 	}
 	toolProblem(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 2}), problemRejected)
-	done := toolObject(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 1, "solution": "Cleared the tray"}))
+	done := toolObject(t, callTool(t, cs, "complete_workflow_step", map[string]any{"ticket_id": ticket.ID, "position": 1}))
 	if done["workflow"].(map[string]any)["pending_step"] != nil {
 		t.Fatalf("completed = %#v", done)
 	}

@@ -107,10 +107,9 @@ func (s *workflowResponseStore) ListWorkflowResponses(ctx context.Context, ticke
 // WorkflowStepContext resolves ONE pinned step's presentation context for the
 // merged ticket timeline, joined ONLY by the exact requested step index — never
 // by timestamps or occurrence order. A form step decodes its persisted answers
-// through the immutable pinned definition; a manual_task step carries its
-// pinned instruction. A missing pin or answers row, an index outside the
-// pinned bounds, or an automatic (non-presentation) step degrades to (nil, nil);
-// corrupt persisted answers fail closed.
+// through the immutable pinned definition. A missing pin or answers row, an
+// index outside the pinned bounds, or an automatic (non-presentation) step
+// degrades to (nil, nil); corrupt persisted answers fail closed.
 func (s *workflowResponseStore) WorkflowStepContext(ctx context.Context, ticketID int64, stepIndex int) (*application.WorkflowStepContext, error) {
 	definition, err := s.pinnedDefinition(ctx, ticketID)
 	if err != nil || definition == nil {
@@ -135,39 +134,9 @@ func (s *workflowResponseStore) WorkflowStepContext(ctx context.Context, ticketI
 			return nil, fmt.Errorf("sqlite: workflow response step index %d: %w", stepIndex, err)
 		}
 		return &application.WorkflowStepContext{Kind: "form", FormActor: step.Form.Actor, Fields: fields}, nil
-	case step.Type == domain.StepManualTask && step.ManualTask != nil:
-		// Amendment 2 (WA.5): the stored solution joins ONLY here, by the exact
-		// persisted step index against this immutable pinned definition. A
-		// missing row (no solution submitted, or a legacy pre-0009 completion)
-		// yields an empty value — never a fabricated placeholder.
-		solution, err := s.ManualSolution(ctx, ticketID, stepIndex)
-		if err != nil {
-			return nil, err
-		}
-		return &application.WorkflowStepContext{Kind: "manual", Instruction: step.ManualTask.Instructions, Solution: solution}, nil
 	default:
 		return nil, nil // assignment/lifecycle steps carry no presentation context
 	}
-}
-
-// ManualSolution returns the stored solution of one manual-task completion,
-// keyed ONLY by the ticket and the completion event's exact persisted step
-// index. It deliberately does NOT consult the pinned definition: a ticket whose
-// workflow pin was detached by a requester rejection (D4) keeps its historical
-// solution readable, while that step's pinned instruction becomes genuinely
-// unrecoverable. A missing row (no solution submitted, or a legacy pre-0009
-// completion) is an EMPTY value — never a fabricated placeholder. Callers that
-// need the pinned instruction as well keep using WorkflowStepContext.
-func (s *workflowResponseStore) ManualSolution(ctx context.Context, ticketID int64, stepIndex int) (string, error) {
-	var solution string
-	err := s.db.QueryRowContext(ctx, `SELECT solution FROM ticket_manual_solutions WHERE ticket_id=? AND step_index=?`, ticketID, stepIndex).Scan(&solution)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil // no stored solution: nothing to render
-	}
-	if err != nil {
-		return "", fmt.Errorf("sqlite: read workflow step context solution: %w", err)
-	}
-	return solution, nil
 }
 
 func decodeWorkflowResponseFields(definition []domain.FormField, raw []byte) ([]application.WorkflowResponseField, error) {

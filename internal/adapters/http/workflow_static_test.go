@@ -1,19 +1,18 @@
 package httpadapter
 
 import (
+	"html"
 	"net/http"
 	"strings"
 	"testing"
 )
 
-// The workflow builder's browser asset owns the drag geometry and the
-// dirty-state guards, and neither has a browser test for its internals: E2E
-// proves the journeys, so these pins freeze the mechanism those journeys depend
-// on. The approved redesign (issue #395, S3) changed ONE axis and nothing else:
-// the drag reads and writes the vertical axis, while the source/target indexes,
-// the final-step ceiling, the public reorder action and every guard keep the
-// contract they had.
-func TestWorkflowAssetVerticalDragGeometry(t *testing.T) {
+// The builder's browser asset owns the whole editing model, and no Go test can
+// drive it: E2E proves the journeys. These pins freeze the mechanism those
+// journeys depend on — one serialization, one dirty rule, one save path — and
+// guard against the legacy engine creeping back in.
+
+func TestWorkflowAssetSerializesTheWholeDefinition(t *testing.T) {
 	h := newHarness(t)
 	asset := h.get(t, "/static/workflow.js", false)
 	if asset.Code != http.StatusOK {
@@ -21,120 +20,119 @@ func TestWorkflowAssetVerticalDragGeometry(t *testing.T) {
 	}
 	body := asset.Body.String()
 
-	// The vertical axis: pointer position, slot midpoints, indicator offset and
-	// the autoscroll all use the Y coordinate and the vertical scroll offset.
 	for _, want := range []string{
+		// The definition the page posts is derived from the cards, in order.
+		`const cards = () => Array.from(list.querySelectorAll("[data-workflow-card]"))`,
+		"function stepObject(card)",
+		`type: "assign_to_desk"`,
+		`type: "form"`,
+		"function serialize()",
+		"definitionInput.value = serialize()",
+		// Dirty compares the same serialization the save submits, plus the
+		// ending setting, which lives outside the definition array.
+		"function snapshot()",
+		"definition: JSON.parse(serialize()), onFinish: onFinishValue()",
+		"const isDirty = () => baseline !== \"\" && snapshot() !== baseline",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the definition editor must keep %q, got: %.2000s", want, body)
+		}
+	}
+	// The legacy server-draft engine is gone, not merely unused: no structural
+	// action set, no replay queue and no htmx request machinery on this page.
+	for _, gone := range []string{"STRUCTURAL_ACTIONS", "replayStructural", "captureBaseline", "htmx.ajax", "dirty-dialog"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("the legacy builder engine must be gone, found %q", gone)
+		}
+	}
+}
+
+func TestWorkflowAssetEditingAnnouncesAndMovesFocus(t *testing.T) {
+	h := newHarness(t)
+	body := h.get(t, "/static/workflow.js", false).Body.String()
+	for _, want := range []string{
+		// Live announcements for add, move and remove.
+		"announce(copy.liveAdded",
+		"announce(fill(copy.liveMoved",
+		"announce(copy.liveRemoved",
+		// Focus lands on the new card's first control, the moved card's control
+		// and the next card after a removal.
+		"openCard(card, { focus: true })",
+		"next.querySelector(\"[data-workflow-toggle]\")?.focus",
+		"row.querySelector(\"[data-workflow-field-label]\")?.focus",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the editor must keep %q, got: %.2000s", want, body)
+		}
+	}
+}
+
+func TestWorkflowAssetDragAndKeyboardReorder(t *testing.T) {
+	h := newHarness(t)
+	body := h.get(t, "/static/workflow.js", false).Body.String()
+	for _, want := range []string{
+		// Dragging starts from the grip and rewrites the DOM order, which is the
+		// definition order.
+		`event.target.closest("[data-workflow-drag]")`,
 		"event.clientY",
 		"rect.top + rect.height / 2",
-		"list[destination].offsetTop",
-		".scrollTop",
-		"scrollBy(0,",
+		"list.insertBefore(dragging, after ? over.nextSibling : over)",
+		// Alt+Arrow is the keyboard alternative to the pointer drag, next to the
+		// per-card Move up/Move down controls.
+		"event.altKey",
+		`event.key !== "ArrowUp" && event.key !== "ArrowDown"`,
+		"function moveCard(card, delta)",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the vertical drag must use %q, got: %.900s", want, body)
+			t.Errorf("the reorder contract must keep %q, got: %.2000s", want, body)
 		}
 	}
-	// The horizontal axis is gone, not merely unused: a leftover clientX would
-	// silently keep the old geometry on whichever path still called it.
 	for _, gone := range []string{"clientX", "scrollLeft", "offsetLeft"} {
 		if strings.Contains(body, gone) {
-			t.Errorf("the horizontal drag axis must be gone, found %q", gone)
-		}
-	}
-
-	// The reorder contract itself is unchanged: the slot math, the final-step
-	// ceiling, the permanent source/target fields and the explicit reorder
-	// submitter are the public action the server validates.
-	for _, want := range []string{
-		"destination = slot < source ? slot : slot - 1",
-		"if (destination > movable - 1) destination = movable - 1",
-		"named.source.value = String(source)",
-		"named.target.value = String(destination)",
-		`form.elements.namedItem("source_index")`,
-		`form.elements.namedItem("target_index")`,
-		`form.querySelector("[data-workflow-reorder]")`,
-		"named.button.click()",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the reorder contract must keep %q, got: %.900s", want, body)
+			t.Errorf("the builder is vertical; found %q", gone)
 		}
 	}
 }
 
-// TestWorkflowAssetGuardsUnchanged proves the redesign did not touch the
-// machinery S3 requires to survive: the structural action set, the dirty
-// baseline, the carried-dirty pin, the dialogs and the exit guards.
-func TestWorkflowAssetGuardsUnchanged(t *testing.T) {
+func TestWorkflowAssetGuardsUnsavedEdits(t *testing.T) {
 	h := newHarness(t)
 	body := h.get(t, "/static/workflow.js", false).Body.String()
 	for _, want := range []string{
-		"const STRUCTURAL_ACTIONS = new Set([",
-		`"add_step"`,
-		`"remove_step"`,
-		`"move_up"`,
-		`"move_down"`,
-		`"reorder"`,
-		`"change_type"`,
-		`"add_field"`,
-		`"remove_field"`,
-		`const PERSISTING_ACTIONS = new Set([...STRUCTURAL_ACTIONS, "save", "publish"])`,
-		"carriedDirty = true",
-		"function captureBaseline()",
-		"function isDirty()",
-		"function replayStructural(action, path, params)",
-		`const builderForm = () => document.querySelector("#workflow-form")`,
 		`window.addEventListener("beforeunload"`,
 		`window.addEventListener("popstate"`,
+		`leaveDialog?.showModal()`,
+		`data-workflow-leave-stay`,
+		`data-workflow-leave-discard`,
+		// Saving IS a navigation, so the guard must not turn Save into a browser
+		// leave prompt; a refused save still lands on a freshly rendered page.
+		"bypassBeforeUnload = true",
+		"function snapshot()",
+		// Discard restores the server's version; the page render IS the baseline.
+		`data-workflow-discard`,
+		"window.location.reload()",
+		// Leaving through a link follows THAT link, not merely the previous entry.
+		"pendingLeaveHref = href",
+		"window.location.assign(href)",
 	} {
 		if !strings.Contains(body, want) {
-			t.Errorf("the guard machinery must keep %q", want)
-		}
-	}
-	// The dirty baseline is still the builder form alone: the clone control now
-	// lives inside the builder region, so tracking any control outside
-	// #workflow-form would turn choosing a clone source into an unsaved edit.
-	for _, gone := range []string{`querySelectorAll("#workflow-builder`, "source_category_id"} {
-		if strings.Contains(body, gone) {
-			t.Errorf("the dirty baseline must stay on #workflow-form, found %q", gone)
+			t.Errorf("the unsaved-edit guard must keep %q", want)
 		}
 	}
 }
 
-// TestWorkflowTemplateScrollRestorationIsVertical proves the page-level swap
-// restoration that keeps the sequence where the reader left it also moved to
-// the vertical axis, and that adding a step still reveals the new step.
-func TestWorkflowTemplateScrollRestorationIsVertical(t *testing.T) {
-	page := renderGolden(t, "category_workflow", "", lateralBuilderPageData(), false)
+// TestWorkflowBuilderSerializationIsTheDomainWireFormat keeps the template and
+// the browser script honest about the JSON the server parses: the hidden field
+// carries the domain definition and nothing else.
+func TestWorkflowBuilderSerializationIsTheDomainWireFormat(t *testing.T) {
+	body := html.UnescapeString(renderGolden(t, "category_workflow", "", mobileBuilderPageData(), false))
 	for _, want := range []string{
-		"dataset.workflowRailScrollTop",
-		"rail.scrollTop=",
-		"scrollIntoView({block:'nearest'})",
+		`name="definition" value="[`,
+		`"type":"assign_to_desk"`,
+		`"assign_to_desk":{"desk_id":1,"strategy":"least_loaded"}`,
+		`name="expected_version"`,
 	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the swap handler must restore the vertical position with %q, got: %.900s", want, page)
+		if !strings.Contains(body, want) {
+			t.Errorf("the builder payload must contain %q, got: %.3000s", want, body)
 		}
-	}
-	for _, gone := range []string{"workflowRailScrollLeft", "rail.scrollLeft", "rail.scrollWidth"} {
-		if strings.Contains(page, gone) {
-			t.Errorf("the horizontal scroll restoration must be gone, found %q", gone)
-		}
-	}
-}
-
-// TestWorkflowAssetClonePopoverSharesDismissal proves the clone control the
-// version bar hosts is dismissed like every other builder dropdown: one shared
-// selector owns Escape and the outside click, so an open clone popover cannot
-// outlive the interaction that opened it.
-func TestWorkflowAssetClonePopoverSharesDismissal(t *testing.T) {
-	h := newHarness(t)
-	body := h.get(t, "/static/workflow.js", false).Body.String()
-	if !strings.Contains(body, `".workflow-step-menu, .workflow-add-popover, .workflow-field-menu, .workflow-clone"`) {
-		t.Fatalf("the clone popover must join the shared dropdown selector")
-	}
-	if !strings.Contains(body, "closeDropdown(open, { restoreFocus: false })") {
-		t.Errorf("an outside click must close the open dropdown through the shared routine")
-	}
-	if !strings.Contains(body, "closeDropdown(details, { restoreFocus: true })") {
-		t.Errorf("Escape must close the open dropdown and restore focus through the shared routine")
 	}
 }

@@ -199,14 +199,14 @@ func (s *TicketService) createWithWorkflow(ctx context.Context, actor domain.Use
 	trusted := pv.Workflow.Clone()
 	ver := pv.VersionID
 	t.WorkflowVersionID = &ver
-	plan, err := s.runner.PlanInitialAutomatic(ctx, *t, trusted.Clone())
+	plan, err := s.runner.PlanInitialAutomatic(ctx, *t, trusted.Clone(), pv.OnFinish)
 	if err != nil {
 		return nil, err
 	}
 	input := CreateTicketWithRunInput{
 		CategoryID:        in.CategoryID,
 		ExpectedVersionID: pv.VersionID,
-		Workflow:          trusted.Clone(),
+		Workflow:          trusted.WithFinish(pv.OnFinish),
 		Ticket:            t,
 		CreatedAudit:      event,
 		StartedAt:         now,

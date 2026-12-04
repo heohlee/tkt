@@ -76,10 +76,10 @@ func newRoutingFixture(t *testing.T, h *harness) *routingFixture {
 	if err != nil {
 		t.Fatalf("canonical workflow: %v", err)
 	}
-	if _, issues, err := h.store.WorkflowStore().Publish(t.Context(), cat.ID, canonical, nil); err != nil {
-		t.Fatalf("publish workflow: %v", err)
+	if _, issues, err := h.store.WorkflowStore().SaveVersion(t.Context(), cat.ID, canonical, domain.OnFinishLeaveOpen, 0, nil); err != nil {
+		t.Fatalf("save workflow: %v", err)
 	} else if len(issues) > 0 {
-		t.Fatalf("publish workflow rejected: %v", issues)
+		t.Fatalf("save workflow rejected: %v", issues)
 	}
 
 	tkt, err := h.tickets.Create(t.Context(), *f.requester, application.CreateTicketInput{

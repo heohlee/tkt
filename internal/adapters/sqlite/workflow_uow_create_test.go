@@ -24,13 +24,30 @@ import (
 // current_version_id at it; returns the version id.
 func seedPublished(t *testing.T, s *Store, catID int64, def domain.WorkflowDefinition) int64 {
 	t.Helper()
+	return seedPublishedFinishing(t, s, catID, def, domain.OnFinishLeaveOpen)
+}
+
+// seedPublishedFinishing inserts an immutable workflow version with its on-finish
+// setting and points the category's current_version_id at it; returns the version
+// id.
+func seedPublishedFinishing(t *testing.T, s *Store, catID int64, def domain.WorkflowDefinition, onFinish domain.OnFinish) int64 {
+	t.Helper()
 	canon, err := def.MarshalCanonical()
 	if err != nil {
 		t.Fatalf("canonicalize def: %v", err)
 	}
-	res, err := s.db.ExecContext(context.Background(),
-		`INSERT INTO workflow_versions (category_id, version_no, steps_json, published_at) VALUES (?, 1, ?, ?)`,
-		catID, string(canon), "2026-08-06T10:00:00Z")
+	// on_finish exists only after 0049: a migration test that migrates through an
+	// earlier version still arranges its version on that older shape.
+	var res sql.Result
+	if columnExists(t, s, "workflow_versions", "on_finish") {
+		res, err = s.db.ExecContext(context.Background(),
+			`INSERT INTO workflow_versions (category_id, version_no, steps_json, on_finish, published_at) VALUES (?, 1, ?, ?, ?)`,
+			catID, string(canon), string(onFinish), "2026-08-06T10:00:00Z")
+	} else {
+		res, err = s.db.ExecContext(context.Background(),
+			`INSERT INTO workflow_versions (category_id, version_no, steps_json, published_at) VALUES (?, 1, ?, ?)`,
+			catID, string(canon), "2026-08-06T10:00:00Z")
+	}
 	if err != nil {
 		t.Fatalf("insert version: %v", err)
 	}
@@ -39,7 +56,7 @@ func seedPublished(t *testing.T, s *Store, catID int64, def domain.WorkflowDefin
 		t.Fatalf("version id: %v", err)
 	}
 	if _, err := s.db.ExecContext(context.Background(),
-		`INSERT INTO category_workflows (category_id, draft_json, current_version_id) VALUES (?, '[]', ?)
+		`INSERT INTO category_workflows (category_id, current_version_id) VALUES (?, ?)
 		 ON CONFLICT(category_id) DO UPDATE SET current_version_id = excluded.current_version_id`, catID, vid); err != nil {
 		t.Fatalf("point current: %v", err)
 	}
@@ -171,21 +188,8 @@ func TestWorkflowVersionStore_Current_DraftIsolationAndDeepOwnership(t *testing.
 		t.Fatalf("no-row category must be unavailable, got %+v", pv)
 	}
 
-	// Draft-only (category_workflows row, NULL current_version_id): still unavailable,
-	// and draft_json is NEVER consulted for creation.
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO category_workflows (category_id, draft_json, current_version_id) VALUES (?, '[]', NULL)`, cat); err != nil {
-		t.Fatalf("seed draft: %v", err)
-	}
-	pv, err = s.WorkflowVersionStore().GetCurrentVersion(ctx, cat)
-	if err != nil {
-		t.Fatalf("GetCurrentVersion(draft-only): %v", err)
-	}
-	if pv != nil {
-		t.Fatalf("draft-only category must be unavailable (never reads draft_json), got %+v", pv)
-	}
-
 	// Published version: available, correct id + fresh parsed definition.
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do it"}}}
+	def := domain.WorkflowDefinition{personStep("do it")}
 	vid := seedPublished(t, s, cat, def)
 	pv, err = s.WorkflowVersionStore().GetCurrentVersion(ctx, cat)
 	if err != nil {
@@ -196,13 +200,13 @@ func TestWorkflowVersionStore_Current_DraftIsolationAndDeepOwnership(t *testing.
 	}
 
 	// Deep ownership: mutating the returned definition must NOT affect the store.
-	pv.Workflow[0].ManualTask.Instructions = "CORRUPT"
+	pv.Workflow[0].Form.Instructions = "CORRUPT"
 	pv2, err := s.WorkflowVersionStore().GetCurrentVersion(ctx, cat)
 	if err != nil {
 		t.Fatalf("GetCurrentVersion(second): %v", err)
 	}
-	if pv2.Workflow[0].ManualTask.Instructions != "do it" {
-		t.Fatalf("returned workflow aliases store memory: got %q want %q", pv2.Workflow[0].ManualTask.Instructions, "do it")
+	if pv2.Workflow[0].Form.Instructions != "do it" {
+		t.Fatalf("returned workflow aliases store memory: got %q want %q", pv2.Workflow[0].Form.Instructions, "do it")
 	}
 }
 
@@ -224,7 +228,7 @@ func TestWorkflowUoW_Create_HappyActiveRun(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 
@@ -261,22 +265,22 @@ func TestWorkflowUoW_Create_HappyActiveRun(t *testing.T) {
 	}
 }
 
-func TestWorkflowUoW_Create_InitialTerminalSuccess(t *testing.T) {
+func TestWorkflowUoW_Create_FinishResolveOnCreation(t *testing.T) {
+	// A workflow whose every authored step is automatic reaches its on-finish
+	// setting at creation: the routing step runs, then the runtime finish step
+	// resolves the ticket and completes the run.
 	s := newTestDB(t)
-	cat := seedCategory(t, s, "C1")
+	cat, deskID, vid, def := autoFinishFixture(t, s)
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 	now := testClock
-	tr := &domain.AuditEvent{Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: now}
-	ops := []application.WorkflowOperation{application.TransitionOperation{StepIndex: 0, Audit: *tr}}
+	ops := append(leastLoadedCreateOps(deskID, now), finishOp(0, 1, domain.StateInProgress, domain.StateResolved, now))
 	ct := now
-	in := buildCreateInput(cat, vid, req, def, ops, 1, "completed", domain.StateResolved, &ct)
+	in := buildCreateInput(cat, vid, req, def.WithFinish(domain.OnFinishResolve), ops, 2, "completed", domain.StateResolved, &ct)
 	uow := newWorkflowUnitOfWork(s.db)
 	tk, err := uow.CreateTicketWithRun(ctx, in)
 	if err != nil {
-		t.Fatalf("create terminal: %v", err)
+		t.Fatalf("create finishing with resolve: %v", err)
 	}
 	if tk.State != domain.StateResolved {
 		t.Fatalf("ticket state = %s want resolved", tk.State)
@@ -286,12 +290,15 @@ func TestWorkflowUoW_Create_InitialTerminalSuccess(t *testing.T) {
 		t.Fatalf("ticket row = state %s pin %d, want resolved/%d", state, wid, vid)
 	}
 	cur, status, comp := runRow(t, s, tk.ID)
-	if cur != 1 || status != "completed" || comp == nil {
-		t.Fatalf("run = cur %d status %s completed %v, want 1/completed/set", cur, status, comp)
+	if cur != 2 || status != "completed" || comp == nil {
+		t.Fatalf("run = cur %d status %s completed %v, want 2/completed/set", cur, status, comp)
 	}
+	// The finish step leaves no human completion audit behind: only the created
+	// audit, the routing assignment, and the two lifecycle transitions.
 	audits := auditActionOrder(t, s, tk.ID)
-	if len(audits) != 2 || audits[0] != "created||" || audits[1] != "transition|new|resolved" {
-		t.Fatalf("audits = %v want [created, transition new->resolved]", audits)
+	if len(audits) != 4 || audits[0] != "created||" ||
+		audits[2] != "transition|new|in_progress" || audits[3] != "transition|in_progress|resolved" {
+		t.Fatalf("audits = %v want [created, assignment, in_progress, resolved]", audits)
 	}
 	var resolved *string
 	_ = s.db.QueryRow(`SELECT resolved_at FROM tickets WHERE id=?`, tk.ID).Scan(&resolved)
@@ -304,7 +311,7 @@ func TestWorkflowUoW_Create_VersionChangedRollback(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	// Republish: version 2 becomes current.
 	canon, _ := def.MarshalCanonical()
@@ -331,7 +338,7 @@ func TestWorkflowUoW_Create_IdentityMismatchRollback(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 
@@ -363,7 +370,7 @@ func TestWorkflowUoW_Create_LeastLoadedStepMismatchRollback(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 	ops := []application.WorkflowOperation{application.LeastLoadedAssignmentOperation{StepIndex: 0, DeskID: 7}}
@@ -380,7 +387,7 @@ func TestWorkflowUoW_Create_OperationFailureRollback(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 	// First op writes a form answer (a partial planned write), then a nil op
@@ -401,7 +408,7 @@ func TestWorkflowUoW_Create_UserPreconditionRollback(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	inactive := seedUser(t, s, "Dead", "dead@x", false)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 	// Assignee is inactive -> the fixed plan's precondition fails, total rollback.
@@ -515,6 +522,14 @@ func seedDeskWithMemberNamed(t *testing.T, s *Store, memberID int64, name string
 // audits/answers, run cursor/status unchanged, and ticket state/assignee unchanged.
 func assertApplyNoWrites(t *testing.T, s *Store, tk domain.Ticket) {
 	t.Helper()
+	assertApplyNoWritesAt(t, s, tk, 0, "active")
+}
+
+// assertApplyNoWritesAt is assertApplyNoWrites for a run that was NOT waiting at
+// cursor 0 when the plan was refused (the finish step fixtures put the run on
+// the version's runtime step).
+func assertApplyNoWritesAt(t *testing.T, s *Store, tk domain.Ticket, wantCursor int, wantStatus string) {
+	t.Helper()
 	var audits, answers int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE ticket_id=?`, tk.ID).Scan(&audits)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ticket_form_answers WHERE ticket_id=?`, tk.ID).Scan(&answers)
@@ -522,8 +537,8 @@ func assertApplyNoWrites(t *testing.T, s *Store, tk domain.Ticket) {
 		t.Fatalf("rejected apply wrote audits=%d answers=%d, want 0/0", audits, answers)
 	}
 	cur, status, comp := runRow(t, s, tk.ID)
-	if cur != 0 || status != "active" || comp != nil {
-		t.Fatalf("rejected apply changed run: cur=%d status=%s comp=%v, want 0/active/<nil>", cur, status, comp)
+	if cur != wantCursor || status != wantStatus || comp != nil {
+		t.Fatalf("rejected apply changed run: cur=%d status=%s comp=%v, want %d/%s/<nil>", cur, status, comp, wantCursor, wantStatus)
 	}
 	state, assignee, _ := ticketRow(t, s, tk.ID)
 	if state != string(tk.State) || !sameIntPtr(assignee, tk.UserID) {
@@ -731,32 +746,36 @@ func TestWorkflowUoW_Apply_FormAnswerSuccess(t *testing.T) {
 	}
 }
 
-func TestWorkflowUoW_Apply_ManualStepAuditSuccess(t *testing.T) {
-	// A coherent single-request completion of a MANUAL step: the workflow_step
-	// human audit only, cursor ->1, state/assignee unchanged (manual_task writes
-	// no answer).
+func TestWorkflowUoW_Apply_PersonStepAuditSuccess(t *testing.T) {
+	// A coherent single-request completion of an INSTRUCTIONS-ONLY person step:
+	// the empty answer array plus the assignee-form audit, cursor ->1,
+	// state/assignee unchanged.
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	v := vid
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 8, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
 	seedRun(t, s, tk.ID, 0, "active", now)
 	ctx := context.Background()
-	plan := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
+	plan := buildApplyPlan(tk, vid, def, agent, "A", applyPersonOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
 	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan); err != nil {
 		t.Fatalf("manual apply: %v", err)
 	}
 	gotAudits := auditActionOrder(t, s, tk.ID)
-	if len(gotAudits) != 1 || gotAudits[0] != "workflow_manual_task||" {
-		t.Fatalf("audit = %v want [workflow_manual_task||]", gotAudits)
+	if len(gotAudits) != 1 || gotAudits[0] != "workflow_assignee_form||" {
+		t.Fatalf("audit = %v want [workflow_assignee_form||]", gotAudits)
+	}
+	var answer string
+	if err := s.db.QueryRow(`SELECT answers_json FROM ticket_form_answers WHERE ticket_id=?`, tk.ID).Scan(&answer); err != nil || answer != "[]" {
+		t.Fatalf("instructions-only answers = %q err=%v, want []", answer, err)
 	}
 	var actor string
 	var actorID *int64
-	if err := s.db.QueryRow(`SELECT actor, actor_user_id FROM audit_events WHERE ticket_id=? AND action='workflow_manual_task'`, tk.ID).Scan(&actor, &actorID); err != nil {
+	if err := s.db.QueryRow(`SELECT actor, actor_user_id FROM audit_events WHERE ticket_id=? AND action='workflow_assignee_form'`, tk.ID).Scan(&actor, &actorID); err != nil {
 		t.Fatalf("read step audit: %v", err)
 	}
 	if actor != "A" || actorID == nil || *actorID != agent {
@@ -771,27 +790,25 @@ func TestWorkflowUoW_Apply_ManualStepAuditSuccess(t *testing.T) {
 	}
 }
 
-func TestWorkflowUoW_Apply_TerminalTransitionSuccess(t *testing.T) {
-	// A coherent single-request completion of a terminal RESOLVE step: the
-	// exact Ticket.Transition audit, a COMPLETED run with CompletedAt >=
-	// StartedAt, and resolved_at stamped.
+func TestWorkflowUoW_Apply_FinishTransitionSuccess(t *testing.T) {
+	// A coherent single-request completion of the LAST authored step runs the
+	// version's finish step in the SAME plan: the exact Ticket.Transition audit,
+	// a COMPLETED run with CompletedAt, and resolved_at stamped.
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := waitingFormDef()
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	started := testClock
 	v := vid
-	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 9, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: started, UpdatedAt: started, WorkflowVersionID: &v})
+	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 9, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, CreatedAt: started, UpdatedAt: started, WorkflowVersionID: &v})
 	seedRun(t, s, tk.ID, 0, "active", started)
 	ctx := context.Background()
-	tr := domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: started}
-	ops := []application.WorkflowOperation{application.TransitionOperation{StepIndex: 0, Audit: tr}}
+	ops := append(waitingFormOps(started, tk, req, "Req"), finishOp(tk.ID, 1, domain.StateNew, domain.StateResolved, started))
 	ct := started
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateResolved, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), req, "Req", ops, 2, "completed", domain.StateResolved, nil, &ct)
 	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan); err != nil {
-		t.Fatalf("terminal apply: %v", err)
+		t.Fatalf("finish apply: %v", err)
 	}
 	state, _, _ := ticketRow(t, s, tk.ID)
 	if state != "resolved" {
@@ -805,12 +822,13 @@ func TestWorkflowUoW_Apply_TerminalTransitionSuccess(t *testing.T) {
 		t.Fatal("resolved_at must be stamped on terminal resolve")
 	}
 	cur, status, comp := runRow(t, s, tk.ID)
-	if cur != 1 || status != "completed" || comp == nil {
-		t.Fatalf("run = cur %d status %s completed %v, want 1/completed/set", cur, status, comp)
+	if cur != 2 || status != "completed" || comp == nil {
+		t.Fatalf("run = cur %d status %s completed %v, want 2/completed/set", cur, status, comp)
 	}
 	gotAudits := auditActionOrder(t, s, tk.ID)
-	if len(gotAudits) != 1 || gotAudits[0] != "transition|new|resolved" {
-		t.Fatalf("audit = %v want [transition|new|resolved]", gotAudits)
+	want := []string{"workflow_requester_form||", "transition|new|resolved"}
+	if len(gotAudits) != len(want) || gotAudits[0] != want[0] || gotAudits[1] != want[1] {
+		t.Fatalf("audits = %v want %v", gotAudits, want)
 	}
 }
 
@@ -820,10 +838,11 @@ func TestWorkflowUoW_Apply_TerminalTransitionSuccess(t *testing.T) {
 
 // applyManualClaimOps is superseded by applyClaimOps (same literal sequence).
 
-// manualTaskDef is a pinned single manual_task step — the exact pinned step that
-// authorizes a manual workflow_step completion.
-func manualTaskDef() domain.WorkflowDefinition {
-	return domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+// personStepDef is a pinned single person step (assignee form, instructions
+// only) — the exact pinned step that authorizes a person completion with no
+// answers at all.
+func personStepDef() domain.WorkflowDefinition {
+	return domain.WorkflowDefinition{personStep("do")}
 }
 
 // formDef is a pinned single requester-form step — the exact pinned step that
@@ -832,13 +851,13 @@ func formDef() domain.WorkflowDefinition {
 	return domain.WorkflowDefinition{{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorRequester, Fields: []domain.FormField{{Key: "k", Label: "K", Kind: domain.FieldShortText}}}}}
 }
 
-// coherentManualPlan builds a FULLY coherent manual_step completion plan: a
-// single workflow_step audit at step 0 on the current assignee, cursor ->1,
-// state/assignee unchanged. It is used as the coherent base for the pure
+// coherentPersonPlan builds a FULLY coherent person-step completion plan: the
+// empty answer plus the completion audit at step 0 on the current assignee,
+// cursor ->1, state/assignee unchanged. It is used as the coherent base for the pure
 // immutable-fact recheck conflicts so the overridden field is the sole defect.
-func coherentManualPlan(tk domain.Ticket, def domain.WorkflowDefinition, vid int64, actor int64, now time.Time) application.WorkflowMutationPlan {
+func coherentPersonPlan(tk domain.Ticket, def domain.WorkflowDefinition, vid int64, actor int64, now time.Time) application.WorkflowMutationPlan {
 	nxt := tk.UserID
-	return buildApplyPlan(tk, vid, def, actor, "A", applyManualOps(now, tk, actor), 1, "active", tk.State, nxt, nil)
+	return buildApplyPlan(tk, vid, def, actor, "A", applyPersonOps(now, tk, actor), 1, "active", tk.State, nxt, nil)
 }
 
 func TestWorkflowUoW_Apply_StalePinnedVersionNoWrites(t *testing.T) {
@@ -846,13 +865,13 @@ func TestWorkflowUoW_Apply_StalePinnedVersionNoWrites(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 10, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
 	ctx := context.Background()
-	plan := coherentManualPlan(tk, def, vid, agent, now)
+	plan := coherentPersonPlan(tk, def, vid, agent, now)
 	plan.ExpectedVersionID = vid + 999 // stale pinned version
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -866,15 +885,15 @@ func TestWorkflowUoW_Apply_StaleWorkflowContentNoWrites(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 11, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
 	ctx := context.Background()
-	plan := coherentManualPlan(tk, def, vid, agent, now)
+	plan := coherentPersonPlan(tk, def, vid, agent, now)
 	// The plan's snapshot disagrees with the persisted immutable steps_json.
-	plan.Workflow = domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "CORRUPT"}}}
+	plan.Workflow = domain.WorkflowDefinition{personStep("CORRUPT")}
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
 		t.Fatalf("stale workflow content must conflict, got %v", err)
@@ -887,13 +906,13 @@ func TestWorkflowUoW_Apply_RequesterMismatchNoWrites(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 12, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
 	ctx := context.Background()
-	plan := coherentManualPlan(tk, def, vid, agent, now)
+	plan := coherentPersonPlan(tk, def, vid, agent, now)
 	plan.RequesterUserID = int64dup(&agent) // contradicts persisted requester
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -907,13 +926,13 @@ func TestWorkflowUoW_Apply_AssigneeMismatchNoWrites(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 13, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
 	ctx := context.Background()
-	plan := coherentManualPlan(tk, def, vid, agent, now)
+	plan := coherentPersonPlan(tk, def, vid, agent, now)
 	plan.AssigneeUserID = int64dup(&req) // contradicts persisted current assignee
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -1062,7 +1081,7 @@ func TestWorkflowVersionStore_Current_InvalidDefinitionErrors(t *testing.T) {
 	}
 	var vid int64
 	_ = s.db.QueryRow(`SELECT id FROM workflow_versions WHERE category_id=? AND version_no=1`, cat).Scan(&vid)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO category_workflows (category_id, draft_json, current_version_id) VALUES (?, '[]', ?) ON CONFLICT(category_id) DO UPDATE SET current_version_id=excluded.current_version_id`, cat, vid); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO category_workflows (category_id, current_version_id) VALUES (?, ?) ON CONFLICT(category_id) DO UPDATE SET current_version_id=excluded.current_version_id`, cat, vid); err != nil {
 		t.Fatalf("point current: %v", err)
 	}
 	pv, err := s.WorkflowVersionStore().GetCurrentVersion(ctx, cat)
@@ -1086,7 +1105,7 @@ func TestWorkflowUoW_Apply_InvalidPinnedDefinitionErrors(t *testing.T) {
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 20, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	plan := buildApplyPlan(tk, vid, def, agent, "Ag", nil, 0, "active", domain.StateNew, &agent, nil)
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if err == nil {
@@ -1133,11 +1152,14 @@ func applyFormOps(now time.Time, tk domain.Ticket, actor int64, answers string) 
 	}
 }
 
-// applyManualOps returns the coherent manual-step operation group: a single
-// workflow_step audit at step 0 (manual_task completes with no answer/write).
-func applyManualOps(now time.Time, tk domain.Ticket, actor int64) []application.WorkflowOperation {
-	ws := domain.AuditEvent{TicketID: tk.ID, Actor: "A", ActorUserID: &actor, Action: domain.ActionWorkflowManualTask, CreatedAt: now}
-	return []application.WorkflowOperation{application.WorkflowStepOperation{StepIndex: 0, Audit: ws}}
+// applyPersonOps returns the coherent person-step operation group: the empty
+// answer array plus the assignee-form completion audit at step 0.
+func applyPersonOps(now time.Time, tk domain.Ticket, actor int64) []application.WorkflowOperation {
+	ws := domain.AuditEvent{TicketID: tk.ID, Actor: "A", ActorUserID: &actor, Action: domain.ActionWorkflowAssigneeForm, CreatedAt: now}
+	return []application.WorkflowOperation{
+		application.FormAnswerOperation{StepIndex: 0, AnswersJSON: []byte(`[]`), SubmittedByUserID: actor, SubmittedAt: now},
+		application.WorkflowStepOperation{StepIndex: 0, Audit: ws},
+	}
 }
 
 func TestWorkflowUoW_Apply_StepTypeMismatchConflict(t *testing.T) {
@@ -1148,7 +1170,7 @@ func TestWorkflowUoW_Apply_StepTypeMismatchConflict(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	deskID := seedDeskWithMember(t, s, agent)
 	now := testClock
@@ -1259,29 +1281,32 @@ func TestWorkflowUoW_Apply_TransitionActorUserIDNilConflict(t *testing.T) {
 }
 
 func TestWorkflowUoW_Apply_WorkflowStepAtTerminalConflict(t *testing.T) {
-	// A workflow_step human audit must not be fabricated at a terminal step
-	// (resolve/close have no human completion audit).
+	// A workflow_step human audit must not be fabricated at the runtime FINISH
+	// step (resolve/close have no human completion audit).
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := waitingFormDef()
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 34, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
-	seedRun(t, s, tk.ID, 0, "active", now)
+	// The run waits ON the finish step: no production path leaves it there, which
+	// is exactly why the adapter must refuse the fabrication on its own.
+	seedRun(t, s, tk.ID, 1, "active", now)
 	ctx := context.Background()
 	ops := []application.WorkflowOperation{
-		application.TransitionOperation{StepIndex: 0, Audit: domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: now}},
-		application.WorkflowStepOperation{StepIndex: 0, Audit: domain.AuditEvent{TicketID: tk.ID, Actor: "Ag", ActorUserID: &agent, Action: domain.ActionWorkflowStep, CreatedAt: now}},
+		finishOp(tk.ID, 1, domain.StateNew, domain.StateResolved, now),
+		application.WorkflowStepOperation{StepIndex: 1, Audit: domain.AuditEvent{TicketID: tk.ID, Actor: "Ag", ActorUserID: &agent, Action: domain.ActionWorkflowStep, CreatedAt: now}},
 	}
 	ct := now
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateResolved, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "Ag", ops, 2, "completed", domain.StateResolved, &agent, &ct)
+	plan.ExpectedCursor = 1
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
-		t.Fatalf("workflow_step audit at terminal step must conflict, got %v", err)
+		t.Fatalf("workflow_step audit at the finish step must conflict, got %v", err)
 	}
-	assertApplyNoWrites(t, s, tk)
+	assertApplyNoWritesAt(t, s, tk, 1, "active")
 }
 
 func TestWorkflowUoW_Apply_WrongAuditTicketIDConflict(t *testing.T) {
@@ -1339,22 +1364,21 @@ func TestWorkflowUoW_Apply_CompletedBeforeStartedConflict(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := waitingFormDef()
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	started := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 37, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: started, UpdatedAt: started, WorkflowVersionID: &vid})
-	seedRun(t, s, tk.ID, 0, "active", started)
+	seedRun(t, s, tk.ID, 1, "active", started)
 	ctx := context.Background()
 	before := started.Add(-time.Hour) // completion before start
-	ops := []application.WorkflowOperation{
-		application.TransitionOperation{StepIndex: 0, Audit: domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: before}},
-	}
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateResolved, &agent, &before)
+	ops := []application.WorkflowOperation{finishOp(tk.ID, 1, domain.StateNew, domain.StateResolved, before)}
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "Ag", ops, 2, "completed", domain.StateResolved, &agent, &before)
+	plan.ExpectedCursor = 1
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
 		t.Fatalf("completion before run start must conflict, got %v", err)
 	}
-	assertApplyNoWrites(t, s, tk)
+	assertApplyNoWritesAt(t, s, tk, 1, "active")
 }
 
 // TestWorkflowUoW_Apply_UserPreconditionConflicts proves the Apply recheck maps
@@ -1420,21 +1444,26 @@ func TestWorkflowUoW_Apply_UserPreconditionConflicts(t *testing.T) {
 			cat := seedCategory(t, s, "C1")
 			req := seedUser(t, s, "Req", "r@x", true)
 			agent := seedUser(t, s, "Ag", "a@x", true)
-			def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+			def := domain.WorkflowDefinition{personStep("do")}
 			vid := seedPublished(t, s, cat, def)
 			now := testClock
 			tk := seedPinnedTicket(t, s, domain.Ticket{Number: 90, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 			seedRun(t, s, tk.ID, 0, "active", now)
 			tk.UserID = &agent // default coherent current assignee
-			p := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
+			p := buildApplyPlan(tk, vid, def, agent, "A", applyPersonOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
 			_ = req
 			if overrideActor, _ := tc.mutate(s, &tk, &p); overrideActor != 0 {
 				p.ActorUserID = overrideActor
 				p.ActorName = "A"
-				ws := p.Operations[0].(application.WorkflowStepOperation)
+				// The person group is [answer, completion audit]: rewrite BOTH so the
+				// only defect is the actor identity.
+				fa := p.Operations[0].(application.FormAnswerOperation)
+				fa.SubmittedByUserID = overrideActor
+				p.Operations[0] = fa
+				ws := p.Operations[1].(application.WorkflowStepOperation)
 				ws.Audit.ActorUserID = &overrideActor
 				ws.Audit.Actor = "A"
-				p.Operations[0] = ws
+				p.Operations[1] = ws
 			}
 			_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctxForTest(), p)
 			if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -1576,7 +1605,7 @@ func TestWorkflowUoW_Apply_EmptyOpsCannotAdvanceHuman(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 200, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
@@ -1598,7 +1627,7 @@ func TestWorkflowUoW_Apply_EmptyOpsAtActiveRunNoAdvance(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 201, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
@@ -1619,8 +1648,8 @@ func TestWorkflowUoW_Apply_SkippedCurrentHumanStep(t *testing.T) {
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
 	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "one"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "two"}},
+		personStep("one"),
+		personStep("two"),
 	}
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
@@ -1644,7 +1673,7 @@ func TestWorkflowUoW_Apply_DuplicateGroupOperation(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 203, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
@@ -1695,12 +1724,12 @@ func TestWorkflowUoW_Apply_NextCursorMismatch(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 205, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
-	ops := applyManualOps(now, tk, agent)
+	ops := applyPersonOps(now, tk, agent)
 	plan := buildApplyPlan(tk, vid, def, agent, "A", ops, 2, "active", domain.StateNew, &agent, nil)
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -1750,21 +1779,22 @@ func TestWorkflowUoW_Apply_TransitionExtraReasonOrNoteConflict(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := waitingFormDef()
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	started := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 207, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: started, UpdatedAt: started, WorkflowVersionID: &vid})
-	seedRun(t, s, tk.ID, 0, "active", started)
+	seedRun(t, s, tk.ID, 1, "active", started)
 	reason := "why"
 	tr := domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), Reason: &reason, CreatedAt: started}
-	ops := []application.WorkflowOperation{application.TransitionOperation{StepIndex: 0, Audit: tr}}
+	ops := []application.WorkflowOperation{application.TransitionOperation{StepIndex: 1, Audit: tr}}
 	ct := started
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateResolved, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "Ag", ops, 2, "completed", domain.StateResolved, &agent, &ct)
+	plan.ExpectedCursor = 1
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
 		t.Fatalf("transition with an extra reason must conflict, got %v", err)
 	}
-	assertApplyNoWrites(t, s, tk)
+	assertApplyNoWritesAt(t, s, tk, 1, "active")
 }
 
 func TestWorkflowUoW_Apply_WorkflowStepExtraFieldConflict(t *testing.T) {
@@ -1774,7 +1804,7 @@ func TestWorkflowUoW_Apply_WorkflowStepExtraFieldConflict(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 208, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
@@ -1797,12 +1827,12 @@ func TestWorkflowUoW_Apply_BadResultRunFacts(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 209, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
-	plan := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
+	plan := buildApplyPlan(tk, vid, def, agent, "A", applyPersonOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
 	plan.Result.Run.CurrentStepIndex = 5 // contradicts set cursor 1
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -1818,12 +1848,12 @@ func TestWorkflowUoW_Apply_BadResultTicketFacts(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 210, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &vid})
 	seedRun(t, s, tk.ID, 0, "active", now)
-	plan := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
+	plan := buildApplyPlan(tk, vid, def, agent, "A", applyPersonOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
 	resTicket := tk
 	resTicket.State = domain.StateResolved // contradicts simulated new
 	plan.Result.Ticket = &resTicket
@@ -1840,7 +1870,7 @@ func TestWorkflowUoW_Create_WrongNonzeroCreatedAuditTicketID(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	in := buildCreateInput(cat, vid, req, def, nil, 0, "active", domain.StateNew, nil)
 	in.CreatedAudit.TicketID = 999
@@ -1855,15 +1885,12 @@ func TestWorkflowUoW_Create_WrongNonzeroTransitionTicketID(t *testing.T) {
 	// Creation only accepts a ZERO placeholder transition-audit ticket id; a wrong
 	// nonzero id must be rejected, never silently overwritten with the new id.
 	s := newTestDB(t)
-	cat := seedCategory(t, s, "C1")
+	cat, deskID, vid, def := autoFinishFixture(t, s)
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
 	now := testClock
-	tr := domain.AuditEvent{TicketID: 999, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: now}
-	ops := []application.WorkflowOperation{application.TransitionOperation{StepIndex: 0, Audit: tr}}
+	ops := append(leastLoadedCreateOps(deskID, now), finishOp(999, 1, domain.StateInProgress, domain.StateResolved, now))
 	ct := now
-	in := buildCreateInput(cat, vid, req, def, ops, 1, "completed", domain.StateResolved, &ct)
+	in := buildCreateInput(cat, vid, req, def.WithFinish(domain.OnFinishResolve), ops, 2, "completed", domain.StateResolved, &ct)
 	_, err := newWorkflowUnitOfWork(s.db).CreateTicketWithRun(context.Background(), in)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
 		t.Fatalf("nonzero transition-audit ticket id must conflict, got %v", err)
@@ -1875,29 +1902,26 @@ func TestWorkflowUoW_Create_WrongNonzeroTransitOpAuditZeroAccepted(t *testing.T)
 	// A ZERO transition-audit ticket-id placeholder is accepted and stamped with
 	// the store-assigned id, atomically.
 	s := newTestDB(t)
-	cat := seedCategory(t, s, "C1")
+	cat, deskID, vid, def := autoFinishFixture(t, s)
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
 	now := testClock
-	tr := domain.AuditEvent{Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: now}
-	ops := []application.WorkflowOperation{application.TransitionOperation{StepIndex: 0, Audit: tr}}
+	ops := append(leastLoadedCreateOps(deskID, now), finishOp(0, 1, domain.StateInProgress, domain.StateResolved, now))
 	ct := now
-	in := buildCreateInput(cat, vid, req, def, ops, 1, "completed", domain.StateResolved, &ct)
+	in := buildCreateInput(cat, vid, req, def.WithFinish(domain.OnFinishResolve), ops, 2, "completed", domain.StateResolved, &ct)
 	tk, err := newWorkflowUnitOfWork(s.db).CreateTicketWithRun(context.Background(), in)
 	if err != nil {
 		t.Fatalf("create with zero placeholder audit id: %v", err)
 	}
 	// The persisted transition audit must carry the STORE-assigned ticket id.
 	var aid int64
-	if err := s.db.QueryRow(`SELECT ticket_id FROM audit_events WHERE ticket_id=? AND action='transition'`, tk.ID).Scan(&aid); err != nil {
+	if err := s.db.QueryRow(`SELECT ticket_id FROM audit_events WHERE ticket_id=? AND action='transition' AND to_value='resolved'`, tk.ID).Scan(&aid); err != nil {
 		t.Fatalf("read transition audit: %v", err)
 	}
 	if aid != tk.ID {
 		t.Fatalf("persisted transition audit ticket id = %d, want assigned id %d", aid, tk.ID)
 	}
-	if cur, status, _ := runRow(t, s, tk.ID); cur != 1 || status != "completed" {
-		t.Fatalf("run = cur %d status %s, want 1/completed", cur, status)
+	if cur, status, _ := runRow(t, s, tk.ID); cur != 2 || status != "completed" {
+		t.Fatalf("run = cur %d status %s, want 2/completed", cur, status)
 	}
 }
 
@@ -1911,31 +1935,28 @@ func TestWorkflowUoW_Create_WrongNonzeroTransitOpAuditZeroAccepted(t *testing.T)
 // Result with exact ticket/run identities.
 
 func TestWorkflowUoW_Apply_HumanThenAutomaticTail(t *testing.T) {
-	// A MANUAL human step immediately followed by an automatic RESOLVE completes in
-	// the SAME request (runner-valid human->automatic tail). The group parser must
-	// consume ONLY each group's prefix and continue with the contiguous automatic
-	// group, never requiring a human group to absorb the whole remaining plan.
+	// The last HUMAN step immediately followed by the version's finish step
+	// completes in the SAME request. The group parser must consume ONLY each
+	// group's prefix and continue with the contiguous automatic group, never
+	// requiring a human group to absorb the whole remaining plan.
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "one"}},
-		{Type: domain.StepResolve},
-	}
-	vid := seedPublished(t, s, cat, def)
+	def := domain.WorkflowDefinition{personStep("one")}
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	now := testClock
 	v := vid
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 300, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateInProgress, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
 	seedRun(t, s, tk.ID, 0, "active", now)
-	ws := domain.AuditEvent{TicketID: tk.ID, Actor: "A", ActorUserID: &agent, Action: domain.ActionWorkflowManualTask, CreatedAt: now}
-	tr := domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("in_progress"), ToValue: ptr("resolved"), CreatedAt: now}
+	ws := domain.AuditEvent{TicketID: tk.ID, Actor: "A", ActorUserID: &agent, Action: domain.ActionWorkflowAssigneeForm, CreatedAt: now}
 	ops := []application.WorkflowOperation{
+		application.FormAnswerOperation{StepIndex: 0, AnswersJSON: []byte(`[]`), SubmittedByUserID: agent, SubmittedAt: now},
 		application.WorkflowStepOperation{StepIndex: 0, Audit: ws},
-		application.TransitionOperation{StepIndex: 1, Audit: tr},
+		finishOp(tk.ID, 1, domain.StateInProgress, domain.StateResolved, now),
 	}
 	ct := now
-	plan := buildApplyPlan(tk, vid, def, agent, "A", ops, 2, "completed", domain.StateResolved, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "A", ops, 2, "completed", domain.StateResolved, &agent, &ct)
 	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan); err != nil {
 		t.Fatalf("human->automatic tail apply must succeed, got %v", err)
 	}
@@ -1944,7 +1965,7 @@ func TestWorkflowUoW_Apply_HumanThenAutomaticTail(t *testing.T) {
 		t.Fatalf("ticket state = %s want resolved", state)
 	}
 	gotAudits := auditActionOrder(t, s, tk.ID)
-	want := []string{"workflow_manual_task||", "transition|in_progress|resolved"}
+	want := []string{"workflow_assignee_form||", "transition|in_progress|resolved"}
 	if strings.Join(gotAudits, ";") != strings.Join(want, ";") {
 		t.Fatalf("audit order = %v want %v", gotAudits, want)
 	}
@@ -1953,64 +1974,67 @@ func TestWorkflowUoW_Apply_HumanThenAutomaticTail(t *testing.T) {
 	}
 }
 
-func TestWorkflowUoW_Apply_TerminalAlreadyStateNoop(t *testing.T) {
-	// A resolve step on an already-resolved ticket completes as a no-op with NO
-	// transition: the runner advances the cursor to len(def) and marks the run
-	// completed exactly. Empty ops at an already-terminal step are valid; the same
-	// empty plan on a pending HUMAN step is invalid (covered elsewhere).
+func TestWorkflowUoW_Apply_FinishAlreadyStateNoop(t *testing.T) {
+	// A resolve finish step on an already-resolved ticket completes as a no-op
+	// with NO transition: the run reaches the end of the walked definition and is
+	// marked completed exactly. The finish step is the version's setting, so the
+	// authored definition is the human step before it.
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := domain.WorkflowDefinition{personStep("one")}
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	now := testClock
 	v := vid
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 301, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateResolved, UserID: &agent, CreatedAt: now, UpdatedAt: now, ResolvedAt: &now, WorkflowVersionID: &v})
-	seedRun(t, s, tk.ID, 0, "active", now)
+	// The run waits on the finish step: the human step is already done.
+	seedRun(t, s, tk.ID, 1, "active", now)
 	ct := now
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", nil, 1, "completed", domain.StateResolved, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "Ag", nil, 2, "completed", domain.StateResolved, &agent, &ct)
+	plan.ExpectedCursor = 1
 	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan); err != nil {
-		t.Fatalf("terminal already-state no-op apply must succeed, got %v", err)
+		t.Fatalf("finish already-state no-op apply must succeed, got %v", err)
 	}
 	state, _, _ := ticketRow(t, s, tk.ID)
 	if state != "resolved" {
 		t.Fatalf("ticket state = %s want resolved (unchanged no-op)", state)
 	}
-	if cur, status, comp := runRow(t, s, tk.ID); cur != 1 || status != "completed" || comp == nil {
-		t.Fatalf("run = cur %d status %s completed %v, want 1/completed/set", cur, status, comp)
+	if cur, status, comp := runRow(t, s, tk.ID); cur != 2 || status != "completed" || comp == nil {
+		t.Fatalf("run = cur %d status %s completed %v, want 2/completed/set", cur, status, comp)
 	}
 	var audits int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE ticket_id=?`, tk.ID).Scan(&audits)
 	if audits != 0 {
-		t.Fatalf("terminal no-op wrote %d audit events, want 0", audits)
+		t.Fatalf("finish no-op wrote %d audit events, want 0", audits)
 	}
 }
 
 func TestWorkflowUoW_Apply_ResolveExtraTransitionRejected(t *testing.T) {
-	// A resolve step is exactly ONE transition. Two resolve-type transitions in one
+	// A resolve finish step is exactly ONE transition. Two transitions in one
 	// group is a fabricated group and must be rejected, never silently applied.
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := domain.WorkflowDefinition{personStep("one")}
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	now := testClock
 	v := vid
-	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 310, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
-	seedRun(t, s, tk.ID, 0, "active", now)
+	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 310, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateResolved, UserID: &agent, CreatedAt: now, UpdatedAt: now, ResolvedAt: &now, WorkflowVersionID: &v})
+	seedRun(t, s, tk.ID, 1, "active", now)
 	ops := []application.WorkflowOperation{
-		application.TransitionOperation{StepIndex: 0, Audit: domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("new"), ToValue: ptr("resolved"), CreatedAt: now}},
-		application.TransitionOperation{StepIndex: 0, Audit: domain.AuditEvent{TicketID: tk.ID, Actor: "workflow", Action: domain.ActionTransition, Field: ptr("state"), FromValue: ptr("resolved"), ToValue: ptr("closed"), CreatedAt: now}},
+		finishOp(tk.ID, 1, domain.StateResolved, domain.StateClosed, now),
+		finishOp(tk.ID, 1, domain.StateClosed, domain.StateResolved, now),
 	}
 	ct := now
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateClosed, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "Ag", ops, 2, "completed", domain.StateResolved, &agent, &ct)
+	plan.ExpectedCursor = 1
 	_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
 	if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
-		t.Fatalf("resolve with two transitions must conflict, got %v", err)
+		t.Fatalf("resolve finish step with two transitions must conflict, got %v", err)
 	}
-	assertApplyNoWrites(t, s, tk)
+	assertApplyNoWritesAt(t, s, tk, 1, "active")
 }
 
 func TestWorkflowUoW_Apply_ClaimNewMissingTransitionRejected(t *testing.T) {
@@ -2126,13 +2150,13 @@ func TestWorkflowUoW_Apply_ResultFactsRequiredRejected(t *testing.T) {
 			cat := seedCategory(t, s, "C1")
 			req := seedUser(t, s, "Req", "r@x", true)
 			agent := seedUser(t, s, "Ag", "a@x", true)
-			def := manualTaskDef()
+			def := personStepDef()
 			vid := seedPublished(t, s, cat, def)
 			now := testClock
 			v := vid
 			tk := seedPinnedTicket(t, s, domain.Ticket{Number: 340, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
 			seedRun(t, s, tk.ID, 0, "active", now)
-			plan := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
+			plan := buildApplyPlan(tk, vid, def, agent, "A", applyPersonOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
 			tc.mutate(s, tk, &plan)
 			_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
 			if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
@@ -2347,42 +2371,23 @@ func mkTransitions(ticketID int64, stepIdx int, pairs ...[2]string) []applicatio
 	return ops
 }
 
-// TestWorkflowUoW_Apply_TerminalMatrix is the EXACT resolve/close state/step
-// matrix over every starting ticket state, including wrong-but-domain-legal
-// transitions (a legal Ticket.Transition that is the WRONG outcome for the step)
-// and cancelled rejection. Every non-matched transition/state must be a typed
-// conflict with zero writes; every matched one persists exactly the expected
-// transition and completed-run facts.
-func TestWorkflowUoW_Apply_TerminalMatrix(t *testing.T) {
-	now := testClock
-	nowStr := formatTime(now)
-	startedStr := nowStr
+// TestWorkflowUoW_Apply_FinishWrongTransitionRejected covers the wrong-but-
+// domain-legal sequences: a transition the Ticket state machine ALLOWS but whose
+// outcome is not the finish step's must be a typed conflict with zero writes. The
+// correct matrices are covered by TestWorkflowUoW_FinishPersistedMatrix through
+// the real runner.
+func TestWorkflowUoW_Apply_FinishWrongTransitionRejected(t *testing.T) {
 	cases := []struct {
-		name       string
-		stepType   domain.StepType
-		startState domain.State
-		empty      bool // no-op (already-terminal) path: zero transitions
-		fromTo     [][2]string
-		nextState  domain.State
-		wantErr    bool
-		wantErrSub string
+		name     string
+		onFinish domain.OnFinish
+		state    domain.State
+		fromTo   [][2]string
 	}{
-		{"resolve-from-new", domain.StepResolve, domain.StateNew, false, [][2]string{{"new", "resolved"}}, domain.StateResolved, false, ""},
-		{"resolve-from-in-progress", domain.StepResolve, domain.StateInProgress, false, [][2]string{{"in_progress", "resolved"}}, domain.StateResolved, false, ""},
-		{"resolve-from-resolved-noop", domain.StepResolve, domain.StateResolved, true, nil, domain.StateResolved, false, ""},
-		{"resolve-from-closed-noop", domain.StepResolve, domain.StateClosed, true, nil, domain.StateClosed, false, ""},
-		{"resolve-from-cancelled-rejected", domain.StepResolve, domain.StateCancelled, true, nil, domain.StateCancelled, true, ""},
-		{"resolve-wrong-new-to-in-progress", domain.StepResolve, domain.StateNew, false, [][2]string{{"new", "in_progress"}}, domain.StateInProgress, true, ""},
-		{"resolve-wrong-new-to-cancelled", domain.StepResolve, domain.StateNew, false, [][2]string{{"new", "cancelled"}}, domain.StateCancelled, true, ""},
-		{"resolve-wrong-in-progress-to-cancelled", domain.StepResolve, domain.StateInProgress, false, [][2]string{{"in_progress", "cancelled"}}, domain.StateCancelled, true, ""},
-		{"close-from-new", domain.StepClose, domain.StateNew, false, [][2]string{{"new", "resolved"}, {"resolved", "closed"}}, domain.StateClosed, false, ""},
-		{"close-from-in-progress", domain.StepClose, domain.StateInProgress, false, [][2]string{{"in_progress", "resolved"}, {"resolved", "closed"}}, domain.StateClosed, false, ""},
-		{"close-from-resolved", domain.StepClose, domain.StateResolved, false, [][2]string{{"resolved", "closed"}}, domain.StateClosed, false, ""},
-		{"close-from-closed-noop", domain.StepClose, domain.StateClosed, true, nil, domain.StateClosed, false, ""},
-		{"close-from-cancelled-rejected", domain.StepClose, domain.StateCancelled, true, nil, domain.StateCancelled, true, ""},
-		{"close-wrong-partial-resolve-only", domain.StepClose, domain.StateNew, false, [][2]string{{"new", "resolved"}}, domain.StateResolved, true, ""},
-		{"close-wrong-claim-like", domain.StepClose, domain.StateNew, false, [][2]string{{"new", "in_progress"}, {"in_progress", "resolved"}}, domain.StateResolved, true, ""},
-		{"close-wrong-reopen-seq", domain.StepClose, domain.StateResolved, false, [][2]string{{"resolved", "closed"}, {"closed", "in_progress"}}, domain.StateInProgress, true, ""},
+		{"resolve producing in_progress", domain.OnFinishResolve, domain.StateNew, [][2]string{{"new", "in_progress"}}},
+		{"resolve producing cancelled", domain.OnFinishResolve, domain.StateNew, [][2]string{{"new", "cancelled"}}},
+		{"close resolving only", domain.OnFinishClose, domain.StateNew, [][2]string{{"new", "resolved"}}},
+		{"close via claim-like pair", domain.OnFinishClose, domain.StateNew, [][2]string{{"new", "in_progress"}, {"in_progress", "resolved"}}},
+		{"close reopening", domain.OnFinishClose, domain.StateResolved, [][2]string{{"resolved", "closed"}, {"closed", "in_progress"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2390,64 +2395,25 @@ func TestWorkflowUoW_Apply_TerminalMatrix(t *testing.T) {
 			cat := seedCategory(t, s, "C1")
 			req := seedUser(t, s, "Req", "r@x", true)
 			agent := seedUser(t, s, "Ag", "a@x", true)
-			def := domain.WorkflowDefinition{{Type: tc.stepType}}
-			vid := seedPublished(t, s, cat, def)
+			def := waitingFormDef()
+			vid := seedPublishedFinishing(t, s, cat, def, tc.onFinish)
+			now := testClock
 			v := vid
-			var resAt, clAt *time.Time
-			switch tc.startState {
-			case domain.StateResolved:
+			var resAt *time.Time
+			if tc.state == domain.StateResolved {
 				resAt = &now
-			case domain.StateClosed:
-				resAt = &now // a closed ticket was resolved first in the domain matrix
-				clAt = &now
 			}
-			tk := seedPinnedTicket(t, s, domain.Ticket{Number: 71, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: tc.startState, UserID: &agent, CreatedAt: now, UpdatedAt: now, ResolvedAt: resAt, ClosedAt: clAt, WorkflowVersionID: &v})
-			seedRun(t, s, tk.ID, 0, "active", now)
-			ctx := context.Background()
-			var ops []application.WorkflowOperation
-			if !tc.empty {
-				ops = mkTransitions(tk.ID, 0, tc.fromTo...)
-			}
+			tk := seedPinnedTicket(t, s, domain.Ticket{Number: 71, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: tc.state, UserID: &agent, CreatedAt: now, UpdatedAt: now, ResolvedAt: resAt, WorkflowVersionID: &v})
+			seedRun(t, s, tk.ID, 1, "active", now)
+			ops := mkTransitions(tk.ID, 1, tc.fromTo...)
 			ct := now
-			plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", tc.nextState, &agent, &ct)
-			_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan)
-			if tc.wantErr {
-				if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
-					t.Fatalf("terminal matrix %s must conflict, got %v", tc.name, err)
-				}
-				assertApplyNoWrites(t, s, tk)
-				return
+			plan := buildApplyPlan(tk, vid, def.WithFinish(tc.onFinish), agent, "Ag", ops, 2, "completed", domain.StateClosed, &agent, &ct)
+			plan.ExpectedCursor = 1
+			_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), plan)
+			if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
+				t.Fatalf("%s must conflict, got %v", tc.name, err)
 			}
-			if err != nil {
-				t.Fatalf("terminal matrix %s must succeed, got %v", tc.name, err)
-			}
-			// Exhaustive persisted evidence for every success row.
-			var wantAudits []fullAuditRow
-			for _, p := range tc.fromTo {
-				wantAudits = append(wantAudits, fullAuditRow{
-					ticketID: tk.ID, actor: "workflow", actorUserID: nil, action: "transition",
-					field: sptr("state"), fromValue: sptr(p[0]), toValue: sptr(p[1]),
-					reason: nil, note: nil, createdAt: nowStr,
-				})
-			}
-			got := readFullAudits(t, s, tk.ID)
-			if len(got) != len(wantAudits) {
-				t.Fatalf("terminal matrix %s audits = %d rows, want %d", tc.name, len(got), len(wantAudits))
-			}
-			for i := range wantAudits {
-				requireFullAudit(t, i, got[i], wantAudits[i])
-			}
-			var resolved, closed *string
-			if tc.nextState == domain.StateResolved {
-				resolved = sptr(nowStr)
-			}
-			if tc.nextState == domain.StateClosed {
-				resolved = sptr(nowStr)
-				closed = sptr(nowStr)
-			}
-			requireTicketAndRun(t, s, tk.ID,
-				ticketFacts{state: string(tc.nextState), assignee: &agent, resolvedAt: resolved, closedAt: closed, updatedAt: nowStr},
-				runFacts{cursor: 1, status: "completed", started: startedStr, completed: sptr(nowStr)})
+			assertApplyNoWritesAt(t, s, tk, 1, "active")
 		})
 	}
 }
@@ -2621,38 +2587,6 @@ func TestWorkflowUoW_Apply_ExhaustiveFormAuditEvidence(t *testing.T) {
 
 // TestWorkflowUoW_Apply_ExhaustiveManualAuditEvidence queries EVERY persisted
 // audit column + full ticket/run facts for a manual completion.
-func TestWorkflowUoW_Apply_ExhaustiveManualAuditEvidence(t *testing.T) {
-	s := newTestDB(t)
-	cat := seedCategory(t, s, "C1")
-	req := seedUser(t, s, "Req", "r@x", true)
-	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
-	vid := seedPublished(t, s, cat, def)
-	now := testClock
-	nowStr := formatTime(now)
-	v := vid
-	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 82, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
-	seedRun(t, s, tk.ID, 0, "active", now)
-	ctx := context.Background()
-	plan := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
-	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan); err != nil {
-		t.Fatalf("manual apply: %v", err)
-	}
-	got := readFullAudits(t, s, tk.ID)
-	want := []fullAuditRow{
-		{ticketID: tk.ID, actor: "A", actorUserID: &agent, action: "workflow_manual_task", field: nil, fromValue: nil, toValue: nil, reason: nil, note: nil, createdAt: nowStr},
-	}
-	if len(got) != len(want) {
-		t.Fatalf("manual audits = %d rows, want %d", len(got), len(want))
-	}
-	for i := range want {
-		requireFullAudit(t, i, got[i], want[i])
-	}
-	requireTicketAndRun(t, s, tk.ID,
-		ticketFacts{state: "new", assignee: &agent, updatedAt: nowStr},
-		runFacts{cursor: 1, status: "active", started: nowStr})
-}
-
 // TestWorkflowUoW_Apply_ExhaustiveResolveAuditEvidence queries EVERY persisted
 // audit column + resolved_at/updated_at + run completion for a resolve from
 // in_progress.
@@ -2661,17 +2595,18 @@ func TestWorkflowUoW_Apply_ExhaustiveResolveAuditEvidence(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepResolve}}
-	vid := seedPublished(t, s, cat, def)
+	def := waitingFormDef()
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishResolve)
 	now := testClock
 	nowStr := formatTime(now)
 	v := vid
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 83, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateInProgress, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
-	seedRun(t, s, tk.ID, 0, "active", now)
+	seedRun(t, s, tk.ID, 1, "active", now)
 	ctx := context.Background()
-	ops := mkTransitions(tk.ID, 0, [2]string{"in_progress", "resolved"})
+	ops := mkTransitions(tk.ID, 1, [2]string{"in_progress", "resolved"})
 	ct := now
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateResolved, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishResolve), agent, "Ag", ops, 2, "completed", domain.StateResolved, &agent, &ct)
+	plan.ExpectedCursor = 1
 	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan); err != nil {
 		t.Fatalf("resolve apply: %v", err)
 	}
@@ -2687,7 +2622,7 @@ func TestWorkflowUoW_Apply_ExhaustiveResolveAuditEvidence(t *testing.T) {
 	}
 	requireTicketAndRun(t, s, tk.ID,
 		ticketFacts{state: "resolved", assignee: &agent, resolvedAt: sptr(nowStr), updatedAt: nowStr},
-		runFacts{cursor: 1, status: "completed", started: nowStr, completed: sptr(nowStr)})
+		runFacts{cursor: 2, status: "completed", started: nowStr, completed: sptr(nowStr)})
 }
 
 // TestWorkflowUoW_Apply_ExhaustiveCloseAuditEvidence queries EVERY persisted
@@ -2697,17 +2632,18 @@ func TestWorkflowUoW_Apply_ExhaustiveCloseAuditEvidence(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepClose}}
-	vid := seedPublished(t, s, cat, def)
+	def := waitingFormDef()
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishClose)
 	now := testClock
 	nowStr := formatTime(now)
 	v := vid
 	tk := seedPinnedTicket(t, s, domain.Ticket{Number: 84, Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x", RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium, State: domain.StateNew, UserID: &agent, CreatedAt: now, UpdatedAt: now, WorkflowVersionID: &v})
-	seedRun(t, s, tk.ID, 0, "active", now)
+	seedRun(t, s, tk.ID, 1, "active", now)
 	ctx := context.Background()
-	ops := mkTransitions(tk.ID, 0, [2]string{"new", "resolved"}, [2]string{"resolved", "closed"})
+	ops := mkTransitions(tk.ID, 1, [2]string{"new", "resolved"}, [2]string{"resolved", "closed"})
 	ct := now
-	plan := buildApplyPlan(tk, vid, def, agent, "Ag", ops, 1, "completed", domain.StateClosed, &agent, &ct)
+	plan := buildApplyPlan(tk, vid, def.WithFinish(domain.OnFinishClose), agent, "Ag", ops, 2, "completed", domain.StateClosed, &agent, &ct)
+	plan.ExpectedCursor = 1
 	if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(ctx, plan); err != nil {
 		t.Fatalf("close apply: %v", err)
 	}
@@ -2725,7 +2661,7 @@ func TestWorkflowUoW_Apply_ExhaustiveCloseAuditEvidence(t *testing.T) {
 	// close from new stamps resolved_at (intermediate resolve) AND closed_at.
 	requireTicketAndRun(t, s, tk.ID,
 		ticketFacts{state: "closed", assignee: &agent, resolvedAt: sptr(nowStr), closedAt: sptr(nowStr), updatedAt: nowStr},
-		runFacts{cursor: 1, status: "completed", started: nowStr, completed: sptr(nowStr)})
+		runFacts{cursor: 2, status: "completed", started: nowStr, completed: sptr(nowStr)})
 }
 
 // TestWorkflowUoW_SamePlanRetryAfterStaleConflict proves the SAME immutable plan
@@ -2737,7 +2673,7 @@ func TestWorkflowUoW_SamePlanRetryAfterStaleConflict(t *testing.T) {
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
 	agent := seedUser(t, s, "Ag", "a@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	nowStr := formatTime(now)
@@ -2746,7 +2682,7 @@ func TestWorkflowUoW_SamePlanRetryAfterStaleConflict(t *testing.T) {
 	// Seed the run at cursor 1 — stale vs the plan's expected cursor 0.
 	seedRun(t, s, tk.ID, 1, "active", now)
 	ctx := context.Background()
-	plan := buildApplyPlan(tk, vid, def, agent, "A", applyManualOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
+	plan := buildApplyPlan(tk, vid, def, agent, "A", applyPersonOps(now, tk, agent), 1, "active", domain.StateNew, &agent, nil)
 	uow := newWorkflowUnitOfWork(s.db)
 
 	// First Apply: run is at cursor 1 but the plan expects cursor 0 -> stale conflict.
@@ -2778,13 +2714,13 @@ func TestWorkflowUoW_SamePlanRetryAfterStaleConflict(t *testing.T) {
 		t.Fatalf("retry produced %d audits, want exactly 1 (no duplicate writes)", len(got))
 	}
 	requireFullAudit(t, 0, got[0], fullAuditRow{
-		ticketID: tk.ID, actor: "A", actorUserID: &agent, action: "workflow_manual_task",
+		ticketID: tk.ID, actor: "A", actorUserID: &agent, action: "workflow_assignee_form",
 		field: nil, fromValue: nil, toValue: nil, reason: nil, note: nil, createdAt: nowStr,
 	})
 	var ansAfter int
-	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ticket_form_answers WHERE ticket_id=?`, tk.ID).Scan(&ansAfter)
-	if ansAfter != 0 {
-		t.Fatalf("manual retry wrote answers=%d, want 0", ansAfter)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM ticket_form_answers WHERE ticket_id=? AND answers_json='[]'`, tk.ID).Scan(&ansAfter)
+	if ansAfter != 1 {
+		t.Fatalf("instructions-only retry wrote %d empty answer rows, want exactly 1", ansAfter)
 	}
 	requireTicketAndRun(t, s, tk.ID,
 		ticketFacts{state: "new", assignee: &agent, updatedAt: nowStr},
@@ -2792,138 +2728,53 @@ func TestWorkflowUoW_SamePlanRetryAfterStaleConflict(t *testing.T) {
 }
 
 // TestWorkflowUoW_Create_ExhaustiveCloseAuditEvidence covers the CREATE auto-advance
-// close path (new -> resolved -> closed, two transitions) with full audit + run
-// evidence, proving the tightened create automatic-terminal matrix.
+// close path (routing, then the finish step closing new -> resolved -> closed)
+// with full audit + run evidence.
 func TestWorkflowUoW_Create_ExhaustiveCloseAuditEvidence(t *testing.T) {
 	s := newTestDB(t)
-	cat := seedCategory(t, s, "C1")
+	agent := seedUser(t, s, "Finish Agent", "finish@tkt.test", true)
+	cat := seedCategory(t, s, "Finish")
+	deskID := seedDeskWithMember(t, s, agent)
+	def := leastLoadedDef(deskID)
+	vid := seedPublishedFinishing(t, s, cat, def, domain.OnFinishClose)
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepClose}}
-	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	nowStr := formatTime(now)
-	ops := mkTransitions(0, 0, [2]string{"new", "resolved"}, [2]string{"resolved", "closed"})
+	ops := append(leastLoadedCreateOps(deskID, now),
+		finishOp(0, 1, domain.StateInProgress, domain.StateResolved, now),
+		finishOp(0, 1, domain.StateResolved, domain.StateClosed, now))
 	ct := now
-	in := buildCreateInput(cat, vid, req, def, ops, 1, "completed", domain.StateClosed, &ct)
+	in := buildCreateInput(cat, vid, req, def.WithFinish(domain.OnFinishClose), ops, 2, "completed", domain.StateClosed, &ct)
 	tk, err := newWorkflowUnitOfWork(s.db).CreateTicketWithRun(context.Background(), in)
 	if err != nil {
 		t.Fatalf("create close: %v", err)
 	}
 	got := readFullAudits(t, s, tk.ID)
-	want := []fullAuditRow{
-		{ticketID: tk.ID, actor: "Req", actorUserID: &req, action: "created", field: nil, fromValue: nil, toValue: nil, reason: nil, note: nil, createdAt: nowStr},
-		{ticketID: tk.ID, actor: "workflow", actorUserID: nil, action: "transition", field: sptr("state"), fromValue: sptr("new"), toValue: sptr("resolved"), reason: nil, note: nil, createdAt: nowStr},
-		{ticketID: tk.ID, actor: "workflow", actorUserID: nil, action: "transition", field: sptr("state"), fromValue: sptr("resolved"), toValue: sptr("closed"), reason: nil, note: nil, createdAt: nowStr},
+	// The routing assignment is the second row; it names the selected agent.
+	if len(got) < 5 {
+		t.Fatalf("create close audits = %d rows, want created + assignment + two transitions", len(got))
 	}
-	if len(got) != len(want) {
-		t.Fatalf("create close audits = %d rows, want %d", len(got), len(want))
+	created, transitionInProgress, transitionResolved := got[0], got[2], got[3]
+	if transitionInProgress.action == "workflow_assignment" {
+		transitionInProgress, transitionResolved = got[3], got[4]
 	}
-	for i := range want {
-		requireFullAudit(t, i, got[i], want[i])
-	}
+	requireFullAudit(t, 0, created, fullAuditRow{ticketID: tk.ID, actor: "Req", actorUserID: &req, action: "created", field: nil, fromValue: nil, toValue: nil, reason: nil, note: nil, createdAt: nowStr})
+	requireFullAudit(t, 0, transitionInProgress, fullAuditRow{ticketID: tk.ID, actor: "workflow", actorUserID: nil, action: "transition", field: sptr("state"), fromValue: sptr("new"), toValue: sptr("in_progress"), reason: nil, note: nil, createdAt: nowStr})
+	requireFullAudit(t, 0, transitionResolved, fullAuditRow{ticketID: tk.ID, actor: "workflow", actorUserID: nil, action: "transition", field: sptr("state"), fromValue: sptr("in_progress"), toValue: sptr("resolved"), reason: nil, note: nil, createdAt: nowStr})
+	closing := got[len(got)-1]
+	requireFullAudit(t, 0, closing, fullAuditRow{ticketID: tk.ID, actor: "workflow", actorUserID: nil, action: "transition", field: sptr("state"), fromValue: sptr("resolved"), toValue: sptr("closed"), reason: nil, note: nil, createdAt: nowStr})
 	requireTicketAndRun(t, s, tk.ID,
-		ticketFacts{state: "closed", assignee: nil, resolvedAt: sptr(nowStr), closedAt: sptr(nowStr), updatedAt: nowStr},
-		runFacts{cursor: 1, status: "completed", started: nowStr, completed: sptr(nowStr)})
+		ticketFacts{state: "closed", assignee: &agent, resolvedAt: sptr(nowStr), closedAt: sptr(nowStr), updatedAt: nowStr},
+		runFacts{cursor: 2, status: "completed", started: nowStr, completed: sptr(nowStr)})
 }
 
-// ---------------------------------------------------------------
-// Blocker 1: create empty-operation path MUST validate the current step's matrix
-// instead of early-returning on cursor alone. A terminal automatic step
-// auto-advances and completes the run: empty ops are valid ONLY as an
-// already-state no-op (resolve from resolved/closed; close from closed). From
-// new/in_progress (and resolved for close) a terminal step REQUIRES its exact
-// transition(s); cancelled always rejects. A human-pending step remains a valid
-// create-time wait.
-func TestWorkflowUoW_Create_EmptyOpsTerminalMatrix(t *testing.T) {
-	cases := []struct {
-		name         string
-		stepType     domain.StepType
-		ticketState  domain.State
-		wantConflict bool
-	}{
-		{"resolve from new", domain.StepResolve, domain.StateNew, true},
-		{"resolve from in_progress", domain.StepResolve, domain.StateInProgress, true},
-		{"resolve from cancelled", domain.StepResolve, domain.StateCancelled, true},
-		{"resolve from resolved no-op", domain.StepResolve, domain.StateResolved, false},
-		{"resolve from closed no-op", domain.StepResolve, domain.StateClosed, false},
-		{"close from new", domain.StepClose, domain.StateNew, true},
-		{"close from in_progress", domain.StepClose, domain.StateInProgress, true},
-		{"close from resolved", domain.StepClose, domain.StateResolved, true},
-		{"close from cancelled", domain.StepClose, domain.StateCancelled, true},
-		{"close from closed no-op", domain.StepClose, domain.StateClosed, false},
-	}
-	for _, tt := range cases {
-		t.Run(tt.name, func(t *testing.T) {
-			s := newTestDB(t)
-			cat := seedCategory(t, s, "C1")
-			req := seedUser(t, s, "Req", "r@x", true)
-			def := domain.WorkflowDefinition{{Type: tt.stepType}}
-			vid := seedPublished(t, s, cat, def)
-			ctx := context.Background()
-			now := testClock
-			tk := &domain.Ticket{
-				Title: "T", Description: "", RequesterName: "Req", RequesterEmail: "r@x",
-				RequesterUserID: &req, CategoryID: cat, Priority: domain.PriorityMedium,
-				State: tt.ticketState, CreatedAt: now, UpdatedAt: now,
-			}
-			tk.WorkflowVersionID = &vid
-			created := domain.AuditEvent{Actor: "Req", ActorUserID: &req, Action: domain.ActionCreated, CreatedAt: now}
-			// A terminal-needing-transition / cancelled case is a wrong "wait" (empty
-			// ops, cursor unchanged, active); a valid already-state no-op completes the
-			// run over the terminal final step.
-			nextCursor := 0
-			nextStatus := "active"
-			var completedAt *time.Time
-			if !tt.wantConflict {
-				nextCursor = 1
-				nextStatus = "completed"
-				completedAt = &now
-			}
-			in := application.CreateTicketWithRunInput{
-				CategoryID: cat, ExpectedVersionID: vid, Workflow: def.Clone(), Ticket: tk,
-				CreatedAudit: created, StartedAt: now, ExpectedCursor: 0, ExpectedRunStatus: "active",
-				NextCursor: nextCursor, NextRunStatus: nextStatus,
-				NextTicketState: tt.ticketState, CompletedAt: completedAt,
-			}
-			tkOut, err := newWorkflowUnitOfWork(s.db).CreateTicketWithRun(ctx, in)
-			if tt.wantConflict {
-				if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
-					t.Fatalf("empty ops at %s from %s must conflict (or be refused), got %v", tt.stepType, tt.ticketState, err)
-				}
-				assertTotalRollback(t, s)
-				return
-			}
-			if err != nil {
-				t.Fatalf("empty-ops no-op completion %s from %s: %v", tt.stepType, tt.ticketState, err)
-			}
-			if tkOut.State != tt.ticketState {
-				t.Fatalf("no-op ticket state = %s, want %s (unchanged)", tkOut.State, tt.ticketState)
-			}
-			if got := auditActionOrder(t, s, tkOut.ID); len(got) != 1 || got[0] != "created||" {
-				t.Fatalf("no-op audits = %v, want [created]", got)
-			}
-			cur, status, comp := runRow(t, s, tkOut.ID)
-			if cur != 1 || status != "completed" || comp == nil {
-				t.Fatalf("no-op run = cur %d status %s completed %v, want 1/completed/set", cur, status, comp)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------
-// Human-pending (claim/form/manual) empty create: the run starts awaiting the
-// FIRST human step and must stay there untouched. Initial waiting facts are
-// EXACT — ExpectedCursor==0, ExpectedRunStatus==active, NextCursor==0,
-// NextRunStatus==active, CompletedAt nil, NextTicketState unchanged. Every
-// forged dimension is rejected independently with a typed conflict + total
-// rollback (design S5 all-or-nothing).
 func TestWorkflowUoW_Create_EmptyOpsHumanPendingMatrix(t *testing.T) {
 	// A two-manual-step definition keeps a forged "cursor > 0" (the human step
 	// at index 1) in-range and meaningful instead of falling into the
 	// out-of-range branch.
 	twoManual := domain.WorkflowDefinition{
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "a"}},
-		{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "b"}},
+		personStep("a"),
+		personStep("b"),
 	}
 	cases := []struct {
 		name   string
@@ -2931,14 +2782,14 @@ func TestWorkflowUoW_Create_EmptyOpsHumanPendingMatrix(t *testing.T) {
 		mutate func(*application.CreateTicketWithRunInput, time.Time)
 	}{
 		{"cursor > 0", twoManual, func(in *application.CreateTicketWithRunInput, _ time.Time) { in.ExpectedCursor = 1 }},
-		{"expected run status not active", manualTaskDef(), func(in *application.CreateTicketWithRunInput, _ time.Time) { in.ExpectedRunStatus = "paused" }},
-		{"cursor advance", manualTaskDef(), func(in *application.CreateTicketWithRunInput, _ time.Time) { in.NextCursor = 1 }},
-		{"completed status", manualTaskDef(), func(in *application.CreateTicketWithRunInput, now time.Time) {
+		{"expected run status not active", personStepDef(), func(in *application.CreateTicketWithRunInput, _ time.Time) { in.ExpectedRunStatus = "paused" }},
+		{"cursor advance", personStepDef(), func(in *application.CreateTicketWithRunInput, _ time.Time) { in.NextCursor = 1 }},
+		{"completed status", personStepDef(), func(in *application.CreateTicketWithRunInput, now time.Time) {
 			in.NextRunStatus = "completed"
 			in.CompletedAt = &now
 		}},
-		{"completed time while active", manualTaskDef(), func(in *application.CreateTicketWithRunInput, now time.Time) { in.CompletedAt = &now }},
-		{"forged next state", manualTaskDef(), func(in *application.CreateTicketWithRunInput, _ time.Time) {
+		{"completed time while active", personStepDef(), func(in *application.CreateTicketWithRunInput, now time.Time) { in.CompletedAt = &now }},
+		{"forged next state", personStepDef(), func(in *application.CreateTicketWithRunInput, _ time.Time) {
 			in.NextTicketState = domain.StateInProgress
 		}},
 	}
@@ -2979,7 +2830,7 @@ func TestWorkflowUoW_Create_EmptyOpsHumanPendingAccepted(t *testing.T) {
 			var def domain.WorkflowDefinition
 			switch tt.name {
 			case "manual":
-				def = manualTaskDef()
+				def = personStepDef()
 			case "form":
 				def = formDef()
 			case "claim":
@@ -3037,7 +2888,7 @@ func TestWorkflowUoW_Create_CreatedAuditRejectsWrongFields(t *testing.T) {
 			cat := seedCategory(t, s, "C1")
 			req := seedUser(t, s, "Req", "r@x", true)
 			other := seedUser(t, s, "Other", "o@x", true)
-			def := manualTaskDef()
+			def := personStepDef()
 			vid := seedPublished(t, s, cat, def)
 			in := buildCreateInput(cat, vid, req, def, nil, 0, "active", domain.StateNew, nil)
 			tt.mutate(&in.CreatedAudit, other)
@@ -3057,7 +2908,7 @@ func TestWorkflowUoW_Create_CreatedAuditPersistedExactAfterStamping(t *testing.T
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := manualTaskDef()
+	def := personStepDef()
 	vid := seedPublished(t, s, cat, def)
 	now := testClock
 	in := buildCreateInput(cat, vid, req, def, nil, 0, "active", domain.StateNew, nil)
@@ -3089,7 +2940,7 @@ func TestWorkflowUoW_Create_FreezesSLARow(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 	ctx := context.Background()
 
@@ -3155,7 +3006,7 @@ func TestWorkflowUoW_Create_SLABlankOnRollback(t *testing.T) {
 	s := newTestDB(t)
 	cat := seedCategory(t, s, "C1")
 	req := seedUser(t, s, "Req", "r@x", true)
-	def := domain.WorkflowDefinition{{Type: domain.StepManualTask, ManualTask: &domain.ManualTaskStep{Instructions: "do"}}}
+	def := domain.WorkflowDefinition{personStep("do")}
 	vid := seedPublished(t, s, cat, def)
 
 	in := buildCreateInput(cat, vid, req, def, nil, 0, "active", domain.StateNew, nil)

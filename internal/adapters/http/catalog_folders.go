@@ -58,10 +58,8 @@ func catalogCategoryStateOf(summary application.WorkflowSummary) catalogCategory
 		CannotRun: summary.Version > 0 && !summary.CannotRun.Empty(),
 	}
 	switch {
-	case summary.Version == 0 && !summary.HasDraft:
-		state.Tone = "none"
 	case summary.Version == 0:
-		state.Tone = "neutral"
+		state.Tone = "none"
 	case !summary.CannotRun.Empty():
 		state.Tone = "warn"
 	default:

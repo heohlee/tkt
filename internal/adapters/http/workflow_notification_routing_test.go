@@ -48,6 +48,9 @@ type routingNotificationSetup struct {
 	// leaveUnassigned creates the ticket with no assignee, so the routing
 	// assigns one for the first time.
 	leaveUnassigned bool
+	// onFinish is the saved version's finish setting: the resolve/close step is
+	// never authored (S5).
+	onFinish domain.OnFinish
 }
 
 // routingNotificationFixture is a requester-owned ticket waiting on step 0 (a
@@ -81,15 +84,19 @@ func newRoutingNotificationFixture(t *testing.T, h *harness, setup routingNotifi
 	// Publish DIRECTLY: the harness's publishWorkflow helper staffs every desk
 	// with the admin, which would add a third candidate and make the
 	// least-loaded selection depend on a fixture rather than on the load.
+	onFinish := setup.onFinish
+	if onFinish == "" {
+		onFinish = domain.OnFinishLeaveOpen
+	}
 	def := setup.definition(f, newRoutingDesk(t, h, "Routing notifications desk", members...))
 	canonical, err := def.MarshalCanonical()
 	if err != nil {
 		t.Fatalf("canonical workflow: %v", err)
 	}
-	if _, issues, err := h.store.WorkflowStore().Publish(t.Context(), cat.ID, canonical, nil); err != nil {
-		t.Fatalf("publish workflow: %v", err)
+	if _, issues, err := h.store.WorkflowStore().SaveVersion(t.Context(), cat.ID, canonical, onFinish, 0, nil); err != nil {
+		t.Fatalf("save workflow: %v", err)
 	} else if len(issues) > 0 {
-		t.Fatalf("publish workflow rejected: %v", issues)
+		t.Fatalf("save workflow rejected: %v", issues)
 	}
 
 	tkt, err := h.tickets.Create(t.Context(), *f.requester, application.CreateTicketInput{
@@ -153,15 +160,15 @@ func formThenRouting(_ *routingNotificationFixture, deskID int64) domain.Workflo
 	}
 }
 
-// formThenResolve: a requester form, then an automatic resolve — the control
-// case with NO least_loaded step, which must keep the rows it always wrote.
+// formThenResolve: a requester form whose version resolves on finish — the
+// control case with NO least_loaded step, which must keep the rows it always
+// wrote.
 func formThenResolve(_ *routingNotificationFixture, _ int64) domain.WorkflowDefinition {
 	return domain.WorkflowDefinition{
 		{Type: domain.StepForm, Form: &domain.FormStep{
 			Actor:  domain.FormActorRequester,
 			Fields: []domain.FormField{{Key: "host", Label: "Host", Kind: domain.FieldShortText}},
 		}},
-		{Type: domain.StepResolve},
 	}
 }
 
@@ -368,7 +375,7 @@ func TestLeastLoadedSelectionOfTheActorNotifiesNobody(t *testing.T) {
 // least_loaded step writes exactly the rows it always wrote.
 func TestFormThenResolveKeepsTheAssigneeRow(t *testing.T) {
 	h := newHarness(t)
-	f := newRoutingNotificationFixture(t, h, routingNotificationSetup{definition: formThenResolve})
+	f := newRoutingNotificationFixture(t, h, routingNotificationSetup{definition: formThenResolve, onFinish: domain.OnFinishResolve})
 	before := f.snapshot(t, h)
 
 	if code := f.completeStep(t, h, 1, f.requester, url.Values{"answer_0": {"api-01"}}); code != http.StatusOK {

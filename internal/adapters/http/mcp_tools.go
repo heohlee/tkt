@@ -48,7 +48,6 @@ type mcpCompleteInput struct {
 	TicketID int64       `json:"ticket_id" jsonschema:"the ticket id"`
 	Position int         `json:"position" jsonschema:"one-based position of the pending step, from get_ticket workflow.pending_step.position"`
 	Answers  []mcpAnswer `json:"answers,omitempty" jsonschema:"answers to a form step"`
-	Solution *string     `json:"solution,omitempty" jsonschema:"solution of a manual task step, at most 2000 bytes"`
 }
 
 type mcpTransitionInput struct {
@@ -99,12 +98,11 @@ func (h *MCPHandlers) addTools() {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCreateInput) (*mcp.CallToolResult, any, error) {
 			return h.dispatch(ctx, http.MethodPost, "/api/v1/tickets", nil, in)
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "complete_workflow_step", Description: "Complete the ticket's pending workflow step: answer a form or finish a manual task. Only the step's requester or assignee can."},
+	mcp.AddTool(s, &mcp.Tool{Name: "complete_workflow_step", Description: "Complete the ticket's pending workflow step: answer its form, or an instructions-only step with no answers. Only the step's requester or assignee can."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCompleteInput) (*mcp.CallToolResult, any, error) {
 			body := struct {
-				Answers  []mcpAnswer `json:"answers,omitempty"`
-				Solution *string     `json:"solution,omitempty"`
-			}{in.Answers, in.Solution}
+				Answers []mcpAnswer `json:"answers,omitempty"`
+			}{in.Answers}
 			return h.dispatch(ctx, http.MethodPost, apiTicketPath(in.TicketID, "/workflow/steps/"+strconv.Itoa(in.Position)+"/complete"), nil, body)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "transition_ticket", Description: "Move a ticket to another state (agents only), following the same state machine as the web interface."},

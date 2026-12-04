@@ -245,6 +245,9 @@ func TestWorkflowRunner_AutoAdvance(t *testing.T) {
 	r := application.NewWorkflowRunner(fixedClock())
 	now := fixedClock().Now()
 	text := []domain.FormField{{Key: "name", Label: "Name", Kind: domain.FieldShortText, Required: true}}
+	// A second form step needs its OWN field keys: keys are unique across the
+	// whole definition.
+	otherText := []domain.FormField{{Key: "detail", Label: "Detail", Kind: domain.FieldShortText, Required: true}}
 	raw := application.RawPositionalValues{{Position: 0, Values: []string{"api-01"}}}
 	requester := ptr(int64(1))
 	assignee := ptr(int64(9))
@@ -287,19 +290,19 @@ func TestWorkflowRunner_AutoAdvance(t *testing.T) {
 			// The same workflow continues: the human completes the manual task at
 			// position 3 and the immediately following automatic resolve_ticket
 			// runs in the same plan (in_progress → resolved), completing the run.
-			name:       "human manual then automatic resolve completes",
+			name:       "human person step then automatic resolve completes",
 			s:          snapWith(domain.StateInProgress, 2, wf(fm(domain.FormActorRequester, text...), least(5), man(), res()), requester, assignee),
 			cmd:        application.CompleteWorkflowCommand{TicketID: 1, ActorUserID: 9, ActorName: actorName(9), ExpectedPosition: 3},
-			kinds:      []string{"WorkflowStepOperation", "TransitionOperation"},
+			kinds:      []string{"FormAnswerOperation", "WorkflowStepOperation", "TransitionOperation"},
 			wantCursor: 4,
 			wantStatus: "completed",
 			wantState:  domain.StateResolved,
 			verify: func(t *testing.T, pl application.WorkflowMutationPlan) {
-				if pl.Operations[0].(application.WorkflowStepOperation).StepIndex != 2 {
-					t.Fatalf("manual step index %d", pl.Operations[0].(application.WorkflowStepOperation).StepIndex)
+				if pl.Operations[1].(application.WorkflowStepOperation).StepIndex != 2 {
+					t.Fatalf("person step index %d", pl.Operations[1].(application.WorkflowStepOperation).StepIndex)
 				}
-				assertTransition(t, pl.Operations[1].(application.TransitionOperation), "in_progress", "resolved")
-				if pl.Operations[1].(application.TransitionOperation).StepIndex != 3 {
+				assertTransition(t, pl.Operations[2].(application.TransitionOperation), "in_progress", "resolved")
+				if pl.Operations[2].(application.TransitionOperation).StepIndex != 3 {
 					t.Fatalf("resolve must carry the terminal step index")
 				}
 				completedRun(t, pl, 4, now)
@@ -367,7 +370,7 @@ func TestWorkflowRunner_AutoAdvance(t *testing.T) {
 		{
 			// A following form stops pending the next human submission.
 			name:       "following form stops pending human input",
-			s:          snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, text...), fm(domain.FormActorRequester, text...)), requester, nil),
+			s:          snapWith(domain.StateNew, 0, wf(fm(domain.FormActorRequester, text...), fm(domain.FormActorRequester, otherText...)), requester, nil),
 			cmd:        cmdFor(1, raw),
 			kinds:      []string{"FormAnswerOperation", "WorkflowStepOperation"},
 			wantCursor: 1,
@@ -379,12 +382,12 @@ func TestWorkflowRunner_AutoAdvance(t *testing.T) {
 			name:       "in_progress least_loaded after human plans no redundant transition",
 			s:          snapWith(domain.StateInProgress, 0, wf(man(), least(5)), nil, assignee),
 			cmd:        cmdFor(9, nil),
-			kinds:      []string{"WorkflowStepOperation", "LeastLoadedAssignmentOperation"},
+			kinds:      []string{"FormAnswerOperation", "WorkflowStepOperation", "LeastLoadedAssignmentOperation"},
 			wantCursor: 2,
 			wantStatus: "completed",
 			wantState:  domain.StateInProgress,
 			verify: func(t *testing.T, pl application.WorkflowMutationPlan) {
-				if pl.Operations[1].(application.LeastLoadedAssignmentOperation).StepIndex != 1 {
+				if pl.Operations[2].(application.LeastLoadedAssignmentOperation).StepIndex != 1 {
 					t.Fatalf("automatic least_loaded index")
 				}
 				completedRun(t, pl, 2, now)
