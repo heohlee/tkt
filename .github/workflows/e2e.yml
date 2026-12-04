@@ -79,10 +79,6 @@ jobs:
           path: test-results/
           retention-days: 7
 
-      - name: Clean up tkt binary
-        if: always()
-        run: rm -f tkt-server
-
   # Keeps the single check name "E2E / frontend coverage" the docs and skills
   # refer to: red whenever a shard did not pass.
   frontend-coverage:
