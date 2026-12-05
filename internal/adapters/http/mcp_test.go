@@ -218,7 +218,17 @@ func toolObject(t *testing.T, res *mcp.CallToolResult) map[string]any {
 	if err := json.Unmarshal([]byte(toolText(res)), &fromText); err != nil || len(fromText) != len(out) {
 		t.Fatalf("text content %q does not carry the result: %v", toolText(res), err)
 	}
-	return out
+	// The SDK client decodes structured numbers as json.Number (go-sdk 1.9);
+	// re-decode so assertions compare plain JSON values (numbers as float64).
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("re-encode structured content: %v", err)
+	}
+	var plain map[string]any
+	if err := json.Unmarshal(raw, &plain); err != nil {
+		t.Fatalf("re-decode structured content: %v", err)
+	}
+	return plain
 }
 
 // toolProblem asserts a failed tool call reports the problem's title and
@@ -818,5 +828,29 @@ func TestSameOriginIgnoresDefaultPorts(t *testing.T) {
 		if got := sameOrigin(tc.origin, tc.issuer); got != tc.want {
 			t.Errorf("sameOrigin(%q, %q) = %v, want %v", tc.origin, tc.issuer, got, tc.want)
 		}
+	}
+}
+
+// The wire format is the MCP clients' contract: structured content carries ids
+// as bare JSON numbers. toolObject reads results through the SDK client, whose
+// number decoding changed in go-sdk 1.9, so this pins the bytes the server sends.
+func TestMCPStructuredContentWireNumbers(t *testing.T) {
+	f := newMCPFixture(t)
+	person := seedUserRole(t, f.h.store, "Pat", "pat@tkt.test", domain.RoleUser)
+	token, _ := f.mint(t, person, "")
+	w := f.post("Bearer "+token, "", mcpCall("whoami", `{}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("whoami = %d %s", w.Code, w.Body.String())
+	}
+	var env struct {
+		Result struct {
+			StructuredContent map[string]json.RawMessage `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode %s: %v", w.Body.String(), err)
+	}
+	if got, want := string(env.Result.StructuredContent["id"]), strconv.FormatInt(person.ID, 10); got != want {
+		t.Fatalf("structuredContent.id = %s, want the bare JSON number %s", got, want)
 	}
 }
