@@ -830,3 +830,27 @@ func TestSameOriginIgnoresDefaultPorts(t *testing.T) {
 		}
 	}
 }
+
+// The wire format is the MCP clients' contract: structured content carries ids
+// as bare JSON numbers. toolObject reads results through the SDK client, whose
+// number decoding changed in go-sdk 1.9, so this pins the bytes the server sends.
+func TestMCPStructuredContentWireNumbers(t *testing.T) {
+	f := newMCPFixture(t)
+	person := seedUserRole(t, f.h.store, "Pat", "pat@tkt.test", domain.RoleUser)
+	token, _ := f.mint(t, person, "")
+	w := f.post("Bearer "+token, "", mcpCall("whoami", `{}`))
+	if w.Code != http.StatusOK {
+		t.Fatalf("whoami = %d %s", w.Code, w.Body.String())
+	}
+	var env struct {
+		Result struct {
+			StructuredContent map[string]json.RawMessage `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode %s: %v", w.Body.String(), err)
+	}
+	if got, want := string(env.Result.StructuredContent["id"]), strconv.FormatInt(person.ID, 10); got != want {
+		t.Fatalf("structuredContent.id = %s, want the bare JSON number %s", got, want)
+	}
+}
