@@ -218,7 +218,17 @@ func toolObject(t *testing.T, res *mcp.CallToolResult) map[string]any {
 	if err := json.Unmarshal([]byte(toolText(res)), &fromText); err != nil || len(fromText) != len(out) {
 		t.Fatalf("text content %q does not carry the result: %v", toolText(res), err)
 	}
-	return out
+	// The SDK client decodes structured numbers as json.Number (go-sdk 1.9);
+	// re-decode so assertions compare plain JSON values (numbers as float64).
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("re-encode structured content: %v", err)
+	}
+	var plain map[string]any
+	if err := json.Unmarshal(raw, &plain); err != nil {
+		t.Fatalf("re-decode structured content: %v", err)
+	}
+	return plain
 }
 
 // toolProblem asserts a failed tool call reports the problem's title and
