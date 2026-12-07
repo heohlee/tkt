@@ -193,12 +193,11 @@ test.describe("Role — minimal matrix admin / agent / user (seeded)", () => {
       page.getByRole("heading", { name: "Assigned to me · 1", exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: /Available to claim/ })).toBeVisible();
-    await expect(agentQueue.getByRole("button", { name: "Claim ticket", exact: true })).toHaveCount(
-      0,
-    );
-    // Issue #410, S2/S6: the page summary carries the live counts and the
-    // assigned queue is the triage table, one row per ticket.
-    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveText("1 open · 0 available");
+    await expect(agentQueue.getByRole("button", { name: /^Claim/ })).toHaveCount(0);
+    // Issue #410, S2: the assigned queue is the triage table, one row per
+    // ticket. Issue #544: the section headings carry the counts, so no page
+    // summary repeats them.
+    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveCount(0);
     const assignedTable = agentQueue.locator("table.agent-table").first();
     await expect(assignedTable.locator("thead th")).toHaveCount(7);
     const assignedRow = assignedTable.locator("tr.queue-row").first();
@@ -245,7 +244,7 @@ test.describe("Role — minimal matrix admin / agent / user (seeded)", () => {
     await expect(
       page.getByRole("heading", { name: "Assigned to me · 0", exact: true }),
     ).toBeVisible();
-    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveText("0 open · 0 available");
+    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveCount(0);
     const doneFold = page.locator("details.agent-fold");
     await expect(doneFold.locator("summary")).toHaveText("Resolved and closed · 1");
     expect(await doneFold.evaluate((node) => (node as HTMLDetailsElement).open)).toBe(false);
@@ -289,13 +288,13 @@ test.describe("Role — minimal matrix admin / agent / user (seeded)", () => {
     });
     await expect(page.getByText(userTicket)).toBeVisible();
     const listScreen = page.locator("#tickets-screen");
-    // The page title stays outside #tickets-screen: the metrics summary sits
-    // between them and is never part of an HX list swap. Only the swapped region
-    // carries the live count, so the subtitle is what must track the fragment.
-    // Issue #411 removed the card grid: the header counts the OPEN work and the
-    // rows are one full-width hairline list.
+    // The page title stays outside #tickets-screen and is never part of an HX
+    // list swap. Issue #411 removed the card grid: the rows are one full-width
+    // hairline list. Issue #544: the section headings carry the counts inside
+    // the swapped region, and no subtitle repeats them.
     await expect(page.getByRole("heading", { name: "My tickets" })).toBeVisible();
-    await expect(listScreen.locator(".page-subtitle")).toHaveText("1 open ticket");
+    await expect(listScreen.locator(".page-subtitle")).toHaveCount(0);
+    await expect(listScreen.locator("#open-tickets-title")).toHaveText("Open · 1");
     const openSection = listScreen
       .locator(".req-section")
       .filter({ has: page.locator("#open-tickets-title") });
@@ -350,7 +349,7 @@ test.describe("Role — minimal matrix admin / agent / user (seeded)", () => {
     await expect(page.locator("#ticket-detail")).toBeVisible();
     await page.goto(baseURL() + `/tickets/${userTicketId}`);
     await expect(page.locator("#ticket-detail")).toBeVisible();
-    await expect(page.getByLabel("Internal comment")).toHaveCount(0);
+    await expect(page.getByLabel("Internal", { exact: true })).toHaveCount(0);
     await expect(page.getByLabel(/comment body/i)).toBeVisible();
     // #263: a requester is not offered mutation controls the server will
     // reject. No priority form, no assign form, no transition form; the
@@ -405,7 +404,7 @@ test.describe("Role — minimal matrix admin / agent / user (seeded)", () => {
     const id = await createTicketViaUi(page, { title, category: "General", priority: "low" });
     await page.goto(baseURL() + `/tickets/${id}`);
     await expect(page.locator("#ticket-detail")).toBeVisible();
-    await expect(page.getByLabel("Internal comment")).toHaveCount(0);
+    await expect(page.getByLabel("Internal", { exact: true })).toHaveCount(0);
     const comment = "User public " + Date.now().toString(36).slice(2, 6);
     await page.getByLabel(/comment body/i).fill(comment);
     const commentResponsePromise = waitForExactPost(page, `/tickets/${id}/comments`);

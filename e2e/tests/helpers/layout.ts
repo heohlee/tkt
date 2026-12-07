@@ -495,6 +495,36 @@ export async function expectShellChrome(
   }
 }
 
+/**
+ * What the page scrolls to must land where it can be read (issue #544): an in-page anchor
+ * (`#resolution`, `#reply`) or a control that takes focus sits wholly below the sticky top bar
+ * and, on a phone, above the fixed tab bar, and nothing else is drawn over its centre. The
+ * bars are read from the rendered shell, so a wide viewport (no tab bar) measures against the
+ * viewport's own bottom edge.
+ */
+export async function expectClearOfChrome(target: Locator, label: string): Promise<void> {
+  const box = await target.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const bar = document.querySelector(".topbar");
+    const tab = document.querySelector(".tabbar");
+    const tabShown = tab !== null && getComputedStyle(tab).display !== "none";
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return {
+      top: r.top,
+      bottom: r.bottom,
+      barBottom: bar ? bar.getBoundingClientRect().bottom : 0,
+      floor: tabShown ? tab.getBoundingClientRect().top : window.innerHeight,
+      hit: hit !== null && (hit === el || el.contains(hit)),
+    };
+  });
+  expect(box.top, `${label}: must start below the top bar`).toBeGreaterThanOrEqual(box.barBottom);
+  expect(
+    box.bottom,
+    `${label}: must end above the tab bar or the viewport edge`,
+  ).toBeLessThanOrEqual(box.floor);
+  expect(box.hit, `${label}: nothing may be drawn over its centre`).toBe(true);
+}
+
 export async function assertCanonicalScreen(
   page: Page,
   opts: {

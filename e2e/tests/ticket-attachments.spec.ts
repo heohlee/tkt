@@ -196,7 +196,7 @@ test.describe("Ticket attachments", () => {
     await page.locator("#comment-internal").check();
     await page.locator('input[id="comment-attachments"]').setInputFiles([TXT]);
     const internalPost = waitForExactPost(page, `${detailPath}/comments`);
-    await page.getByRole("button", { name: "Reply", exact: true }).click();
+    await page.getByRole("button", { name: "Add internal note", exact: true }).click();
     expect((await internalPost).status(), "a comment with a file is a native 303 POST").toBe(303);
     await expect(page).toHaveURL(new RegExp(`${detailPath}$`));
 

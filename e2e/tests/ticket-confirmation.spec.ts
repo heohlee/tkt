@@ -11,6 +11,7 @@ import {
   assertNoHorizontalOverflow,
   assertNothingClipped,
   collectObservability,
+  expectClearOfChrome,
 } from "./helpers/layout.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
 import {
@@ -165,7 +166,7 @@ test.describe("Ticket confirmation", () => {
     // confirmation panel.
     await page.goto(base() + "/tickets");
     const listScreen = page.locator("#tickets-screen");
-    await expect(listScreen.locator(".page-subtitle")).toHaveText("1 open ticket");
+    await expect(listScreen.locator(".page-subtitle")).toHaveCount(0);
     const actionSection = listScreen
       .locator(".req-section")
       .filter({ has: page.locator("#action-tickets-title") });
@@ -190,6 +191,19 @@ test.describe("Ticket confirmation", () => {
     await actionRow.getByRole("link", { name: "Review" }).click();
     await expect(page).toHaveURL(new RegExp(`/tickets/${id}#resolution$`));
     await expect(page.locator("#resolution")).toBeVisible();
+    // Issue #544: arriving at the anchor, the whole card lands below the
+    // sticky top bar (and above the phone's tab bar), on a phone and on a
+    // wide screen.
+    for (const width of [390, 1440]) {
+      // A fresh document per width: the same URL would only scroll, and the
+      // phone drawer would still be sliding off canvas from the wide layout.
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      await page.goto(base() + `/tickets/${id}#resolution`);
+      await expect(page.locator("#resolution")).toBeVisible();
+      await expectClearOfChrome(page.locator("#resolution"), `#resolution @ ${width}px`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     // Resolution confirmation panel visible for the requester.
     await expect(page.locator(".resolution-confirmation")).toBeVisible();
@@ -237,7 +251,7 @@ test.describe("Ticket confirmation", () => {
     // counts it, the disclosure names its own count, and it is collapsed until
     // the requester opens it.
     await page.goto(base() + "/tickets");
-    await expect(listScreen.locator(".page-subtitle")).toHaveText("0 open tickets");
+    await expect(listScreen.locator(".page-subtitle")).toHaveCount(0);
     await expect(listScreen.locator("#action-tickets-title")).toHaveCount(0);
     await expect(listScreen.locator("#open-tickets-title")).toHaveText("Open · 0");
     await expect(listScreen.locator(".req-empty")).toContainText("No requests yet");

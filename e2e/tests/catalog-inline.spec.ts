@@ -6,7 +6,7 @@ import {
   createCategoryViaUi,
   createFolderViaUi,
 } from "./helpers/navigation.js";
-import { collectObservability } from "./helpers/layout.js";
+import { collectObservability, expectClearOfChrome } from "./helpers/layout.js";
 import { expectPopoverInView } from "./helpers/popover.js";
 
 const row = (page: Page, kind: string, id: string) =>
@@ -2730,8 +2730,14 @@ test.describe("inline catalog rename", () => {
       await expect(input).toHaveAttribute("aria-invalid", "true");
       const error = target.locator(".catalog-inline-error");
       await expect(error).toHaveText(reason);
-      expect(await rowGeometry(page)).toEqual(before);
-      expect(await page.evaluate(() => scrollY)).toBe(scroll);
+      // The rows never move within the page. Since issue #544 the field, parked
+      // under the phone's tab bar, is scrolled clear of it when it takes focus
+      // back, so the rows are compared in page coordinates.
+      const inPage = (rows: Awaited<ReturnType<typeof rowGeometry>>, offset: number) =>
+        rows.map((box) => ({ ...box, y: Math.round(box.y + offset) }));
+      const scrolled = await page.evaluate(() => scrollY);
+      expect(inPage(await rowGeometry(page), scrolled)).toEqual(inPage(before, scroll));
+      await expectClearOfChrome(input, `refused rename field (${status})`);
       await expect(error).toHaveAttribute("role", "alert");
       await expectPopoverInView(error);
       await expect(error).not.toHaveCSS("height", "0px");

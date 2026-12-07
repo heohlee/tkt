@@ -11,6 +11,8 @@
  * Uses the shared layout helper — no copy-pasted viewport assertions.
  *
  * Seeded profile covers all canonical screens (anonymous + authenticated) at both viewports.
+ * The screens a person's name reaches (the agent's My work, the staff queue and ticket detail)
+ * are also measured at 768, 1024 and 1440px with a 50-character name (issue #544).
  * Empty profile covers ONLY /login, /setup, and / (onboarding redirects and bootstrap).
  * Add a new route by adding one entry to the data table — not by copying a block.
  */
@@ -32,6 +34,11 @@ import {
   resolveUserEditHref,
   resolveWorkflowHref,
 } from "./helpers/navigation.js";
+import {
+  longAgentName,
+  prepareLongNameFixture,
+  type LongNameFixture,
+} from "./helpers/long-name.js";
 
 const viewports = [
   { width: 390, height: 844, label: "390px" },
@@ -616,6 +623,142 @@ test.describe("Structural — requester list (issue #411)", () => {
       }
     } finally {
       await stopServer();
+    }
+  });
+});
+
+test.describe("Structural — a 50-character name at every width (issue #544)", () => {
+  /**
+   * The agent's My work turned into cards only on phones, so between 641 and 999px its fixed
+   * columns squeezed the Ticket column to nothing; and a 50-character assignee pushed the
+   * Properties picker 100px past the page. These screens are measured at the five widths the
+   * issue names, in both themes, with that name assigned, requesting and commenting: no
+   * horizontal page scroll, nothing clipped (the assignee picker's ellipsis is the one
+   * declared affordance), and the shell at each width.
+   */
+  const widths = [390, 768, 1024, 1280, 1440] as const;
+  let fx: LongNameFixture;
+
+  test.beforeAll(async ({ browser }) => {
+    await startServer({ seed: true });
+    const page = await browser.newPage();
+    try {
+      fx = await prepareLongNameFixture(page, seededCredentials);
+    } finally {
+      await page.close();
+    }
+  });
+  test.afterAll(async () => {
+    await stopServer();
+  });
+
+  async function sweep(
+    page: Page,
+    role: string,
+    screens: { label: string; path: string; ready: (page: Page) => Locator }[],
+  ) {
+    const obs = collectObservability(page);
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      for (const width of widths) {
+        // Each pass loads the page AT its viewport: the phone drawer slides off canvas
+        // with a transition, so a resized page would be measured mid-animation.
+        await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+        for (const screen of screens) {
+          await page.goto(base() + screen.path);
+          await expect(screen.ready(page).first()).toBeVisible();
+          await assertCanonicalScreen(page, {
+            viewport: width,
+            label: `${screen.label} (${theme}) @ ${width}px`,
+            url: page.url(),
+            role,
+            consoleErrors: obs.consoleErrors,
+            pageErrors: obs.pageErrors,
+            failedRequests: obs.failedRequests,
+            failedResponses: obs.failedResponses,
+          });
+        }
+      }
+    }
+  }
+
+  test("the agent's My work and ticket", async ({ page }) => {
+    await loginAs(page, fx.agent.email, fx.agent.password);
+    await sweep(page, "agent", [
+      {
+        label: "My work",
+        path: "/tickets",
+        ready: (p) => p.getByRole("heading", { name: "Available to claim · 2", exact: true }),
+      },
+      {
+        label: "assigned ticket",
+        path: `/tickets/${fx.assignedId}`,
+        ready: (p) => p.locator("#ticket-detail"),
+      },
+    ]);
+  });
+
+  test("the staff queue and the details the name reaches", async ({ page }) => {
+    await loginAsSeeded(page);
+    await sweep(page, "root", [
+      {
+        label: "staff queue",
+        path: "/tickets",
+        ready: (p) => p.getByRole("link", { name: fx.assignedTitle, exact: true }),
+      },
+      {
+        label: "assigned to the long name",
+        path: `/tickets/${fx.assignedId}`,
+        ready: (p) => p.locator("#ticket-detail"),
+      },
+      {
+        label: "opened by the long name",
+        path: `/tickets/${fx.requestedId}`,
+        ready: (p) =>
+          p.locator("#ticket-detail .detail-meta-requester").filter({ hasText: longAgentName }),
+      },
+    ]);
+  });
+
+  test("the assignee picker cuts the name inside Properties and the list shows all of it", async ({
+    page,
+  }) => {
+    await loginAsSeeded(page);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + `/tickets/${fx.assignedId}`);
+      const properties = page.locator("#detail-properties");
+      if (!(await properties.evaluate((el) => (el as HTMLDetailsElement).open))) {
+        await properties.locator("summary").click();
+      }
+      const button = page.locator("#assign-user");
+      await expect(button, `@ ${width}px`).toHaveAttribute("title", longAgentName);
+      const fit = await button.evaluate((el) => {
+        const name = el.querySelector(".listbox-current") as HTMLElement;
+        const panel = el.closest(".detail-properties") as HTMLElement;
+        return {
+          ellipsis: getComputedStyle(name).textOverflow,
+          cut: name.scrollWidth > name.clientWidth,
+          right: el.getBoundingClientRect().right,
+          panelRight: panel.getBoundingClientRect().right,
+        };
+      });
+      expect(fit.ellipsis, `the name ends in an ellipsis @ ${width}px`).toBe("ellipsis");
+      expect(fit.cut, `a 50-character name is cut @ ${width}px`).toBe(true);
+      expect(fit.right, `the picker stays inside Properties @ ${width}px`).toBeLessThanOrEqual(
+        fit.panelRight,
+      );
+      await button.click();
+      const option = page
+        .locator("#assign-user-options .listbox-option-label")
+        .filter({ hasText: longAgentName });
+      await expect(option).toHaveText(longAgentName);
+      const whole = await option.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis",
+      );
+      expect(whole, `the open list shows the whole name @ ${width}px`).toBe(true);
+      await page.keyboard.press("Escape");
     }
   });
 });
