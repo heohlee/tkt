@@ -475,7 +475,7 @@ func TestTicketsIndexStateFilter(t *testing.T) {
 	a := h.seedTicket(t, "Resolved one", nil)
 	h.seedTransition(t, a.ID, domain.StateResolved, "")
 	b := h.seedTicket(t, "Cancelled one", nil)
-	h.seedTransition(t, b.ID, domain.StateCancelled, "")
+	h.seedTransition(t, b.ID, domain.StateCancelled, "duplicate request")
 	h.seedTicket(t, "Fresh one", nil)
 
 	rec := h.get(t, "/tickets?state=resolved", false)

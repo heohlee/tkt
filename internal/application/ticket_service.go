@@ -407,6 +407,13 @@ func (s *TicketService) Transition(ctx context.Context, actor domain.User, ticke
 	if err != nil {
 		return nil, err
 	}
+	// Reopening a cancelled ticket detaches its workflow (issue #541), exactly
+	// as a rejected resolution does: the cancellation closed the run with steps
+	// that never ran, so the ticket continues as a manual ticket and the Steps
+	// panel cannot read those steps as done. The nil pin rides this one write.
+	if from == domain.StateCancelled && to == domain.StateInProgress {
+		t.WorkflowVersionID = nil
+	}
 	event.Actor = actor.Name
 	event.ActorUserID = &actor.ID
 	// Closure attribution (audit-log delta): a manual agent closure of a
@@ -597,8 +604,11 @@ func (s *TicketService) ConfirmResolution(ctx context.Context, actor domain.User
 // mutation, actor is the requester, not "workflow"). An already-manual ticket
 // is a plain resolved -> in_progress reopen; resolved_at is cleared by the
 // domain transition (ticket-management delta). Any state other than resolved
-// is refused as an invalid transition with no write (issue #494).
-func (s *TicketService) RejectResolution(ctx context.Context, actor domain.User, ticketID int64) (*domain.Ticket, error) {
+// is refused as an invalid transition with no write (issue #494). The
+// requester's optional reason (issue #541) is stored trimmed as the
+// transition's audit note and on the resolution_rejected rows, so Activity, the
+// bell and the email quote it; a blank reason stores neither.
+func (s *TicketService) RejectResolution(ctx context.Context, actor domain.User, ticketID int64, reason string) (*domain.Ticket, error) {
 	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
 	if err != nil {
 		return nil, err
@@ -619,18 +629,30 @@ func (s *TicketService) RejectResolution(ctx context.Context, actor domain.User,
 	t.WorkflowVersionID = nil
 	event.Actor = actor.Name
 	event.ActorUserID = &actor.ID
+	var note *string
+	if trimmed := strings.TrimSpace(reason); trimmed != "" {
+		note = &trimmed
+		event.Note = note
+	}
 	r, err := ticketChangeRecipients(ctx, s.users, s.followers, t)
 	if err != nil {
 		return nil, err
 	}
+	// The assignee and the ticket's followers learn the resolution was
+	// rejected; the requester is the actor and is never told about their own
+	// answer. Each row carries its own copy of the reason.
+	notifications := resolutionNotifications(t, domain.NotificationResolutionRejected,
+		domain.StateResolved, t.State, &actor.ID, event.CreatedAt, r)
+	for i := range notifications {
+		if note != nil {
+			copied := *note
+			notifications[i].Note = &copied
+		}
+	}
 	mutation := TicketMutation{
-		Ticket: t,
-		Events: []domain.AuditEvent{*event},
-		// The assignee and the ticket's followers learn the resolution was
-		// rejected; the requester is the actor and is never told about their own
-		// answer.
-		Notifications: resolutionNotifications(t, domain.NotificationResolutionRejected,
-			domain.StateResolved, t.State, &actor.ID, event.CreatedAt, r),
+		Ticket:        t,
+		Events:        []domain.AuditEvent{*event},
+		Notifications: notifications,
 	}
 	if err := s.tx.Update(ctx, mutation); err != nil {
 		return nil, err

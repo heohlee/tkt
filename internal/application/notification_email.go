@@ -280,13 +280,16 @@ func (s *NotificationEmailSender) compose(ctx context.Context, cfg DeliveryConfi
 	}
 	render := func(m Msg) string { return s.renderer.Render(language, m) }
 	link := cfg.BaseURL + "/tickets/" + strconv.FormatInt(ticket.ID, 10)
-	body := strings.Join([]string{
-		render(NotificationMessage(n)),
+	lines := []string{render(NotificationMessage(n))}
+	if note := NotificationNote(n); !note.Empty() {
+		lines = append(lines, render(note))
+	}
+	body := strings.Join(append(lines,
 		render(MsgRef("email.notification.actor", actor)),
 		render(MsgRef("email.notification.ticket", Text(strconv.Itoa(ticket.Number)), Text(ticket.Title))),
 		render(MsgRef("email.notification.link", Text(link))),
-		"--\n" + render(MsgRef("email.notification.footer")),
-	}, "\n\n")
+		"--\n"+render(MsgRef("email.notification.footer")),
+	), "\n\n")
 	return OutgoingEmail{
 		To:      recipient.Email,
 		Subject: render(MsgRef("email.notification.subject", Text(strconv.Itoa(ticket.Number)), Text(ticket.Title))),
@@ -372,6 +375,16 @@ func NotificationMessage(n domain.Notification) Msg {
 		// an identifier the reader cannot use.
 		return MsgRef("notifications.kind.unknown")
 	}
+}
+
+// NotificationNote is the requester's own words a row carries (issue #541:
+// the reason for rejecting a resolution), quoted under the sentence in the
+// panel and the email alike. A row without a note answers the empty message.
+func NotificationNote(n domain.Notification) Msg {
+	if n.Note == nil || strings.TrimSpace(*n.Note) == "" {
+		return Msg{}
+	}
+	return MsgRef("notifications.note", Text(*n.Note))
 }
 
 // notificationFact names one stored change value through its label namespace

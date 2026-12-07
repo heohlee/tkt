@@ -311,8 +311,8 @@ func TestTicketTransitionReopenRequiresReason(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("status = %d, want 422", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), domain.ErrMsgReopenReasonRequired) {
-		t.Errorf("re-render must show %q, got: %s", domain.ErrMsgReopenReasonRequired, rec.Body.String())
+	if !strings.Contains(rec.Body.String(), reopenReasonSentence) {
+		t.Errorf("re-render must show %q, got: %s", reopenReasonSentence, rec.Body.String())
 	}
 }
 
@@ -344,10 +344,10 @@ func TestTicketTransitionReopenWithReason(t *testing.T) {
 	if view.Ticket.ClosedAt != nil || view.Ticket.ResolvedAt != nil {
 		t.Error("reopen must clear resolved_at and closed_at")
 	}
-	// The reopen reason surfaces in the timeline as an explicitly labeled line.
+	// The reopen reason is the body of the reopen's accent card (issue #541).
 	page := h.get(t, "/tickets/1", false)
-	if !strings.Contains(page.Body.String(), "Reason: fix deployed") {
-		t.Errorf("timeline must label the reopen reason as %q, got: %s", "Reason: fix deployed", page.Body.String())
+	if !strings.Contains(page.Body.String(), `<div class="timeline-body">fix deployed</div>`) {
+		t.Errorf("timeline must show the reopen reason as the card body, got: %s", page.Body.String())
 	}
 	// A reopen reads as "reopened the ticket", not "moved the ticket to in progress".
 	if !strings.Contains(page.Body.String(), "reopened the ticket") {
@@ -436,7 +436,7 @@ func TestTicketCommentOnClosedTicketRejected(t *testing.T) {
 				path = []domain.State{domain.StateInProgress, domain.StateResolved, domain.StateClosed}
 			}
 			for _, step := range path {
-				h.seedTransition(t, tkt.ID, step, "")
+				h.seedTransition(t, tkt.ID, step, "duplicate request")
 			}
 
 			rec := h.postForm(t, "/tickets/1/comments", url.Values{"body": {"Late note"}}, false)
@@ -1234,7 +1234,10 @@ func TestTicketDetailReasonDialog(t *testing.T) {
 	dialog := body[dialogAt:]
 	dialog = dialog[:strings.Index(dialog, "</dialog>")]
 	for _, want := range []string{
-		`aria-labelledby="ticket-transition-dialog-title"`,
+		`aria-labelledby="ticket-transition-dialog-title" aria-describedby="ticket-transition-dialog-copy"`,
+		`<h2 id="ticket-transition-dialog-title">Reopen ticket</h2>`,
+		`<p id="ticket-transition-dialog-copy">Everyone who can open the ticket will see the reason in Activity.</p>`,
+		`<label class="hold-dialog-field" for="state-reason">Reason`,
 		`action="/tickets/1/transition"`,
 		`hx-post="/tickets/1/transition"`,
 		`name="to" value="in_progress"`,
@@ -1247,6 +1250,9 @@ func TestTicketDetailReasonDialog(t *testing.T) {
 			t.Errorf("reason dialog must contain %q, got: %s", want, dialog)
 		}
 	}
+	if strings.Contains(dialog, `placeholder=`) {
+		t.Errorf("the reopen reason field must not repeat its label as a placeholder, got: %s", dialog)
+	}
 	if strings.Contains(body, `id="state-reason-field"`) || strings.Contains(body, `id="ticket-state"`) {
 		t.Errorf("the inline Move-to select and its reason field must be gone, got: %s", body)
 	}
@@ -1258,8 +1264,8 @@ func TestTicketDetailReasonDialog(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), domain.ErrMsgReopenReasonRequired) {
-		t.Errorf("re-render must show %q, got: %s", domain.ErrMsgReopenReasonRequired, rec.Body.String())
+	if !strings.Contains(rec.Body.String(), reopenReasonSentence) {
+		t.Errorf("re-render must show %q, got: %s", reopenReasonSentence, rec.Body.String())
 	}
 }
 
@@ -1271,6 +1277,17 @@ func renderedTransitionAction(id int64, to domain.State, label, class string) st
 	return `<form class="detail-action" method="post" action="` + action + `" hx-post="` + action +
 		`" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="` +
 		string(to) + `"><button class="btn ` + class + `" type="submit">` + label + `</button></form>`
+}
+
+// renderedCancelAction is the header's "Cancel ticket" (issue #541): a real
+// submit of the cancel transition, so the page without scripts still posts it
+// (the server answers with the confirmation dialog open), while the script
+// opens the confirmation dialog instead of posting.
+func renderedCancelAction(id int64, class string) string {
+	action := "/tickets/" + strconv.FormatInt(id, 10) + "/transition"
+	return `<form class="detail-action" method="post" action="` + action + `" hx-post="` + action +
+		`" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="cancelled"><button class="btn ` + class +
+		`" type="submit" data-dialog-open="ticket-cancel-dialog" aria-haspopup="dialog" aria-controls="ticket-cancel-dialog">Cancel ticket</button></form>`
 }
 
 // renderedReasonOpener is the header button that opens the reason dialog: it
@@ -1294,11 +1311,11 @@ func TestTicketDetailHeaderTransitionActions(t *testing.T) {
 		{domain.StateNew, nil, []string{
 			renderedTransitionAction(1, domain.StateInProgress, "Start", "primary"),
 			renderedTransitionAction(1, domain.StateResolved, "Resolve", "secondary"),
-			renderedTransitionAction(1, domain.StateCancelled, "Cancel", "danger"),
+			renderedCancelAction(1, "danger"),
 		}},
 		{domain.StateInProgress, []domain.State{domain.StateInProgress}, []string{
 			renderedTransitionAction(1, domain.StateResolved, "Resolve", "primary"),
-			renderedTransitionAction(1, domain.StateCancelled, "Cancel", "danger"),
+			renderedCancelAction(1, "danger"),
 		}},
 		{domain.StateResolved, []domain.State{domain.StateInProgress, domain.StateResolved}, []string{
 			renderedTransitionAction(1, domain.StateClosed, "Close", "primary"),
@@ -1307,14 +1324,17 @@ func TestTicketDetailHeaderTransitionActions(t *testing.T) {
 		{domain.StateClosed, []domain.State{domain.StateInProgress, domain.StateResolved, domain.StateClosed}, []string{
 			renderedReasonOpener(domain.StateInProgress, "Reopen", "primary"),
 		}},
-		{domain.StateCancelled, []domain.State{domain.StateCancelled}, nil},
+		// Issue #541: a cancelled ticket reopens like a closed one.
+		{domain.StateCancelled, []domain.State{domain.StateCancelled}, []string{
+			renderedReasonOpener(domain.StateInProgress, "Reopen", "primary"),
+		}},
 	} {
 		t.Run(string(tc.state), func(t *testing.T) {
 			h := newHarness(t)
 			tkt := h.seedTicket(t, "Header actions", nil)
 			h.makeLegacy(t, tkt.ID)
 			for _, step := range tc.path {
-				h.seedTransition(t, tkt.ID, step, "")
+				h.seedTransition(t, tkt.ID, step, "duplicate request")
 			}
 
 			body := h.get(t, "/tickets/1", true).Body.String()
@@ -1372,7 +1392,7 @@ func TestTicketDetailHeaderTransitionActions(t *testing.T) {
 		for _, want := range []string{
 			renderedTransitionAction(tkt.ID, domain.StateInProgress, "Start", "primary"),
 			renderedTransitionAction(tkt.ID, domain.StateResolved, "Resolve", "secondary"),
-			renderedTransitionAction(tkt.ID, domain.StateCancelled, "Cancel", "danger"),
+			renderedCancelAction(tkt.ID, "danger"),
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("assigned agent header must render %q, got: %s", want, body)
@@ -1411,71 +1431,72 @@ func TestTicketDetailAssignToMe(t *testing.T) {
 	}
 }
 
-// TestTicketDetailOverflowActions proves S1's overflow menu holds the hold
-// controls, reusing the existing hold dialog and the existing resume form, and
-// that a terminal or requester ticket offers neither.
-func TestTicketDetailOverflowActions(t *testing.T) {
+// TestTicketDetailHoldHeaderAction proves issue #541's header: "Put on hold"
+// is a visible secondary button between the forward move and "Cancel ticket",
+// opening the existing hold dialog, and a held ticket offers "Resume" in the
+// same place through the existing resume form. No "•••" menu renders while it
+// would hold a single item.
+func TestTicketDetailHoldHeaderAction(t *testing.T) {
 	h := newHarness(t)
-	tkt := h.seedTicket(t, "Overflow", nil)
+	tkt := h.seedTicket(t, "Hold header", nil)
 	h.seedTransition(t, tkt.ID, domain.StateInProgress, "")
 
+	hold := `<button class="btn secondary" type="button" data-hold-open aria-haspopup="dialog" aria-controls="ticket-hold-dialog">Put on hold</button>`
 	body := h.get(t, "/tickets/1", true).Body.String()
-	for _, want := range []string{
-		`id="ticket-actions-overflow"`,
-		`aria-label="More actions"`,
-		`data-hold-open`,
-		`aria-controls="ticket-hold-dialog"`,
-		`id="ticket-hold-dialog"`,
-	} {
+	for _, want := range []string{hold, `id="ticket-hold-dialog"`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("an open ticket must carry the hold control in its overflow menu, missing %q, got: %s", want, body)
+			t.Errorf("an open ticket must offer Put on hold in its header, missing %q, got: %s", want, body)
 		}
 	}
-	if strings.Contains(body, `id="ticket-actions-overflow-more"`) {
-		t.Errorf("no extra ids are needed in the overflow menu, got: %s", body)
+	resolve := strings.Index(body, `value="resolved"><button class="btn primary" type="submit">Resolve</button>`)
+	onHold := strings.Index(body, hold)
+	cancel := strings.Index(body, renderedCancelAction(1, "danger"))
+	if resolve < 0 || onHold < 0 || cancel < 0 || resolve >= onHold || onHold >= cancel {
+		t.Errorf("header order must be Resolve, Put on hold, Cancel ticket (resolve=%d hold=%d cancel=%d)", resolve, onHold, cancel)
 	}
-	// The hold trigger left the SLA section: the panel keeps its content.
-	if strings.Contains(body, `class="sla-hold-row"`) {
-		t.Errorf("the hold trigger must live in the header overflow, not the SLA section, got: %s", body)
+	for _, absent := range []string{`detail-overflow`, `ticket-actions-overflow`, `•••`, `role="menuitem"`} {
+		if strings.Contains(body, absent) {
+			t.Errorf("no overflow menu may render, found %q, got: %s", absent, body)
+		}
+	}
+	// The hold dialog's field is just "Reason": the one description sentence
+	// already says the requester reads it.
+	if !strings.Contains(body, `<label class="hold-dialog-field" for="hold-reason">Reason`) {
+		t.Errorf("the hold dialog label must read Reason, got: %s", body)
 	}
 
-	// A held ticket swaps the hold item for the resume form.
 	holdViaService(t, h, tkt.ID, "waiting for the VPN logs")
 	held := h.get(t, "/tickets/1", true).Body.String()
-	for _, want := range []string{
-		`id="ticket-actions-overflow"`,
-		`<form class="hold-resume" method="post" action="/tickets/1/resume" hx-post="/tickets/1/resume" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" role="menuitem" type="submit">Resume</button></form>`,
-	} {
-		if !strings.Contains(held, want) {
-			t.Errorf("a held ticket must offer Resume in the overflow, missing %q, got: %s", want, held)
-		}
+	want := `<form class="detail-action hold-resume" method="post" action="/tickets/1/resume" hx-post="/tickets/1/resume" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn secondary" type="submit">Resume</button></form>`
+	if !strings.Contains(held, want) {
+		t.Errorf("a held ticket must offer Resume in the header, missing %q, got: %s", want, held)
 	}
-	if strings.Contains(held, `id="hold-reason"`) {
+	if strings.Contains(held, `id="hold-reason"`) || strings.Contains(held, `data-hold-open`) {
 		t.Errorf("a held ticket must not offer the hold dialog, got: %s", held)
 	}
 }
 
-// TestTicketDetailOverflowHiddenForRequesterAndTerminal proves the overflow
-// menu never renders a control the actor or the state cannot use.
-func TestTicketDetailOverflowHiddenForRequesterAndTerminal(t *testing.T) {
+// TestTicketDetailHoldHiddenForRequesterAndTerminal proves the header never
+// renders a hold control the actor or the state cannot use.
+func TestTicketDetailHoldHiddenForRequesterAndTerminal(t *testing.T) {
 	h := newHarness(t)
 	requester := seedUserRole(t, h.store, "Rosa", "rosa-overflow@tkt.test", domain.RoleUser)
 	sess := seedSession(t, h.store, requester.ID)
 	ownTicket := createTicketFor(t, h, requester, "Printer jam")
 	body := getDetailAs(t, h, ticketPath(ownTicket.ID), sess.ID, true).Body.String()
-	for _, absent := range []string{`id="ticket-actions-overflow"`, "Put on hold"} {
+	for _, absent := range []string{"data-hold-open", "Put on hold"} {
 		if strings.Contains(body, absent) {
-			t.Errorf("a requester must not get the overflow menu (%q), got: %s", absent, body)
+			t.Errorf("a requester must not get the hold control (%q), got: %s", absent, body)
 		}
 	}
 
 	legacy := h.seedTicket(t, "Terminal", nil)
 	h.makeLegacy(t, legacy.ID)
-	h.seedTransition(t, legacy.ID, domain.StateCancelled, "")
+	h.seedTransition(t, legacy.ID, domain.StateCancelled, "duplicate request")
 	cancelled := h.get(t, "/tickets/"+strconv.FormatInt(legacy.ID, 10), true).Body.String()
-	for _, absent := range []string{`id="ticket-actions-overflow"`, "Put on hold", `class="hold-resume"`} {
+	for _, absent := range []string{"data-hold-open", "Put on hold", `class="detail-action hold-resume"`} {
 		if strings.Contains(cancelled, absent) {
-			t.Errorf("a terminal ticket must not get the overflow menu (%q), got: %s", absent, cancelled)
+			t.Errorf("a terminal ticket must not get the hold control (%q), got: %s", absent, cancelled)
 		}
 	}
 }
@@ -1671,8 +1692,8 @@ func TestTicketAssignReassignRequiresReason(t *testing.T) {
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), domain.ErrMsgReassignReasonRequired) {
-		t.Errorf("re-render must show %q, got: %s", domain.ErrMsgReassignReasonRequired, rec.Body.String())
+	if !strings.Contains(rec.Body.String(), reassignReasonSentence) {
+		t.Errorf("re-render must show %q, got: %s", reassignReasonSentence, rec.Body.String())
 	}
 	view, _ := h.tickets.GetByID(t.Context(), *h.admin, 1)
 	if view.AssignedUser == nil || view.AssignedUser.ID != beto.ID {

@@ -55,8 +55,9 @@ todavía no puede ejecutarse muestra su motivo en lugar de dejar elegir la categ
   termina la espera.
 - Cuando el equipo marca el ticket como **Resuelto**, el ticket pregunta **¿Se resolvió tu
   problema?**. Elegí **Sí, cerrar el ticket**, o **No, todavía necesito ayuda** para devolverlo.
-  Una resolución rechazada reabre el ticket sin flujo, así que un flujo no puede cerrarlo
-  a tus espaldas.
+  Al devolverlo podés dejar un motivo opcional, que el responsable lee en la actividad y en la
+  notificación. Una resolución rechazada reabre el ticket sin flujo, así que un flujo no puede
+  cerrarlo a tus espaldas.
 - Los tickets resueltos y cerrados no tienen caja de respuesta.
 
 Tu lista usa las etiquetas **Recibido**, **En curso**, **Resuelto**, **Cerrado** y **Cancelado**.
@@ -86,25 +87,31 @@ espera en la lista de disponibles.
   <img src="../docs/images/ticket-detail-light.webp" alt="tkt detalle del ticket: descripción, actividad, propiedades y el paso actual del flujo" width="1440">
 </picture>
 
-- **Estado** avanza por **Empezar**, **Resolver**, **Cancelar** y **Reabrir**, y ofrece solo las
-  acciones válidas para ese ticket.
+- **Estado** avanza por **Empezar**, **Resolver**, **Cancelar ticket** y **Reabrir**, y ofrece
+  solo las acciones válidas para ese ticket.
 - **Responder** es público: el solicitante lo lee y recibe una notificación. **Nota interna** es
   solo para el personal y nunca se muestra al solicitante, tampoco sus adjuntos.
 - **Archivos adjuntos** siguen la regla del comentario al que pertenecen: un archivo de una nota
   interna es solo para el personal y cualquier otro archivo lo ve quien pueda abrir el ticket.
-- **Propiedades** cambia la prioridad y permite reasignar cuando hay permiso. Reasignar a otra
-  persona pide un motivo; tomar un ticket sin asignar, no.
+- **Propiedades** cambia la prioridad y permite reasignar cuando hay permiso. Elegir a otra
+  persona en un ticket asignado abre **Reasignar ticket**, que pide un motivo; la actividad lo
+  muestra debajo del cambio. Asignar un ticket sin responsable se guarda enseguida.
+  Si como agente pasas tu propio ticket a otra persona, ya no puedes abrirlo: el cambio te lleva
+  a tu lista de tickets.
 
 ### Poner en espera, resolver y cerrar
 
-- **Poner en espera** estaciona un ticket que espera al solicitante. La persona ve el motivo que
-  escribís, el reloj de resolución se pausa y el de primera respuesta sigue corriendo.
-  **Reanudar** termina la espera, y también lo hace una respuesta pública del solicitante.
+- **Poner en espera**, junto a **Resolver** en la cabecera, estaciona un ticket que espera al
+  solicitante. La persona ve el motivo que escribís, el reloj de resolución se pausa y el de
+  primera respuesta sigue corriendo. **Reanudar** ocupa su lugar mientras el ticket espera y
+  termina la espera, y también lo hace una respuesta pública del solicitante.
 - **Resolver** pide confirmación al solicitante, como se explica más arriba.
 - Un ticket con solicitante no se puede cerrar a mano desde el estado resuelto: solo lo termina la
-  confirmación del solicitante o un paso del flujo que cierre el ticket. Cancelar termina un ticket
-  que nadie va a trabajar y no se puede reabrir.
-- Reabrir un ticket cerrado necesita un motivo y lo devuelve a **En curso**.
+  confirmación del solicitante o un paso del flujo que cierre el ticket.
+- **Cancelar ticket** termina un ticket que nadie va a trabajar. Pide confirmación y un motivo que
+  el solicitante va a ver; **Conservar ticket** lo deja como estaba.
+- Reabrir un ticket cerrado o cancelado necesita un motivo y lo devuelve a **En curso**.
+  Un ticket cancelado que se reabre sigue sin flujo, como una resolución rechazada.
 
 ### Pasos del flujo
 
@@ -126,7 +133,12 @@ etiqueta **Es tu turno**, o **Tu mesa** cuando es una toma, y completa el paso e
   una lista. Un campo obligatorio no puede quedar vacío. Completalos y elegí **Completar**.
 - Un paso con instrucciones y sin campos es una tarea: leé qué hay que hacer, hacelo y elegí
   **Completar**.
+- Cuando es el último paso y el flujo termina resolviendo el ticket, el botón dice **Completar y
+  resolver** y pide una **Nota de cierre** opcional. La nota es una respuesta pública, que la
+  actividad muestra como la resolución, para que el solicitante la lea antes de confirmar.
 - Las respuestas quedan en el ticket, debajo del paso que las pidió.
+- Si el paso siguiente manda el ticket a alguien de una mesa de la que no formás parte, ya no
+  podés abrirlo: al completar volvés a tu lista de tickets.
 
 El resto ve a quién espera el paso: **Pendiente de <nombre>**, **Pendiente de quien reportó** y
 **Pendiente de ti** para quien puede actuar. Un paso que necesita un agente en un ticket que nadie

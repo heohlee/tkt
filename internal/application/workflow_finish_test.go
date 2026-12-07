@@ -95,3 +95,68 @@ func TestWorkflowRunner_InstructionsOnlyPersonStep(t *testing.T) {
 		}
 	})
 }
+
+// TestWorkflowRunner_ClosingNote pins issue #541 at the runner: completing the
+// step whose finish resolves the ticket may carry an optional closing note,
+// which the plan turns into ONE public comment by the completing person, marked
+// as the closing note and stamped with the plan's instant. A blank note adds
+// nothing, and a note on a completion that does not resolve the ticket is refused
+// with nothing planned.
+func TestWorkflowRunner_ClosingNote(t *testing.T) {
+	assignee := int64(9)
+	complete := func(t *testing.T, onFinish domain.OnFinish, steps domain.WorkflowDefinition, note string) (application.WorkflowMutationPlan, error) {
+		t.Helper()
+		s := snap(domain.StateInProgress, 0, steps)
+		s.OnFinish = onFinish
+		s.Ticket.UserID = &assignee
+		return application.NewWorkflowRunner(fixedClock()).PlanComplete(context.Background(), s, application.CompleteWorkflowCommand{
+			TicketID: 1, ActorUserID: assignee, ActorName: "Ana", ActorRole: domain.RoleAgent, ExpectedPosition: 1, ClosingNote: note,
+		})
+	}
+	t.Run("a note on the resolving step becomes the closing comment", func(t *testing.T) {
+		pl, err := complete(t, domain.OnFinishResolve, wf(personStep("Handle the ticket")), "  Restarted the ERP service.  ")
+		if err != nil {
+			t.Fatalf("PlanComplete: %v", err)
+		}
+		c := pl.ClosingComment
+		if c == nil {
+			t.Fatal("the plan carries no closing comment")
+		}
+		if c.TicketID != 1 || c.Author != "Ana" || c.AuthorUserID == nil || *c.AuthorUserID != assignee || c.AuthorRole != domain.RoleAgent ||
+			c.Body != "Restarted the ERP service." || c.Visibility != domain.CommentPublic || !c.ClosingNote || !c.CreatedAt.Equal(fixedClock().Now()) {
+			t.Fatalf("closing comment = %+v", c)
+		}
+		if pl.NextTicketState != domain.StateResolved {
+			t.Fatalf("state = %q, want resolved", pl.NextTicketState)
+		}
+	})
+	t.Run("a blank note adds no comment", func(t *testing.T) {
+		pl, err := complete(t, domain.OnFinishResolve, wf(personStep("Handle the ticket")), "   ")
+		if err != nil {
+			t.Fatalf("PlanComplete: %v", err)
+		}
+		if pl.ClosingComment != nil {
+			t.Fatalf("closing comment = %+v, want none", pl.ClosingComment)
+		}
+	})
+	for _, tc := range []struct {
+		name     string
+		onFinish domain.OnFinish
+		steps    domain.WorkflowDefinition
+	}{
+		{"leave open", domain.OnFinishLeaveOpen, wf(personStep("Handle the ticket"))},
+		{"close", domain.OnFinishClose, wf(personStep("Handle the ticket"))},
+		{"a step before the last", domain.OnFinishResolve, wf(personStep("Diagnose"), personStep("Fix"))},
+	} {
+		t.Run("a note is refused when the completion does not resolve: "+tc.name, func(t *testing.T) {
+			pl, err := complete(t, tc.onFinish, tc.steps, "note")
+			var ve *domain.ValidationError
+			if !errors.As(err, &ve) || ve.Field != "closing_note" || ve.Key != "error.closing_note_without_resolution" {
+				t.Fatalf("err = %v, want the closing_note validation error", err)
+			}
+			if len(pl.Operations) != 0 || pl.ClosingComment != nil {
+				t.Fatalf("a refused completion planned %+v", pl)
+			}
+		})
+	}
+}

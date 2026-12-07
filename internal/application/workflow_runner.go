@@ -207,6 +207,10 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 	if nextCursor >= len(snap.Workflow) {
 		status = "completed"
 	}
+	closing, err := closingComment(cmd, snap, ticket, status, now)
+	if err != nil {
+		return WorkflowMutationPlan{}, err
+	}
 	// S10: the notifications for the change this plan produces, computed HERE
 	// (the application layer) from the snapshot's policy facts. The requester is
 	// stable across a plan, so its facts always apply. The assignee facts apply
@@ -307,6 +311,7 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		}},
 		Notifications:            notifications,
 		ConditionalNotifications: conditional,
+		ClosingComment:           closing,
 	}
 	// A least_loaded step selects its assignee INSIDE the transaction, so the
 	// only fact the application cannot supply is the recipient: each such
@@ -347,6 +352,35 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		plan.Result.Run.CompletedAt = &ct
 	}
 	return plan, nil
+}
+
+// closingComment builds the public closing note of a completion that resolves
+// the ticket (issue #541). A blank note answers nil. A note is accepted only when
+// THIS plan ends the run on the resolve finish step and leaves the ticket
+// resolved; any other completion refuses it, so a note can never be stored as a
+// "resolution" that did not happen.
+func closingComment(cmd CompleteWorkflowCommand, snap WorkflowExecutionSnapshot, ticket domain.Ticket, status string, now time.Time) (*domain.Comment, error) {
+	note := strings.TrimSpace(cmd.ClosingNote)
+	if note == "" {
+		return nil, nil
+	}
+	last := len(snap.Workflow) - 1
+	resolves := status == "completed" && last >= 0 && snap.Workflow[last].Type == domain.StepResolve &&
+		ticket.State == domain.StateResolved && snap.Ticket.State != domain.StateResolved
+	if !resolves {
+		return nil, &domain.ValidationError{Field: "closing_note", Message: ErrMsgClosingNoteWithoutResolution, Key: "error.closing_note_without_resolution"}
+	}
+	author := cmd.ActorUserID
+	return &domain.Comment{
+		TicketID:     cmd.TicketID,
+		Author:       cmd.ActorName,
+		AuthorUserID: &author,
+		AuthorRole:   cmd.ActorRole,
+		Body:         note,
+		Visibility:   domain.CommentPublic,
+		ClosingNote:  true,
+		CreatedAt:    now,
+	}, nil
 }
 
 // claimedAssignee returns the person a claim completion in this plan assigns the

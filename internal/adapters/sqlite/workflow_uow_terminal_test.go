@@ -358,3 +358,74 @@ func TestWorkflowRunner_PersonFormRejectsClosedTickets(t *testing.T) {
 		})
 	}
 }
+
+// TestWorkflowUoW_ClosingCommentCommitsWithTheResolution pins issue #541 at the
+// adapter: the closing note of a resolving completion is stored as ONE public
+// comment marked as the closing note, in the same transaction as the
+// resolution. A plan whose closing comment does not match the plan's own actor,
+// or that does not resolve the ticket, is refused with nothing written.
+func TestWorkflowUoW_ClosingCommentCommitsWithTheResolution(t *testing.T) {
+	plan := func(t *testing.T, onFinish domain.OnFinish) (*Store, domain.Ticket, int64, application.WorkflowMutationPlan) {
+		t.Helper()
+		s := newTestDB(t)
+		cat := seedCategory(t, s, "terminal")
+		req := seedUser(t, s, "Requester", "requester@example.test", true)
+		ticket, _, snapshot := terminalSnapshot(t, s, cat, onFinish, domain.StateInProgress, req)
+		note := ""
+		if onFinish == domain.OnFinishResolve {
+			note = "Restarted the ERP service."
+		}
+		pl, err := application.NewWorkflowRunner(terminalClock{now: testClock}).PlanComplete(context.Background(), snapshot,
+			application.CompleteWorkflowCommand{TicketID: ticket.ID, ActorUserID: req, ActorName: "Requester", ActorRole: domain.RoleUser, ExpectedPosition: finishPosition, ClosingNote: note})
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		return s, ticket, req, pl
+	}
+	t.Run("stored with the resolution", func(t *testing.T) {
+		s, ticket, req, pl := plan(t, domain.OnFinishResolve)
+		if _, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), pl); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		comments, err := s.CommentStore().ListByTicket(context.Background(), ticket.ID, false)
+		if err != nil || len(comments) != 1 {
+			t.Fatalf("comments = %+v, %v", comments, err)
+		}
+		c := comments[0]
+		if !c.ClosingNote || c.Body != "Restarted the ERP service." || c.Visibility != domain.CommentPublic || c.AuthorUserID == nil || *c.AuthorUserID != req || !c.CreatedAt.Equal(testClock) {
+			t.Fatalf("closing comment = %+v", c)
+		}
+	})
+	for _, tc := range []struct {
+		name   string
+		mutate func(*application.WorkflowMutationPlan)
+		finish domain.OnFinish
+	}{
+		{"another author", func(p *application.WorkflowMutationPlan) {
+			other := p.ActorUserID + 100
+			p.ClosingComment.AuthorUserID = &other
+		}, domain.OnFinishResolve},
+		{"not marked as the closing note", func(p *application.WorkflowMutationPlan) { p.ClosingComment.ClosingNote = false }, domain.OnFinishResolve},
+		{"internal", func(p *application.WorkflowMutationPlan) { p.ClosingComment.Visibility = domain.CommentInternal }, domain.OnFinishResolve},
+		{"blank body", func(p *application.WorkflowMutationPlan) { p.ClosingComment.Body = "  " }, domain.OnFinishResolve},
+		{"a plan that closes", func(p *application.WorkflowMutationPlan) {
+			author := p.ActorUserID
+			p.ClosingComment = &domain.Comment{TicketID: p.TicketID, Author: p.ActorName, AuthorUserID: &author, Body: "x", Visibility: domain.CommentPublic, ClosingNote: true, CreatedAt: testClock}
+		}, domain.OnFinishClose},
+	} {
+		t.Run("refused: "+tc.name, func(t *testing.T) {
+			s, ticket, _, pl := plan(t, tc.finish)
+			tc.mutate(&pl)
+			_, err := newWorkflowUnitOfWork(s.db).ApplyWorkflowPlan(context.Background(), pl)
+			if !errors.Is(err, domain.ErrWorkflowPositionConflict) {
+				t.Fatalf("err = %v, want a workflow conflict", err)
+			}
+			if n := countRows(t, s, `SELECT COUNT(*) FROM comments WHERE ticket_id=?`, ticket.ID); n != 0 {
+				t.Fatalf("comments written = %d, want 0", n)
+			}
+			if n := countRows(t, s, `SELECT COUNT(*) FROM audit_events WHERE ticket_id=?`, ticket.ID); n != 0 {
+				t.Fatalf("audits written = %d, want 0", n)
+			}
+		})
+	}
+}

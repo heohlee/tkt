@@ -29,6 +29,7 @@ import {
   loginAs,
   loginAsSeeded,
   logout,
+  seededCredentials,
   setSLAEnabled,
 } from "./helpers/auth.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
@@ -37,11 +38,10 @@ import {
   assertNoHorizontalOverflow,
   assertNothingClipped,
   collectObservability,
-  expectHairlineBorder,
   measureContrast,
 } from "./helpers/layout.js";
 import { createTicketViaUi } from "./helpers/navigation.js";
-import { applyTransition, openTicketActions } from "./helpers/ticket.js";
+import { applyTransition, expectActionCard, holdAction, resumeAction } from "./helpers/ticket.js";
 
 /** The header's state badge, which carries the on-hold chip (issue #386, S1). */
 function stateSection(page: Page) {
@@ -54,11 +54,11 @@ function holdNotice(page: Page) {
   return slaSection(page).locator(".sla-hold-status");
 }
 
-// openHoldDialog opens the hold dialog from the header's overflow menu (issue
-// #386, S1: Put on hold / Resume moved there; the dialog itself is unchanged).
+// openHoldDialog opens the hold dialog from the header's Put on hold button
+// (issue #541: a visible button, no longer a one-item "•••" menu; the dialog
+// itself is unchanged).
 async function openHoldDialog(page: Page) {
-  await openTicketActions(page);
-  await page.locator("#ticket-detail [data-hold-open]").click();
+  await holdAction(page).click();
   await expect(page.locator("#ticket-hold-dialog")).toBeVisible();
 }
 
@@ -138,18 +138,33 @@ test.describe("Ticket on hold", () => {
     // ---------- S3: the reason is mandatory ----------
 
     // The hold costs no room until it is needed: the reason lives in a dialog
-    // opened from the SLA section.
+    // opened from a visible header button placed between Resolve and Cancel
+    // ticket, and no "•••" menu is drawn for that single action (issue #541).
     await expect(page.locator("#hold-reason")).toBeHidden();
+    await expect(page.locator("#ticket-detail .detail-overflow")).toHaveCount(0);
+    const headerLabels = (
+      await page.locator("#ticket-detail .detail-actions button").allInnerTexts()
+    ).map((label) => label.trim());
+    const resolveAt = headerLabels.indexOf("Resolve");
+    const holdAt = headerLabels.indexOf("Put on hold");
+    const cancelAt = headerLabels.indexOf("Cancel ticket");
+    expect(
+      resolveAt >= 0 && resolveAt < holdAt && holdAt < cancelAt,
+      `header order must be Resolve, Put on hold, Cancel ticket: ${headerLabels.join(" | ")}`,
+    ).toBe(true);
     await openHoldDialog(page);
     const holdForm = page.locator("form:has(#hold-reason)");
     const reasonField = page.locator("#hold-reason");
     await expect(holdForm).toBeVisible();
     await expect(reasonField).toBeFocused();
     await expect(page.locator("#ticket-hold-dialog-title")).toHaveText("Put on hold");
-    // S8: the label tells the agent the requester will read the reason.
-    await expect(page.locator('label[for="hold-reason"]')).toHaveText(
-      "Reason (the requester will read it)",
+    // S8 + issue #541: the one description sentence names the requester who
+    // will read the reason, so the label is just "Reason".
+    await expect(page.locator("#ticket-hold-dialog-copy")).toHaveText(
+      `The resolution clock pauses while the ticket waits for ${requesterName}, who will read the reason.`,
     );
+    await expect(page.locator("#ticket-hold-dialog-copy strong")).toHaveText(requesterName);
+    await expect(page.locator('label[for="hold-reason"]')).toHaveText("Reason");
     await expect(reasonField).toHaveAttribute("required", "");
     const holdSubmit = holdForm.getByRole("button", { name: "Put on hold" });
     await expect(holdSubmit).toBeVisible();
@@ -262,20 +277,14 @@ test.describe("Ticket on hold", () => {
       "datetime",
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/,
     );
-    // The Resume control lives in the header overflow menu (issue #386, S1),
+    // The Resume control takes Put on hold's place in the header (issue #541),
     // while the notice keeps saying since when and why.
-    await openTicketActions(page);
-    const resumeButton = page.locator("#ticket-actions-overflow .hold-resume button");
+    const resumeButton = resumeAction(page);
     await expect(resumeButton).toBeVisible();
-    // A menu row carries no edge of its own: the popover that holds it draws
-    // the hairline, so the row never floats on an unbounded surface.
-    await expectHairlineBorder(
-      page.locator("#ticket-actions-overflow .detail-overflow-menu"),
-      "header overflow menu",
-    );
-    await page.locator("#ticket-actions-overflow summary").click();
+    await expect(resumeButton).toHaveText("Resume");
     // A held ticket offers no second hold.
     await expect(page.locator("#hold-reason")).toHaveCount(0);
+    await expect(holdAction(page)).toHaveCount(0);
 
     const holdChip = stateSection(page).locator(".chip");
     await expect(holdChip).toHaveCount(1);
@@ -316,19 +325,18 @@ test.describe("Ticket on hold", () => {
     await expect(milestones.nth(0).locator(".chip")).toHaveCount(0);
     await expect(milestones.nth(0).locator("[data-sla-countdown]")).toHaveCount(1);
 
-    // The timeline narrates the hold with its reason, attributed to the agent
-    // and without printing the reason a second time.
+    // The hold is an amber card (issue #541): the agent's name with their You
+    // pill and the plain action phrase in its head, the reason as its body,
+    // printed once.
     const timeline = page.locator("#timeline");
-    const holdEntry = timeline.locator(".timeline-entry", {
-      hasText: `put the ticket on hold: ${reason}`,
-    });
+    const holdEntry = timeline.locator(".timeline-act", { hasText: reason });
     await expect(holdEntry).toHaveCount(1);
-    // Issue #438, S4: the acting viewer reads their own event as You.
-    await expect(holdEntry.locator(".timeline-actor")).toHaveText("You");
-    await expect(holdEntry.locator(".timeline-action")).toHaveText(
-      `put the ticket on hold: ${reason}`,
-    );
-    await expect(timeline.getByText(`Reason: ${reason}`)).toHaveCount(0);
+    await expect(holdEntry.locator(".timeline-actor")).toHaveText(seededCredentials.name);
+    await expect(holdEntry.locator(".timeline-you")).toHaveText("You");
+    await expect(holdEntry.locator(".timeline-action")).toHaveText("put the ticket on hold");
+    await expect(holdEntry.locator(".timeline-body")).toHaveText(reason);
+    await expect(timeline.getByText(reason)).toHaveCount(1);
+    await expectActionCard(holdEntry, "amber");
 
     // The new visible surface keeps the structural contract: nothing clipped,
     // no horizontal overflow, the tokens and the vendored font live.
@@ -406,7 +414,13 @@ test.describe("Ticket on hold", () => {
     // The hold is the agent's to end: the requester gets no control.
     await expect(requesterBanner.getByRole("button", { name: "Resume" })).toHaveCount(0);
     await expect(page.locator("#hold-reason")).toHaveCount(0);
-    await expect(page.locator("#timeline")).toContainText(`put the ticket on hold: ${reason}`);
+    // The requester reads the same amber card, its body the reason.
+    const requesterHoldEntry = page.locator("#timeline .timeline-act", { hasText: reason });
+    await expect(requesterHoldEntry.locator(".timeline-action")).toHaveText(
+      "put the ticket on hold",
+    );
+    await expect(requesterHoldEntry.locator(".timeline-body")).toHaveText(reason);
+    await expectActionCard(requesterHoldEntry, "amber");
 
     // Issue #423: nothing renders above the breadcrumb and the title, and the
     // notice sits inside the reply block, directly above the composer.
@@ -484,8 +498,7 @@ test.describe("Ticket on hold", () => {
     const resumeSwap = await assertHtmxSwap(
       page,
       async () => {
-        await openTicketActions(page);
-        await page.locator("#ticket-actions-overflow .hold-resume button").click();
+        await resumeAction(page).click();
       },
       {
         endpoint: resumePath,
@@ -498,9 +511,7 @@ test.describe("Ticket on hold", () => {
 
     await expect(holdNotice(page)).toHaveCount(0);
     await expect(stateSection(page).locator(".chip")).toHaveCount(0);
-    await openTicketActions(page);
-    await expect(page.locator("#ticket-detail [data-hold-open]")).toBeVisible();
-    await page.locator("#ticket-actions-overflow summary").click();
+    await expect(holdAction(page)).toBeVisible();
     await expect(page.locator("#timeline")).toContainText("took the ticket off hold");
     // Resumed: the resolution milestone counts down again, no "Paused".
     const resumedSla = slaSection(page);
@@ -599,9 +610,9 @@ test.describe("Ticket on hold", () => {
     await expect(holdNotice(page)).toHaveCount(0);
     await expect(stateSection(page).locator(".chip")).toHaveCount(0);
     await expect(page.locator("#hold-reason")).toHaveCount(0);
-    await expect(page.locator("#timeline")).toContainText(
-      `put the ticket on hold: ${secondReason}`,
-    );
+    await expect(
+      page.locator("#timeline .timeline-act", { hasText: secondReason }).locator(".timeline-body"),
+    ).toHaveText(secondReason);
     await expect(page.locator("#timeline")).toContainText("took the ticket off hold");
 
     // The held-then-resolved ticket stays resolved and off hold after reload.

@@ -796,15 +796,9 @@ func TestClosedTicketDetailReadOnly(t *testing.T) {
 				}
 			}
 
-			// Reopen only for resolved/closed, none for cancelled.
-			if state == domain.StateCancelled {
-				if strings.Contains(body, `data-transition-open="in_progress"`) {
-					t.Errorf("cancelled detail must not render a reopen action, got: %s", body)
-				}
-				if strings.Contains(body, `>Reopen</button>`) {
-					t.Errorf("cancelled detail must not render Reopen, got: %s", body)
-				}
-			} else {
+			// Every terminal state offers the reopen, cancelled included (issue
+			// #541: a cancelled ticket reopens like a closed one, with a reason).
+			{
 				if !strings.Contains(body, `data-transition-open="in_progress"`) {
 					t.Errorf("%s detail must render the reopen action, got: %s", state, body)
 				}
@@ -1137,7 +1131,8 @@ func TestTicketDetailPresentationContract(t *testing.T) {
 		`Internal comment`,
 		`class="timeline-entry timeline-comment internal"`,
 		`--internal-comment-bg`,
-		`id="ticket-actions-overflow"`,
+		// Issue #541: Put on hold is a visible header button, no "•••" menu.
+		`data-hold-open aria-haspopup="dialog" aria-controls="ticket-hold-dialog">Put on hold</button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("ticket detail must contain %q, got: %s", want, body)
@@ -1718,12 +1713,13 @@ func fixtureOnHoldStaffDetailData() detailData {
 	d.View.Timeline = append([]application.TimelineItem{{
 		Event:        &d.View.AuditEvents[len(d.View.AuditEvents)-1],
 		ActorLabel:   "Admin",
-		Narrative:    "put the ticket on hold: waiting for the VPN logs",
-		NarrativeMsg: application.MsgRef("tickets.timeline.narrative.on_hold", application.Text("waiting for the VPN logs")),
+		Narrative:    "put the ticket on hold",
+		NarrativeMsg: application.MsgRef("tickets.timeline.narrative.on_hold_no_reason"),
 		Summary:      "Put on hold",
-		// Mirrors enrichTimeline: the narrative carries the reason, so the
-		// generic "Reason:" detail line is suppressed.
-		SuppressDetail: true,
+		// Mirrors enrichTimeline: the reason is the body of the amber card
+		// (issue #541).
+		ActionTone: application.ActionToneAmber,
+		ActionText: "waiting for the VPN logs",
 	}}, d.View.Timeline...)
 	d.SLA = fixturePausedSLAPanel()
 	return d
@@ -1765,12 +1761,13 @@ func fixtureRequesterOnHoldDetailData() detailData {
 	}
 	view.Timeline = []application.TimelineItem{
 		{
-			Event:          &view.AuditEvents[1],
-			ActorLabel:     "Admin",
-			Narrative:      "put the ticket on hold: send us a photo of the jammed tray",
-			NarrativeMsg:   application.MsgRef("tickets.timeline.narrative.on_hold", application.Text("send us a photo of the jammed tray")),
-			Summary:        "Put on hold",
-			SuppressDetail: true,
+			Event:        &view.AuditEvents[1],
+			ActorLabel:   "Admin",
+			Narrative:    "put the ticket on hold",
+			NarrativeMsg: application.MsgRef("tickets.timeline.narrative.on_hold_no_reason"),
+			Summary:      "Put on hold",
+			ActionTone:   application.ActionToneAmber,
+			ActionText:   "send us a photo of the jammed tray",
 		},
 		{IsComment: true, Comment: &view.Comments[0]},
 		{Event: &view.AuditEvents[0], ActorLabel: beto.Name, Narrative: "created the ticket", NarrativeMsg: application.MsgRef("tickets.timeline.narrative.created"), Summary: "Ticket created"},
@@ -1813,10 +1810,12 @@ func TestGoldenTicketDetailOnHold(t *testing.T) {
 		`>Resume</button>`,
 		`<span class="chip">On hold</span>`,
 		`<span class="chip">Paused</span>`,
-		`put the ticket on hold: waiting for the VPN logs`,
-		// The pause moves the hold controls into the header overflow (S1) and
+		`<article class="timeline-entry timeline-comment timeline-act act-amber">`,
+		`<span class="timeline-action">put the ticket on hold</span></div>`,
+		`<div class="timeline-body">waiting for the VPN logs</div>`,
+		// The pause swaps the header's Put on hold for Resume (issue #541) and
 		// leaves the SLA panel's content in place.
-		`id="ticket-actions-overflow"`,
+		`<form class="detail-action hold-resume" method="post" action="/tickets/1/resume"`,
 		// First response unchanged: still achieved and labelled.
 		`<span class="sla-dot met" aria-hidden="true"></span>`,
 	} {
@@ -1850,7 +1849,9 @@ func TestGoldenTicketDetailRequesterOnHold(t *testing.T) {
 		`This ticket is waiting for your reply`,
 		`send us a photo of the jammed tray`,
 		`<a class="chip chip-link" href="#hold-notice">On hold</a>`,
-		`put the ticket on hold: send us a photo of the jammed tray`,
+		`<article class="timeline-entry timeline-comment timeline-act act-amber">`,
+		`<span class="timeline-action">put the ticket on hold</span></div>`,
+		`<div class="timeline-body">send us a photo of the jammed tray</div>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("requester on-hold detail must contain %q, got: %s", want, body)

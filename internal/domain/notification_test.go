@@ -283,3 +283,25 @@ func TestNotificationValidate(t *testing.T) {
 		})
 	}
 }
+
+// TestNotificationNoteOnlyOnRejection pins issue #541: the requester's typed
+// rejection reason travels on the resolution_rejected row so the bell and the
+// email can quote it. Every other kind carries no note, because the note is
+// the only free text a row may hold.
+func TestNotificationNoteOnlyOnRejection(t *testing.T) {
+	base := Notification{UserID: 2, TicketID: 1, Kind: NotificationResolutionRejected, ActorUserID: ptrInt64(3), CreatedAt: time.Date(2026, 12, 5, 16, 20, 0, 0, time.UTC)}
+	withNote := base
+	withNote.Note = notifStrPtr("Accounting still cannot invoice")
+	if err := withNote.Validate(); err != nil {
+		t.Fatalf("rejection with a note: %v", err)
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("rejection without a note: %v", err)
+	}
+	other := withNote
+	other.Kind = NotificationStateChanged
+	err := other.Validate()
+	if inv, ok := err.(*NotificationInvariantError); !ok || inv.Field != "note" {
+		t.Fatalf("state_changed with a note: err = %v, want a note invariant error", err)
+	}
+}

@@ -41,5 +41,10 @@ type Comment struct {
 	AuthorRole Role
 	Body       string
 	Visibility CommentVisibility
-	CreatedAt  time.Time
+	// ClosingNote marks the public note an agent left while completing the
+	// workflow step that resolves the ticket (issue #541): the timeline reads
+	// it as "resolved the ticket" instead of "added a public comment". It is
+	// only ever written by that completion, inside its own transaction.
+	ClosingNote bool
+	CreatedAt   time.Time
 }

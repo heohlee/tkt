@@ -164,7 +164,7 @@ func (h *APIHandlers) resolveTicket(w http.ResponseWriter, r *http.Request, conf
 	if confirm {
 		_, err = h.reads.Tickets.ConfirmResolution(r.Context(), actor, id)
 	} else {
-		_, err = h.reads.Tickets.RejectResolution(r.Context(), actor, id)
+		_, err = h.reads.Tickets.RejectResolution(r.Context(), actor, id, "")
 	}
 	h.finishTicketWrite(w, r, id, err)
 }

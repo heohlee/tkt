@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,7 +49,11 @@ type TimelineItem struct {
 	Summary      string
 	Narrative    string
 	NarrativeMsg Msg
-	ActorLabel   string
+	// EmphasizeArgs asks the template to emphasise the values NarrativeMsg
+	// interpolates (issue #541: the person a ticket was reassigned to reads in
+	// bold, like the actor beside it).
+	EmphasizeArgs bool
+	ActorLabel    string
 	// StateClass carries a validated lifecycle state class for transition
 	// events. It never exposes arbitrary audit values (such as user IDs) in
 	// markup.
@@ -68,11 +73,18 @@ type TimelineItem struct {
 	// follows the instance language without translating a person or a desk.
 	AssignmentPersonMsg Msg
 	AssignmentDeskMsg   Msg
-	// SuppressDetail hides the Reason/Note detail line for legacy and semantic
-	// workflow-completion events (workflow_step and both person forms): their
-	// answers stay behind the protected answers projection. Transitions,
-	// updates, and validated assignment reasons keep their detail visible.
+	// SuppressDetail keeps the stored Reason/Note of legacy and semantic
+	// workflow-completion events (workflow_step and both person forms) out of
+	// ActionText: their answers stay behind the protected answers projection.
 	SuppressDetail bool
+	// ActionTone and ActionText draw an entry that carries text a person typed
+	// as a card tinted with the colour of its activity (issue #541): ActionTone
+	// is one of the ActionTone* values, never an audit string, and ActionText
+	// is the typed text the card shows as its body. A closing-note comment
+	// carries only the tone, because its body is the comment's own. Both are
+	// empty for every entry without typed text, which stays a one-line entry.
+	ActionTone string
+	ActionText string
 	// StepFields carries the pinned form answers joined strictly by the event's
 	// persisted step_index (PR10 task 10.2); nil when no compatible context
 	// resolves.
@@ -202,6 +214,9 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 
 	for i := range view.Timeline {
 		item := &view.Timeline[i]
+		if item.IsComment && item.Comment != nil && item.Comment.ClosingNote {
+			item.ActionTone = ActionToneGreen
+		}
 		if item.IsComment || item.Event == nil {
 			continue
 		}
@@ -224,11 +239,9 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 		case domain.ActionWorkflowStep, domain.ActionWorkflowManualTask,
 			domain.ActionWorkflowRequesterForm, domain.ActionWorkflowAssigneeForm:
 			item.SuppressDetail = true
-		case domain.ActionHold:
-			// A hold event's Note IS the pause reason and the narrative already
-			// carries it ("put the ticket on hold: <reason>", issue #352), so the
-			// generic "Reason:" line would print it twice.
-			item.SuppressDetail = true
+		}
+		if !item.SuppressDetail {
+			item.ActionTone, item.ActionText = actionCard(item.Event, view.Ticket)
 		}
 		// PR10 task 10.2: a semantic completion event binds its pinned step
 		// context strictly through the persisted step_index. Missing, out-of-
@@ -282,7 +295,14 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 		item.NarrativeMsg = eventSummaryMsg(item.Event)
 		item.Summary = legacyEventSummary(item.Event)
 		if field == "user" || field == "user_id" {
-			if item.ToLabel != "" {
+			if isReassignment(item.Event) && item.ToLabel != "" {
+				// Issue #541: a person-to-person change reads as a reassignment;
+				// its reason is the body of the entry's card.
+				item.Narrative = "reassigned the ticket to " + item.ToLabel
+				item.NarrativeMsg = MsgRef("tickets.timeline.narrative.reassigned_to", labelArg(item.ToLabel))
+				item.EmphasizeArgs = true
+				item.Summary = "Reassigned to " + item.ToLabel
+			} else if item.ToLabel != "" {
 				item.Narrative = "assigned the ticket to " + item.ToLabel
 				item.NarrativeMsg = MsgRef("tickets.timeline.narrative.assigned_to", Text(item.ToLabel))
 				item.Summary = "Assigned to " + item.ToLabel
@@ -303,6 +323,12 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 				item.NarrativeMsg = MsgRef("tickets.timeline.narrative.changed", timelineFieldArg(field))
 				item.Summary = "Changed " + label
 			}
+		}
+		if isRejectedResolution(item.Event, view.Ticket) {
+			// Issue #541: the requester's "No, I still need help" reads as what
+			// they did; their optional reason is the body of the entry's card.
+			item.Narrative = "rejected the resolution"
+			item.NarrativeMsg = MsgRef("tickets.timeline.narrative.rejected_resolution")
 		}
 	}
 	return nil
@@ -429,6 +455,9 @@ func eventSummary(e *domain.AuditEvent) string {
 			if *e.ToValue == "in_progress" && e.FromValue != nil && isClosedState(*e.FromValue) {
 				return "reopened the ticket"
 			}
+			if *e.ToValue == string(domain.StateCancelled) {
+				return "cancelled the ticket"
+			}
 			return "moved the ticket to " + strings.ReplaceAll(*e.ToValue, "_", " ")
 		}
 		return "changed the ticket state"
@@ -445,9 +474,6 @@ func eventSummary(e *domain.AuditEvent) string {
 	case domain.ActionWorkflowAssigneeForm:
 		return "submitted work details"
 	case domain.ActionHold:
-		if e.Note != nil {
-			return "put the ticket on hold: " + *e.Note
-		}
 		return "put the ticket on hold"
 	case domain.ActionResume:
 		return "took the ticket off hold"
@@ -473,6 +499,9 @@ func eventSummaryMsg(e *domain.AuditEvent) Msg {
 			if *e.ToValue == "in_progress" && e.FromValue != nil && isClosedState(*e.FromValue) {
 				return MsgRef("tickets.timeline.narrative.reopened")
 			}
+			if *e.ToValue == string(domain.StateCancelled) {
+				return MsgRef("tickets.timeline.narrative.cancelled")
+			}
 			return MsgRef("tickets.timeline.narrative.moved_to", timelineStateArg(*e.ToValue))
 		}
 		return MsgRef("tickets.timeline.narrative.changed_state")
@@ -489,9 +518,8 @@ func eventSummaryMsg(e *domain.AuditEvent) Msg {
 	case domain.ActionWorkflowAssigneeForm:
 		return MsgRef("tickets.timeline.narrative.submitted_work")
 	case domain.ActionHold:
-		if e.Note != nil {
-			return MsgRef("tickets.timeline.narrative.on_hold", Text(*e.Note))
-		}
+		// The hold's reason is the body of its card (issue #541), never part
+		// of the sentence.
 		return MsgRef("tickets.timeline.narrative.on_hold_no_reason")
 	case domain.ActionResume:
 		return MsgRef("tickets.timeline.narrative.resumed")
@@ -640,7 +668,7 @@ func timelineStateArg(state string) Arg {
 
 func isClosedState(s string) bool {
 	switch s {
-	case string(domain.StateResolved), string(domain.StateClosed):
+	case string(domain.StateResolved), string(domain.StateClosed), string(domain.StateCancelled):
 		return true
 	}
 	return false
@@ -786,6 +814,37 @@ func mergeTimeline(comments []domain.Comment, events []domain.AuditEvent) []Time
 	return items
 }
 
+// WithoutNotedResolutions is the HTML ticket page's projection of a resolution
+// that left a closing note (issue #541): it drops the automatic "moved the
+// ticket to resolved" entry of that resolution, because the note's own entry
+// already reads "<actor> resolved the ticket", so Activity shows that one
+// transition once. The note and the transition are written by the same
+// completion at the same instant, which is what pairs them. It is a
+// presentation decision of that page only: TicketView.Timeline keeps every
+// stored event for the API and every other reader, and this returns a new
+// slice without touching the one it is given.
+func WithoutNotedResolutions(items []TimelineItem) []TimelineItem {
+	var notedAt []time.Time
+	for _, item := range items {
+		if item.IsComment && item.Comment != nil && item.Comment.ClosingNote {
+			notedAt = append(notedAt, item.Comment.CreatedAt)
+		}
+	}
+	if len(notedAt) == 0 {
+		return items
+	}
+	out := make([]TimelineItem, 0, len(items))
+	for _, item := range items {
+		if e := item.Event; !item.IsComment && e != nil && e.Action == domain.ActionTransition && IsAutomaticActor(e.Actor) &&
+			e.ToValue != nil && *e.ToValue == string(domain.StateResolved) &&
+			slices.ContainsFunc(notedAt, e.CreatedAt.Equal) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 // at returns the entry's timestamp for timeline ordering.
 func (t TimelineItem) at() time.Time {
 	if t.IsComment {
@@ -850,4 +909,58 @@ func FirstLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// isReassignment reports whether an assignment event moved the ticket from one
+// person to another (issue #541), as opposed to a first assignment or a clear.
+func isReassignment(e *domain.AuditEvent) bool {
+	return e.FromValue != nil && *e.FromValue != "" && e.ToValue != nil && *e.ToValue != "" && *e.FromValue != *e.ToValue
+}
+
+// isRejectedResolution reports whether a transition is the requester returning
+// a resolved ticket to the team (issue #541): resolved -> in_progress caused by
+// the ticket's own requester. RejectResolution is the only path a requester
+// takes out of resolved, so the stored actor id decides it; an agent reopen
+// keeps reading as a reopen.
+func isRejectedResolution(e *domain.AuditEvent, t *domain.Ticket) bool {
+	return e.Action == domain.ActionTransition && e.FromValue != nil && *e.FromValue == string(domain.StateResolved) &&
+		e.ToValue != nil && *e.ToValue == string(domain.StateInProgress) &&
+		e.ActorUserID != nil && t != nil && t.RequesterUserID != nil && *e.ActorUserID == *t.RequesterUserID
+}
+
+// The activity colours of an action card (issue #541): what stops or is
+// refused is red, the resolution green, the hold amber, and a ticket that moves
+// again or changes hands accent.
+const (
+	ActionToneRed    = "red"
+	ActionToneGreen  = "green"
+	ActionToneAmber  = "amber"
+	ActionToneAccent = "accent"
+)
+
+// actionCard returns the activity colour and the typed text of an event that
+// carries text a person typed (issue #541): a cancellation's reason and a
+// rejected resolution's reason (red), a hold's reason (amber), a reopen's
+// reason and an assignment change's reason (accent). Any other event, the same
+// actions without text, and a blank stored text return nothing, so the entry
+// stays a one-line change.
+func actionCard(e *domain.AuditEvent, t *domain.Ticket) (tone, text string) {
+	switch {
+	case e.Action == domain.ActionHold:
+		tone, text = ActionToneAmber, derefString(e.Note)
+	case e.Action == domain.ActionTransition && e.ToValue != nil:
+		switch {
+		case *e.ToValue == string(domain.StateCancelled), isRejectedResolution(e, t):
+			tone = ActionToneRed
+		case *e.ToValue == string(domain.StateInProgress) && e.FromValue != nil && isClosedState(*e.FromValue):
+			tone = ActionToneAccent
+		}
+		text = derefString(e.Note)
+	case e.Action == domain.ActionUpdate && e.Field != nil && (*e.Field == "user" || *e.Field == "user_id"):
+		tone, text = ActionToneAccent, derefString(e.Reason)
+	}
+	if tone == "" || strings.TrimSpace(text) == "" {
+		return "", ""
+	}
+	return tone, text
 }

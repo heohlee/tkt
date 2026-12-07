@@ -20,11 +20,17 @@
 
   const detail = () => document.getElementById("ticket-detail");
 
-  /** Opens one of the detail's <dialog> elements and focuses a field. */
+  /**
+   * Opens one of the detail's <dialog> elements and focuses a field. A dialog
+   * the server rendered already open (a refused action, issue #541: the page
+   * without scripts shows it in place) is reopened as the modal.
+   */
   const showDialog = (dialog, focus) => {
     if (!dialog) return;
-    if (dialog.showModal) dialog.showModal();
-    else dialog.setAttribute("open", "");
+    if (dialog.showModal) {
+      if (dialog.open) dialog.close();
+      dialog.showModal();
+    } else dialog.setAttribute("open", "");
     if (focus) focus.focus();
   };
 
@@ -259,6 +265,28 @@
     return dialog;
   };
 
+  // openReassign fills the Reassign dialog from the picked option — its
+  // value, its name and its person mark — and opens it with an empty reason.
+  const openReassign = (option) => {
+    const dialog = document.getElementById("ticket-reassign-dialog");
+    if (!dialog) return;
+    const user = dialog.querySelector("[data-reassign-user]");
+    const name = dialog.querySelector("[data-reassign-name]");
+    const initials = dialog.querySelector("[data-reassign-initials]");
+    const label = option.querySelector(".listbox-option-label");
+    const mark = option.querySelector(".person-mark");
+    if (user) user.value = option.value;
+    if (name) {
+      name.textContent = label ? label.textContent.trim() : "";
+      name.title = name.textContent;
+    }
+    if (initials) initials.textContent = mark ? mark.textContent.trim() : "";
+    for (const error of dialog.querySelectorAll(".hold-dialog-error")) error.remove();
+    const reason = dialog.querySelector("textarea");
+    if (reason) reason.value = "";
+    showDialog(dialog, reason);
+  };
+
   // syncAfterSwap re-syncs the freshly swapped fragment: a dialog the server
   // marked "open on load" (a refused submission) opens with its error, and the
   // dirty-title guard re-reads the new input.
@@ -276,13 +304,14 @@
 
   // A refused hold or transition response re-renders the detail carrying the
   // error and the typed reason. htmx does not swap error responses by default,
-  // so the detail admits them for the dialog forms only.
+  // so the detail admits them for the dialog forms only: a form inside a
+  // dialog, or the step form whose closing-note dialog is open (issue #541).
   document.addEventListener("htmx:beforeSwap", (event) => {
     const config = event.detail && event.detail.requestConfig;
     const source = config && config.elt;
     if (!(source instanceof Element)) return;
     const form = source.closest("form");
-    if (!form || !form.closest("dialog")) return;
+    if (!form || !(form.closest("dialog") || form.querySelector("dialog[open]"))) return;
     const status = event.detail.xhr ? event.detail.xhr.status : 0;
     if (status === 422 || status === 409) {
       event.detail.shouldSwap = true;
@@ -290,6 +319,27 @@
     }
   });
   document.addEventListener("htmx:afterSettle", syncAfterSwap);
+
+  // Escape on the Reassign dialog behaves like its Cancel button (issue #541).
+  // The pick that opened it lived in the picker popover, which is closed by
+  // then, so the browser's own focus return would land on the body: once the
+  // dialog has closed, the focus goes back to the assignee picker instead.
+  document.addEventListener(
+    "cancel",
+    (event) => {
+      const dialog = event.target;
+      if (!(dialog instanceof HTMLDialogElement) || dialog.id !== "ticket-reassign-dialog") return;
+      dialog.addEventListener(
+        "close",
+        () => {
+          const picker = document.getElementById("assign-user");
+          if (picker) picker.focus();
+        },
+        { once: true },
+      );
+    },
+    true,
+  );
 
   document.addEventListener("click", (event) => {
     const target = event.target;
@@ -302,7 +352,50 @@
       else openPickerFor(root);
       return;
     }
+    // Issue #541: picking ANOTHER person for an assigned ticket is a
+    // reassignment, which needs a reason. The pick does not post: it fills the
+    // Reassign dialog's To row and opens it. Clearing the assignee and the first
+    // assignment keep saving directly.
+    const reassignOption = target.closest("form[data-reassign-from] .listbox-option");
+    if (reassignOption instanceof HTMLButtonElement) {
+      const from = reassignOption.form ? reassignOption.form.dataset.reassignFrom : "";
+      if (reassignOption.value !== "" && reassignOption.value !== from) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closePicker(false);
+        openReassign(reassignOption);
+        return;
+      }
+    }
     if (openPicker && !openPicker.contains(target)) closePicker(false);
+
+    // Issue #541: an action that asks for confirmation or a note first. The
+    // opener is a real submit button, so without scripts it still posts (the
+    // server answers with the dialog open when a reason is required); here it
+    // opens its dialog instead. A step form is validated before its dialog.
+    const dialogOpener = target.closest("[data-dialog-open]");
+    if (dialogOpener) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const form = dialogOpener.closest("form");
+      if (dialogOpener.hasAttribute("data-dialog-validate") && form && !form.reportValidity())
+        return;
+      const dialog = document.getElementById(dialogOpener.dataset.dialogOpen);
+      showDialog(dialog, dialog && dialog.querySelector("textarea"));
+      return;
+    }
+    if (target.closest("[data-dialog-close]")) {
+      const dialog = target.closest("dialog");
+      hideDialog(dialog);
+      // The Reassign dialog is opened by a pick, so the focus returns to the
+      // assignee picker that made it.
+      const opener =
+        dialog &&
+        (document.querySelector(`[data-dialog-open="${dialog.id}"]`) ||
+          (dialog.id === "ticket-reassign-dialog" ? document.getElementById("assign-user") : null));
+      if (opener) opener.focus();
+      return;
+    }
 
     const transition = target.closest("[data-transition-open]");
     if (transition) {

@@ -5,8 +5,8 @@
  * editable properties are listbox pickers whose options are submit buttons of
  * the existing forms (maintainer decision L2, so a pick is still an explicit
  * act and #232's accidental-mutation class stays closed), the state changes are
- * header buttons (the reason-requiring one opens a dialog), and Put on hold /
- * Resume moved into the header's overflow menu.
+ * header buttons (the reason-requiring ones open a dialog), and Put on hold /
+ * Resume is a visible header button (issue #541; it was a one-item "•••" menu).
  *
  * Each helper comes in two shapes:
  *  - `apply*` performs the interaction only, for a journey that already proves
@@ -18,7 +18,7 @@
  *    instead of weakening it. The caller still asserts the visible result.
  */
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { assertHtmxSwap } from "./htmx.js";
 
 export type Priority = "critical" | "high" | "medium" | "low";
@@ -150,6 +150,17 @@ export function transitionAction(page: Page, state: string) {
 
 /** Takes the header action for a target state, without asserting the swap. */
 export async function applyTransition(page: Page, state: string, reason?: string): Promise<void> {
+  if (state === "cancelled") {
+    // Issue #541: "Cancel ticket" asks for confirmation and a reason first.
+    await transitionAction(page, "cancelled").click();
+    const dialog = page.locator("#ticket-cancel-dialog");
+    await expect(dialog).toBeVisible();
+    const field = page.locator("#cancel-reason");
+    await expect(field).toBeFocused();
+    if (reason !== undefined) await field.fill(reason);
+    await dialog.locator("button[data-cancel-confirm]").click();
+    return;
+  }
   const reasonOpener = page.locator(
     `#ticket-detail .detail-actions [data-transition-open="${state}"]`,
   );
@@ -184,20 +195,19 @@ export async function transitionTo(page: Page, state: string, reason?: string) {
   });
 }
 
-/** Opens the header's overflow menu (Put on hold / Resume live there). */
-export async function openTicketActions(page: Page): Promise<void> {
-  const overflow = page.locator("#ticket-actions-overflow");
-  await expect(overflow).toBeVisible();
-  if (!(await overflow.evaluate((node) => (node as HTMLDetailsElement).open))) {
-    await overflow.locator("summary").click();
-  }
-  await expect(overflow.locator(".detail-overflow-menu")).toBeVisible();
+/** The header's Put on hold button (issue #541), which opens the hold dialog. */
+export function holdAction(page: Page) {
+  return page.locator("#ticket-detail .detail-actions [data-hold-open]");
 }
 
-/** Puts the ticket on hold through the header menu and the existing dialog. */
+/** The header's Resume button, shown in Put on hold's place while on hold. */
+export function resumeAction(page: Page) {
+  return page.locator("#ticket-detail .detail-actions .hold-resume button");
+}
+
+/** Puts the ticket on hold through the header button and the existing dialog. */
 export async function applyHold(page: Page, reason: string): Promise<void> {
-  await openTicketActions(page);
-  await page.locator("#ticket-detail [data-hold-open]").click();
+  await holdAction(page).click();
   await expect(page.locator("#ticket-hold-dialog")).toBeVisible();
   const field = page.locator("#hold-reason");
   await expect(field).toBeFocused();
@@ -216,10 +226,9 @@ export async function holdTicket(page: Page, reason: string) {
   });
 }
 
-/** Resumes a held ticket through the header menu's Resume form. */
+/** Resumes a held ticket through the header's Resume form. */
 export async function applyResume(page: Page): Promise<void> {
-  await openTicketActions(page);
-  await page.locator("#ticket-actions-overflow .hold-resume button").click();
+  await resumeAction(page).click();
 }
 
 /** Resumes a held ticket and asserts POST `/tickets/{id}/resume` with a 200. */
@@ -236,4 +245,47 @@ export async function resumeTicket(page: Page) {
 /** Submits the composer through the same native POST the form always used. */
 export function composer(page: Page) {
   return page.locator("#ticket-detail form.comment-form");
+}
+
+/** The activity colour of an Activity action card (issue #541). */
+export type ActionTone = "red" | "green" | "amber" | "accent";
+
+/**
+ * An Activity entry that carries text a person typed is a comment-shaped card
+ * tinted with its activity colour (issue #541). The colour is MEASURED against
+ * the live tokens: the border and the rail dot are the tone, the head is the
+ * tone's soft fill, and the body stays the card's own surface — an action never
+ * tints its body, which is what tells it apart from an internal note.
+ */
+export async function expectActionCard(entry: Locator, tone: ActionTone): Promise<void> {
+  await expect(entry).toHaveClass(new RegExp(`\\btimeline-act act-${tone}\\b`));
+  const measured = await entry.evaluate((el, name) => {
+    const probe = (value: string) => {
+      const span = document.createElement("span");
+      span.style.color = value;
+      document.body.appendChild(span);
+      const color = getComputedStyle(span).color;
+      span.remove();
+      return color;
+    };
+    const head = el.querySelector(".timeline-entry-head");
+    const body = el.querySelector(".timeline-body");
+    if (!head || !body) return null;
+    return {
+      border: getComputedStyle(el).borderTopColor,
+      dot: getComputedStyle(el, "::before").backgroundColor,
+      head: getComputedStyle(head).backgroundColor,
+      card: getComputedStyle(el).backgroundColor,
+      body: getComputedStyle(body).backgroundColor,
+      tone: probe(`var(--${name})`),
+      soft: probe(`var(--${name}-soft)`),
+      surface: probe("var(--card)"),
+    };
+  }, tone);
+  expect(measured, "the action card renders a head and a body").not.toBeNull();
+  expect(measured?.border, `the ${tone} card's border is the ${tone} token`).toBe(measured?.tone);
+  expect(measured?.dot, `the ${tone} card's rail dot is the ${tone} token`).toBe(measured?.tone);
+  expect(measured?.head, `the ${tone} card's head is the ${tone} soft fill`).toBe(measured?.soft);
+  expect(measured?.card, "the action card keeps the card surface").toBe(measured?.surface);
+  expect(measured?.body, "the action card never tints its body").toBe("rgba(0, 0, 0, 0)");
 }

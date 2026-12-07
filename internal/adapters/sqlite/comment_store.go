@@ -49,7 +49,7 @@ func (cs *commentStore) ListByTicket(ctx context.Context, ticketID int64, includ
 		where += " AND visibility = 'public'"
 	}
 	rows, err := cs.db.QueryContext(ctx,
-		`SELECT id, ticket_id, author, body, visibility, created_at, author_user_id, author_role FROM comments
+		`SELECT id, ticket_id, author, body, visibility, created_at, author_user_id, author_role, closing_note FROM comments
 		 WHERE `+where+` ORDER BY created_at ASC, id ASC`, ticketID)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list comments: %w", err)
@@ -62,7 +62,7 @@ func (cs *commentStore) ListByTicket(ctx context.Context, ticketID int64, includ
 		var vis, createdAt string
 		var authorUserID sql.NullInt64
 		var authorRole sql.NullString
-		if err := rows.Scan(&c.ID, &c.TicketID, &c.Author, &c.Body, &vis, &createdAt, &authorUserID, &authorRole); err != nil {
+		if err := rows.Scan(&c.ID, &c.TicketID, &c.Author, &c.Body, &vis, &createdAt, &authorUserID, &authorRole, &c.ClosingNote); err != nil {
 			return nil, fmt.Errorf("sqlite: scan comment: %w", err)
 		}
 		if authorUserID.Valid {

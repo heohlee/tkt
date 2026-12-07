@@ -194,7 +194,7 @@ func TestTicketsIndexAgentQueueExcludesCancelledTicketFromClaimable(t *testing.T
 		t.Fatalf("pre-cancel run status = %q, want active", status)
 	}
 
-	if _, err := h.tickets.Transition(t.Context(), *h.admin, ticket.ID, domain.StateCancelled, ""); err != nil {
+	if _, err := h.tickets.Transition(t.Context(), *h.admin, ticket.ID, domain.StateCancelled, "duplicate request"); err != nil {
 		t.Fatalf("cancel ticket: %v", err)
 	}
 

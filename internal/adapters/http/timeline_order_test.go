@@ -304,7 +304,7 @@ func TestTicketTimelineOrderOnReadOnlyTicket(t *testing.T) {
 		t.Fatalf("seed comment: %v", err)
 	}
 	h.seedTransition(t, tkt.ID, domain.StateInProgress, "")
-	h.seedTransition(t, tkt.ID, domain.StateCancelled, "")
+	h.seedTransition(t, tkt.ID, domain.StateCancelled, "duplicate request")
 	if err := h.store.TimelineOrderPreferences().SetTimelineOrder(context.Background(), h.admin.ID, application.TimelineOrderOldest); err != nil {
 		t.Fatalf("seed oldest order: %v", err)
 	}

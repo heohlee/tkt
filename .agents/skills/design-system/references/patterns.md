@@ -91,8 +91,25 @@ same composition. Preserve each screen's domain and interaction contract.
 - Comments are `.timeline-comment`; `.internal` uses the configured internal comment
   colour, `.mine` and `.mentioned` tint only the head. Mentions are `.timeline-mention`,
   with `.me` for the viewer.
-- Secondary actions (hold, resume) live in the `.detail-overflow` disclosure menu, not as
-  more header buttons. Actions needing a reason or confirmation open a dialog.
+- Every Activity entry that carries text a person typed is an action card: the comment
+  shape (`.timeline-comment.timeline-act`) with the actor's name in bold, the `.timeline-you`
+  pill for the reader, the action phrase and the time in its head, and the typed text in
+  full as its body. The activity colour paints only the border, the head and the rail dot,
+  through one whitelisted tone class: `act-red` for a cancel reason and a rejected
+  resolution's reason, `act-green` for the closing note, `act-amber` for a hold reason,
+  `act-accent` for a reopen reason and an assignment change's reason. The body is never
+  tinted — that is what tells an action from an internal note, whose tint covers the
+  whole card behind a neutral border — and the tone replaces the `.mine` head grey while
+  the pill stays. The view model decides the tone and the text
+  (`ActionTone`, `ActionText`); the same action without text stays a one-line
+  `.timeline-event`. A new action that records typed text joins this rule with an
+  existing state token; it never gets a quote block or a reason inside its sentence.
+- Under 640px every comment-shaped card drops its action phrase onto its own line under
+  the name and keeps the time at the top right.
+- Secondary actions (Put on hold, Resume) are visible header buttons. An overflow menu is
+  used only when it would hold two or more secondary actions, never for a single one.
+  Actions needing a reason or confirmation open a dialog; Escape and the dialog's own
+  Cancel both close it and return focus to the control that opened it.
 - The requester's resolution confirmation is the `.resolution-confirmation` card with
   confirm and reject choices in one ordinary form.
 

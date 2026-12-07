@@ -120,7 +120,7 @@ func TestTicketWorkflowTimelineClaimReassignmentIsReasonless(t *testing.T) {
 	if !strings.Contains(body, `assigned the ticket to <strong>Admin</strong> at <strong>Network</strong>`) {
 		t.Errorf("A→B claim must render the exact assignment line, got: %s", body)
 	}
-	if strings.Contains(body, `Reason: taking over`) {
+	if strings.Contains(body, "timeline-act act-") {
 		t.Errorf("workflow A→B claim must not persist a reason, got: %s", body)
 	}
 }

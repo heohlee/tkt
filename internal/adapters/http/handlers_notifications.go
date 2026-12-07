@@ -102,7 +102,11 @@ type notificationRow struct {
 	Target string
 	// Message is the "what happened" sentence; Actor is who did it ("Automatic"
 	// when the stored actor is NULL).
-	Message   application.Msg
+	Message application.Msg
+	// Note quotes the person's own words the row carries (issue #541: the
+	// requester's reason for rejecting a resolution). It is empty when the row
+	// has none and when the ticket is out of the reader's reach.
+	Note      application.Msg
 	Actor     application.Msg
 	CreatedAt time.Time
 	Unread    bool
@@ -281,6 +285,9 @@ func (f notificationFacts) row(ctx context.Context, n domain.Notification) (noti
 	}
 	row.Number = ticket.Number
 	row.Title = ticket.Title
+	if ticket.Number != 0 {
+		row.Note = application.NotificationNote(n)
+	}
 	if n.ActorUserID == nil {
 		return row, nil
 	}

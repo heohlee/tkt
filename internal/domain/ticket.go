@@ -58,7 +58,8 @@ type Ticket struct {
 // Timestamp semantics: entering resolved stamps ResolvedAt; entering closed
 // stamps ClosedAt; reopen resolved -> in_progress clears ResolvedAt; reopen
 // closed -> in_progress clears both and requires a non-empty reason, which is
-// recorded in the audit event note. Every successful transition also refreshes
+// recorded in the audit event note. Cancelling and reopening a cancelled
+// ticket require a reason the same way (issue #541). Every successful transition also refreshes
 // UpdatedAt: a transition is a modification (ticket-management spec).
 func (t *Ticket) Transition(to State, reason string, now time.Time) (*AuditEvent, error) {
 	from := t.State
@@ -74,12 +75,20 @@ func (t *Ticket) Transition(to State, reason string, now time.Time) (*AuditEvent
 	}
 
 	var note *string
-	if to == StateInProgress && from == StateClosed {
-		// Reopening a closed ticket requires a reason; reopen from resolved
-		// is reason-free (requester rejection / agent reopen), and cancelled
-		// is terminal so it cannot reach here.
+	switch {
+	case to == StateInProgress && (from == StateClosed || from == StateCancelled):
+		// Reopening a closed or cancelled ticket requires a reason; reopen from
+		// resolved is reason-free (requester rejection / agent reopen).
 		if strings.TrimSpace(reason) == "" {
 			return nil, NewReopenReasonRequiredError()
+		}
+		r := strings.TrimSpace(reason)
+		note = &r
+	case to == StateCancelled:
+		// Cancelling closes the ticket unsolved, so the requester is told why
+		// (issue #541): the reason is mandatory and lands in the audit note.
+		if strings.TrimSpace(reason) == "" {
+			return nil, &ValidationError{Field: "reason", Message: ErrMsgCancelReasonRequired, Key: "error.cancel_reason_required"}
 		}
 		r := strings.TrimSpace(reason)
 		note = &r

@@ -327,7 +327,7 @@ func TestTicketsIndexAgentListsCancelledTicketsInTheDoneSection(t *testing.T) {
 	h.assignTicket(t, open.ID, agent.ID)
 	cancelled := h.seedTicket(t, "Cancelled assigned ticket", nil)
 	h.assignTicket(t, cancelled.ID, agent.ID)
-	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "")
+	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "duplicate request")
 
 	body := agentSectionsBody(t, h, sess.ID, "")
 

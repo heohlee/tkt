@@ -18,6 +18,14 @@ func Resolve(tr i18n.Translator, m application.Msg) string {
 		// composed message renders verbatim.
 		return m.Raw
 	}
+	return tr.Tf(m.Key, Args(tr, m)...)
+}
+
+// Args resolves the interpolation values of m alone, in order: a nested
+// message is rendered, a catalogue key is translated and a plain value is kept
+// verbatim. A caller that composes the sentence itself (the timeline's
+// emphasised values, issue #541) shares this one resolution with Resolve.
+func Args(tr i18n.Translator, m application.Msg) []any {
 	args := make([]any, len(m.Args))
 	for i, arg := range m.Args {
 		switch {
@@ -29,7 +37,7 @@ func Resolve(tr i18n.Translator, m application.Msg) string {
 			args[i] = arg.Value
 		}
 	}
-	return tr.Tf(m.Key, args...)
+	return args
 }
 
 // Renderer implements application.MessageRenderer for text rendered outside

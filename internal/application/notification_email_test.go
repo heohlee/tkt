@@ -576,3 +576,28 @@ func TestPassErrorLogIsReportedOncePerDistinctError(t *testing.T) {
 		t.Fatalf("log decisions = %v, want %v", report, want)
 	}
 }
+
+// TestSenderQuotesTheRejectionReason pins issue #541: the email of a rejected
+// resolution builds its text from the same row as the bell, so the requester's
+// reason is quoted right under the sentence; a row without a reason adds no line.
+func TestSenderQuotesTheRejectionReason(t *testing.T) {
+	f := newSenderFixture(t)
+	reqID := f.req.ID
+	f.nextID++
+	note := "Accounting still cannot invoice"
+	f.outbox.enqueue(domain.Notification{ID: f.nextID, UserID: f.agent.ID, TicketID: f.ticket.ID, Kind: domain.NotificationResolutionRejected,
+		ActorUserID: &reqID, Note: &note, CreatedAt: f.clock.Now()})
+	f.notify(f.agent.ID, domain.NotificationResolutionRejected, &reqID)
+
+	f.pass(t)
+	if len(f.mailer.sent) != 2 {
+		t.Fatalf("sent %d emails, want 2", len(f.mailer.sent))
+	}
+	want := "en:notifications.kind.resolution_rejected[]\n\nen:notifications.note[" + note + "]\n\n"
+	if body := f.mailer.sent[0].email.Body; !strings.Contains(body, want) {
+		t.Fatalf("Body lacks the quoted reason under the sentence:\n%s", body)
+	}
+	if body := f.mailer.sent[1].email.Body; strings.Contains(body, "notifications.note") {
+		t.Fatalf("a row without a reason quoted one:\n%s", body)
+	}
+}

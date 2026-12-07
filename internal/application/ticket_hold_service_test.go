@@ -677,12 +677,14 @@ func TestTransitionCancelEndsHoldInOneWrite(t *testing.T) {
 	}
 	assertHoldEndedInOneWrite(t, h, ticket.ID, domain.StateInProgress, domain.StateCancelled, actor)
 	assertSLAEquals(t, "Transition(cancelled)", h.frozen(t, ticket.ID), wantShiftsResolution(frozen, pause))
-	// A cancellation reason was never persisted on the transition audit (only a
-	// reopen-from-closed note is), and ending the hold must not change that: the
-	// reason stays on the resume event's side of the batch as nothing.
+	// The cancellation reason lands on the transition audit (issue #541), and
+	// ending the hold in the same write leaves the resume event without one.
 	events := h.auditEvents(t, ticket.ID)
-	if events[1].Note != nil {
-		t.Fatalf("transition note = %v, want none", *events[1].Note)
+	if events[1].Note == nil || *events[1].Note != "duplicate request" {
+		t.Fatalf("transition note = %v, want the cancellation reason", events[1].Note)
+	}
+	if events[0].Note != nil {
+		t.Fatalf("resume note = %v, want none", *events[0].Note)
 	}
 }
 
