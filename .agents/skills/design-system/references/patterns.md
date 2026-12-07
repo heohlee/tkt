@@ -5,6 +5,13 @@ same composition. Preserve each screen's domain and interaction contract.
 
 ## Page hierarchy and density
 
+- Interface text earns its place only when it changes what the person does at that moment: the
+  consequence of an action, why something is refused or missing when it matters, a required
+  format. Do not restate what the screen already shows (an owner already listed in Properties,
+  a control already visible), and do not explain how the product works: that goes in `docs/`
+  and `docs-es/`. Prefer a message tied to the moment (a no-match line, a refusal under its
+  field) over a permanent notice, helper line or footer.
+
 - Start from a clear title and contextual actions, then controls and content.
   Notifications uses the command header followed by one list surface:
   `web/templates/pages/notifications.html`.
