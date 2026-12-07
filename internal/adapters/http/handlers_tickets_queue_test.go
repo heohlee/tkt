@@ -277,3 +277,26 @@ func TestQueueOutOfRangePageLandsOnTheLastPage(t *testing.T) {
 		t.Error("the last page itself renders in place")
 	}
 }
+
+// The pager keeps an explicit sort=newest when the viewer's stored default
+// order is another one, so "Next" stays newest-first instead of falling back
+// to the default (issue #545).
+func TestQueuePagerKeepsAnExplicitNewestSort(t *testing.T) {
+	h := newHarness(t)
+	for i := 0; i <= application.PageSize; i++ {
+		h.seedTicket(t, fmt.Sprintf("Paged %d", i), nil)
+	}
+	wantRedirect(t, h.postForm(t, "/preferences/queue-order", url.Values{"queue_order": {"priority"}}, false), http.StatusSeeOther, "/tickets")
+	first := h.get(t, "/tickets?sort=newest", false).Body.String()
+	if !strings.Contains(first, `<a href="/tickets?page=2&amp;sort=newest" hx-get="/tickets?page=2&amp;sort=newest"`) {
+		t.Fatalf("Next must keep sort=newest: %s", first)
+	}
+	second := h.get(t, "/tickets?page=2&sort=newest", false).Body.String()
+	if !strings.Contains(second, `<a href="/tickets?sort=newest" hx-get="/tickets?sort=newest"`) {
+		t.Fatalf("Previous must keep sort=newest: %s", second)
+	}
+	// Without an explicit sort the stored default is what the pager carries.
+	if body := h.get(t, "/tickets", false).Body.String(); !strings.Contains(body, `<a href="/tickets?page=2&amp;sort=priority"`) {
+		t.Fatalf("Next must carry the stored default order: %s", body)
+	}
+}

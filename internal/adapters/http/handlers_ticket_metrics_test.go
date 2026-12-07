@@ -215,6 +215,57 @@ func sectionBody(t *testing.T, body, title string) string {
 // Empty dataset: each card answers with its distinct scope line and empty
 // state, no chart frame renders, no statistics are fabricated, and all five
 // table views stay reachable with their captions.
+// Applying Metrics without touching the dates leaves "From" and "To" as they
+// were, and the applied period, desk and groupings become the page URL so a
+// reload, Back and a shared link show the same period (issue #545, S6). The
+// form speaks the inclusive last day; the service's End is exclusive.
+func TestTicketMetricsApplyKeepsThePeriodAndPutsItInTheURL(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Support")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	deskID := strconv.FormatInt(desk.ID, 10)
+	deskOption := `<option value="` + deskID + `" selected>Support</option>`
+	endValue := regexp.MustCompile(`name="metrics_end" value="([^"]*)"`)
+	// The form submits every control, the grouping radios included; the
+	// rendered "To" is fed back as the next Apply, as a browser does.
+	end := "2026-03-10"
+	for apply := 1; apply <= 3; apply++ {
+		rec := h.get(t, "/tickets/metrics?return=%2Ftickets&metrics_start=2026-03-01&metrics_end="+end+
+			"&metrics_desk_id="+deskID+"&metrics_agent_id=&metrics_group=agent&metrics_attainment_group=total", true)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, `name="metrics_start" value="2026-03-01"`) || !strings.Contains(body, deskOption) {
+			t.Fatalf("apply %d: the form must keep From and the desk, got %d: %s", apply, rec.Code, body)
+		}
+		m := endValue.FindStringSubmatch(body)
+		if m == nil || m[1] != "2026-03-10" {
+			t.Fatalf("apply %d: To must stay 2026-03-10, got %v", apply, m)
+		}
+		end = m[1]
+		if got, want := rec.Header().Get("HX-Push-Url"), "/tickets/metrics?metrics_desk_id="+deskID+"&metrics_end=2026-03-10&metrics_start=2026-03-01"; got != want {
+			t.Fatalf("apply %d: HX-Push-Url = %q, want %q", apply, got, want)
+		}
+	}
+	// A reload of the pushed URL shows the same period and desk.
+	reload := h.get(t, "/tickets/metrics?metrics_desk_id="+deskID+"&metrics_end=2026-03-10&metrics_start=2026-03-01", false)
+	if body := reload.Body.String(); reload.Code != http.StatusOK || !strings.Contains(body, `name="metrics_start" value="2026-03-01"`) ||
+		!strings.Contains(body, `name="metrics_end" value="2026-03-10"`) || !strings.Contains(body, deskOption) {
+		t.Fatalf("reload must show the same period and desk, got %d: %s", reload.Code, body)
+	}
+	// Non-default groupings and a list origin other than /tickets stay in the URL too.
+	grouped := h.get(t, "/tickets/metrics?return=%2Ftickets%3Fstate%3Dnew&metrics_start=2026-03-01&metrics_end=2026-03-10&metrics_desk_id=&metrics_agent_id=&metrics_group=desk&metrics_attainment_group=priority", true)
+	if got, want := grouped.Header().Get("HX-Push-Url"), "/tickets/metrics?metrics_attainment_group=priority&metrics_end=2026-03-10&metrics_group=desk&metrics_start=2026-03-01&return=%2Ftickets%3Fstate%3Dnew"; got != want {
+		t.Fatalf("grouped HX-Push-Url = %q, want %q", got, want)
+	}
+	// An inverted range keeps its refusal and does not become the page URL.
+	inverted := h.get(t, "/tickets/metrics?metrics_start=2026-03-05&metrics_end=2026-03-01", true)
+	if body := inverted.Body.String(); !strings.Contains(body, "metrics end date must not be before the start date") ||
+		!strings.Contains(body, `name="metrics_end" value="2026-03-01"`) || inverted.Header().Get("HX-Push-Url") != "" {
+		t.Fatalf("inverted range must keep its refusal without a pushed URL, got %q: %s", inverted.Header().Get("HX-Push-Url"), body)
+	}
+}
+
 func TestTicketMetricsHTTPCardScopesAndEmptyStates(t *testing.T) {
 	h := newHarness(t)
 	body := h.get(t, "/tickets/metrics", true).Body.String()

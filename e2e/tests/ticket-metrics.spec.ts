@@ -113,7 +113,9 @@ test.describe("Ticket metrics dashboard", () => {
       ];
     };
     const pendingBefore = await pendingFigures();
-    const cancelledId = await createTicketViaUi(page, { title: "kpi cancelled probe" });
+    const cancelledId = await createTicketViaUi(page, {
+      title: "kpi cancelled probe",
+    });
     await page.goto(base() + `/tickets/${cancelledId}`);
     await applyTransition(page, "cancelled", "Duplicate");
     await expect(page.locator(".detail-state .badge")).toHaveText("Cancelled");
@@ -162,8 +164,12 @@ test.describe("Ticket metrics dashboard", () => {
     const toDefault = await toInput.inputValue();
     // Both Apply submits assert the HX contract; strictQuery also pins the
     // incomplete-period query of the first (alert) swap, whose To is cleared
-    // because the server pre-fills the default period.
-    const applyFilters = (strictQuery = false) =>
+    // because the server pre-fills the default period. A refused filter keeps
+    // the URL; an applied one becomes it (issue #545).
+    const appliedURL = new RegExp(
+      `/tickets/metrics\\?metrics_end=${toDefault}&metrics_start=${fromDefault}$`,
+    );
+    const applyFilters = (strictQuery = false, expectedUrl?: RegExp) =>
       assertHtmxSwap(
         page,
         async () => {
@@ -182,6 +188,7 @@ test.describe("Ticket metrics dashboard", () => {
           method: "GET",
           expectedStatus: 200,
           hxTarget: "#ticket-metrics-detail-content",
+          expectedUrl,
         },
       );
     await fromInput.fill("2026-01-05");
@@ -195,8 +202,21 @@ test.describe("Ticket metrics dashboard", () => {
     await expect(toInput).toHaveValue("");
     await fromInput.fill(fromDefault);
     await toInput.fill(toDefault);
-    await applyFilters();
+    await applyFilters(false, appliedURL);
     await expect(page.locator(".ticket-metrics-error")).toHaveCount(0);
+    // Issue #545: Apply without touching the dates leaves them as they were;
+    // the re-rendered fragment is identical, so the swap helper's mutation
+    // check does not apply and the response is awaited directly.
+    const reapplied = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === "/tickets/metrics" &&
+        r.request().headers()["hx-request"] === "true",
+    );
+    await detail.getByRole("button", { name: "Apply" }).click();
+    expect((await reapplied).status()).toBe(200);
+    await expect(page).toHaveURL(appliedURL);
+    await expect(fromInput).toHaveValue(fromDefault);
+    await expect(toInput).toHaveValue(toDefault);
     await expect(
       chartPanel(page, "Created vs resolved").locator("svg.ticket-metrics-chart"),
     ).toBeVisible();
@@ -216,7 +236,8 @@ test.describe("Ticket metrics dashboard", () => {
     }
     // By desk re-renders the workload card through the same filter form: the
     // swap proves the exact endpoint, fragment target, and URL, and the
-    // server-rendered result (checked desk radio, desk caption) persists.
+    // server-rendered result (checked desk radio, desk caption) persists; the
+    // grouping joins the pushed URL, so a reload keeps it (issue #545).
     const detailURL = page.url();
     await assertHtmxSwap(
       page,
@@ -230,11 +251,15 @@ test.describe("Ticket metrics dashboard", () => {
         method: "GET",
         expectedStatus: 200,
         hxTarget: "#ticket-metrics-detail-content",
+        expectedUrl: new RegExp(
+          `/tickets/metrics\\?metrics_end=${toDefault}&metrics_group=desk&metrics_start=${fromDefault}$`,
+        ),
       },
     );
-    expect(page.url()).toBe(detailURL);
+    await page.reload();
     const workload = metricsPanel(page, "Pending workload");
     await expect(workload.locator('input[name="metrics_group"][value="desk"]')).toBeChecked();
+    await expect(detail.getByLabel("To", { exact: true })).toHaveValue(toDefault);
     await viewSwitch(page, "Pending workload").getByRole("button", { name: "Table" }).click();
     await expect(tablePanel(page, "Pending workload").locator("caption")).toContainText(
       "Pending workload by current desk",
@@ -252,6 +277,10 @@ test.describe("Ticket metrics dashboard", () => {
     await assertNoHorizontalOverflow(page, 390);
     await expect(gridColumns()).resolves.toBe(1);
     await page.setViewportSize({ width: 1280, height: 800 });
+    // Back returns to the previous URL and its grouping.
+    await page.goBack();
+    await expect(page).toHaveURL(detailURL);
+    await expect(workload.locator('input[name="metrics_group"][value="agent"]')).toBeChecked();
     await page.getByRole("link", { name: "Back to tickets" }).click();
     await expect(page).toHaveURL(/\/tickets/);
     await expect(page.locator("#tickets-screen")).toBeVisible();
@@ -548,6 +577,7 @@ test.describe("SLA attainment panel (seeded)", () => {
         method: "GET",
         expectedStatus: 200,
         hxTarget: "#ticket-metrics-detail-content",
+        expectedUrl: /[?&]metrics_attainment_group=priority&/,
       },
     );
     const priorityPanel = metricsPanel(page, "SLA attainment");
@@ -576,6 +606,7 @@ test.describe("SLA attainment panel (seeded)", () => {
         method: "GET",
         expectedStatus: 200,
         hxTarget: "#ticket-metrics-detail-content",
+        expectedUrl: /[?&]metrics_attainment_group=category&/,
       },
     );
     const categoryPanel = metricsPanel(page, "SLA attainment");

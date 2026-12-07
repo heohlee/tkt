@@ -162,6 +162,16 @@ func ticketExportHref(f filterState) string {
 
 // metricsExportHref is the download URL for the current metrics filters.
 func metricsExportHref(f application.TicketMetricsFilter, groupBy, workloadBy string) string {
+	v := metricsFilterValues(f, groupBy, workloadBy)
+	if len(v) == 0 {
+		return "/tickets/metrics/export.csv"
+	}
+	return "/tickets/metrics/export.csv?" + v.Encode()
+}
+
+// metricsFilterValues encodes a normalized metrics filter with the form's
+// parameter names, shared by the CSV link and the page URL (issue #545).
+func metricsFilterValues(f application.TicketMetricsFilter, groupBy, workloadBy string) url.Values {
 	v := url.Values{}
 	if !f.Start.IsZero() {
 		v.Set("metrics_start", f.Start.UTC().Format("2006-01-02"))
@@ -182,10 +192,7 @@ func metricsExportHref(f application.TicketMetricsFilter, groupBy, workloadBy st
 	if groupBy != "" {
 		v.Set("metrics_attainment_group", groupBy)
 	}
-	if len(v) == 0 {
-		return "/tickets/metrics/export.csv"
-	}
-	return "/tickets/metrics/export.csv?" + v.Encode()
+	return v
 }
 
 // exportNames resolves the ids a ticket row carries into the names a reader

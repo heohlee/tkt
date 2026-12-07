@@ -516,7 +516,9 @@ func listHref(f filterState, page int) string {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
-	if f.Sort == sortPriority || f.Sort == sortUrgency {
+	// An explicit sort=newest must survive too: it beats a stored default
+	// order, and dropping it made "Next" fall back to that default (#545).
+	if f.Sort == sortPriority || f.Sort == sortUrgency || f.SortExplicit {
 		v.Set("sort", f.Sort)
 	}
 	if page > 1 {
