@@ -270,6 +270,7 @@ var prefixKeySuffixes = map[string][]string{
 var readerVoiceKeys = []string{
 	"tickets.timeline.added_internal",
 	"tickets.timeline.added_public",
+	"tickets.timeline.resolved_with_note",
 	"tickets.timeline.narrative.assigned",
 	"tickets.timeline.narrative.assigned_to",
 	"tickets.timeline.narrative.changed",
@@ -280,9 +281,11 @@ var readerVoiceKeys = []string{
 	"tickets.timeline.narrative.completed_task",
 	"tickets.timeline.narrative.created",
 	"tickets.timeline.narrative.moved_to",
-	"tickets.timeline.narrative.on_hold",
 	"tickets.timeline.narrative.on_hold_no_reason",
 	"tickets.timeline.narrative.reopened",
+	"tickets.timeline.narrative.reassigned_to",
+	"tickets.timeline.narrative.cancelled",
+	"tickets.timeline.narrative.rejected_resolution",
 	"tickets.timeline.narrative.resumed",
 	"tickets.timeline.narrative.submitted_request",
 	"tickets.timeline.narrative.submitted_work",
@@ -619,6 +622,8 @@ var voseoAccentedNeutral = map[string]bool{
 	"qué": true, "esté": true, "está": true, "será": true,
 	"podrá": true, "tendrá": true, "habrá": true, "hará": true, "estará": true,
 	"quitará": true, "envié": true,
+	// Issue #541's dialogs say who reads the typed reason, in the future.
+	"verá": true, "leerá": true, "confirmará": true,
 }
 
 // TestCatalogueCarriesTheReaderVoice pins the reader-voice family (S3): the

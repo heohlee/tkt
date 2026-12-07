@@ -23,15 +23,10 @@
     </div>
     <div class="command-actions detail-actions">
       <form class="detail-action" method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="resolved"><button class="btn primary" type="submit">Resolve</button></form>
-      <form class="detail-action" method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="cancelled"><button class="btn danger" type="submit">Cancel</button></form>
+      <button class="btn secondary" type="button" data-hold-open aria-haspopup="dialog" aria-controls="ticket-hold-dialog">Put on hold</button>
+      <form class="detail-action" method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="cancelled"><button class="btn danger" type="submit" data-dialog-open="ticket-cancel-dialog" aria-haspopup="dialog" aria-controls="ticket-cancel-dialog">Cancel ticket</button></form>
 
       <form class="detail-action detail-follow" method="post" action="/tickets/1/unfollow" hx-post="/tickets/1/unfollow" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" type="submit" aria-pressed="true">Following</button></form>
-      <details class="detail-overflow" id="ticket-actions-overflow">
-        <summary class="btn detail-overflow-button" aria-haspopup="menu" aria-label="More actions">•••</summary>
-        <div class="detail-overflow-menu" role="menu">
-          <button class="btn" type="button" role="menuitem" data-hold-open aria-haspopup="dialog" aria-controls="ticket-hold-dialog">Put on hold</button>
-        </div>
-      </details>
     </div>
   </div>
   <div class="cards">
@@ -294,12 +289,23 @@
   </div>
   <dialog id="ticket-hold-dialog" aria-labelledby="ticket-hold-dialog-title" aria-describedby="ticket-hold-dialog-copy">
     <h2 id="ticket-hold-dialog-title">Put on hold</h2>
-    <p id="ticket-hold-dialog-copy">The resolution clock pauses while the ticket waits for the requester.</p>
+    <p id="ticket-hold-dialog-copy">The resolution clock pauses while the ticket waits for <strong>Ana Torres</strong>, who will read the reason.</p>
     <form method="post" action="/tickets/1/hold" hx-post="/tickets/1/hold" hx-target="#ticket-detail" hx-swap="outerHTML">
-      <label class="hold-dialog-field" for="hold-reason">Reason (the requester will read it)
+      <label class="hold-dialog-field" for="hold-reason">Reason
         <textarea id="hold-reason" name="reason" rows="3" required placeholder="What do you need from the requester?"></textarea>
       </label>
       <div><button type="button" class="btn" data-hold-cancel>Cancel</button><button class="btn primary" type="submit">Put on hold</button></div>
+    </form>
+  </dialog>
+  <dialog id="ticket-cancel-dialog" aria-labelledby="ticket-cancel-dialog-title" aria-describedby="ticket-cancel-dialog-copy">
+    <h2 id="ticket-cancel-dialog-title">Cancel ticket</h2>
+    <p id="ticket-cancel-dialog-copy">The ticket closes unsolved and <strong>Ana Torres</strong> will see the reason.</p>
+    <form method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML">
+      <input type="hidden" name="to" value="cancelled">
+      <label class="hold-dialog-field" for="cancel-reason">Reason
+        <textarea id="cancel-reason" name="reason" rows="3" required></textarea>
+      </label>
+      <div><button type="button" class="btn" data-dialog-close>Keep ticket</button><button class="btn" type="submit" data-cancel-confirm>Cancel ticket</button></div>
     </form>
   </dialog>
 

@@ -185,6 +185,34 @@ func resolveMsgFor(tr i18n.Translator, m application.Msg, own bool) string {
 	return resolveMsg(tr, application.Msg{Key: m.Key + "_you", Args: m.Args, Raw: m.Raw})
 }
 
+// strongf renders format with every value HTML-escaped and wrapped in a
+// <strong> element (with class when one is given); the sentence itself is
+// escaped too, so neither a catalogue entry nor a person's name can inject
+// markup.
+func strongf(format, class string, args ...any) template.HTML {
+	open := "<strong>"
+	if class != "" {
+		open = `<strong class="` + template.HTMLEscapeString(class) + `">`
+	}
+	wrapped := make([]any, len(args))
+	for i, arg := range args {
+		wrapped[i] = open + template.HTMLEscapeString(fmt.Sprint(arg)) + "</strong>"
+	}
+	return template.HTML(fmt.Sprintf(template.HTMLEscapeString(format), wrapped...))
+}
+
+// resolveMsgForStrong resolves m in the reader's voice exactly like
+// resolveMsgFor, emphasising each interpolated value.
+func resolveMsgForStrong(tr i18n.Translator, m application.Msg, own bool) template.HTML {
+	key := m.Key
+	if own {
+		if _, ok := tr.Lookup(key + "_you"); ok {
+			key += "_you"
+		}
+	}
+	return strongf(tr.T(key), "timeline-value", msgtext.Args(tr, m)...)
+}
+
 // resolveTextFor renders a catalogue sentence the template names as a literal in
 // the reader's own voice when it describes the reader's action (S3), by the same
 // rule resolveMsgFor applies to an application message: `<key>_you` when the
@@ -928,6 +956,17 @@ func templateFuncsFor(locale string) template.FuncMap {
 	// comment head's verb agrees with the "Tú" chip beside it, and a colleague's
 	// comment keeps the third person.
 	funcs["tFor"] = func(key string, own bool) string { return resolveTextFor(translator, key, own) }
+	// strongf interpolates a catalogue sentence (passed already resolved, so the
+	// key stays a literal t call) with each value emphasised: a person named
+	// inside a dialog's sentence reads in bold (issue #541). Both the sentence
+	// and the values are escaped; only the emphasis markup is trusted.
+	funcs["strongf"] = func(format string, args ...any) template.HTML { return strongf(format, "", args...) }
+	// msgForStrong is msgFor with the interpolated values emphasised, for the
+	// timeline sentences that name a person (issue #541: "reassigned the ticket
+	// to <b>Eva</b>").
+	funcs["msgForStrong"] = func(m application.Msg, own bool) template.HTML {
+		return resolveMsgForStrong(translator, m, own)
+	}
 	// The label helpers resolve a domain identifier through the catalogue and
 	// keep humanize only for an identifier no catalogue names.
 	funcs["stateLabel"] = func(value any) string { return labeledValue(translator, "state", value) }

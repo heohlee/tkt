@@ -24,7 +24,7 @@ var _ application.NotificationStore = (*notificationStore)(nil)
 func newNotificationStore(db *sql.DB) *notificationStore { return &notificationStore{db: db} }
 
 // notificationColumns is the projection shared by every notification read.
-const notificationColumns = `id, user_id, ticket_id, pending_user_id, kind, actor_user_id, from_value, to_value, comment_id, step_index, created_at, read_at`
+const notificationColumns = `id, user_id, ticket_id, pending_user_id, kind, actor_user_id, from_value, to_value, comment_id, step_index, created_at, read_at, note`
 
 // nullableTicketID binds the notification's ticket subject. The domain spells
 // "not about a ticket" as 0; the column stores NULL, because a stored 0 would
@@ -68,11 +68,11 @@ func appendNotificationsTx(ctx context.Context, tx *sql.Tx, notifications []doma
 		}
 	}
 	for _, n := range notifications {
-		res, err := tx.ExecContext(ctx, `INSERT INTO notifications (user_id, ticket_id, pending_user_id, kind, actor_user_id, from_value, to_value, comment_id, step_index, created_at, read_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		res, err := tx.ExecContext(ctx, `INSERT INTO notifications (user_id, ticket_id, pending_user_id, kind, actor_user_id, from_value, to_value, comment_id, step_index, created_at, read_at, note)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			n.UserID, nullableTicketID(n.TicketID), nullableInt64(n.PendingUserID), string(n.Kind), nullableInt64(n.ActorUserID),
 			nullableString(n.FromValue), nullableString(n.ToValue), nullableInt64(n.CommentID),
-			nullableInt(n.StepIndex), formatTime(n.CreatedAt), formatTimePtr(n.ReadAt))
+			nullableInt(n.StepIndex), formatTime(n.CreatedAt), formatTimePtr(n.ReadAt), nullableString(n.Note))
 		if err != nil {
 			return fmt.Errorf("sqlite: append notification: %w", err)
 		}
@@ -196,9 +196,10 @@ func scanNotificationFrom(scan rowScanner) (*domain.Notification, error) {
 		stepIndex sql.NullInt64
 		createdAt string
 		readAt    sql.NullString
+		note      sql.NullString
 	)
 	if err := scan.Scan(&n.ID, &n.UserID, &ticketID, &pendingID, &kind, &actor, &fromValue, &toValue,
-		&commentID, &stepIndex, &createdAt, &readAt); err != nil {
+		&commentID, &stepIndex, &createdAt, &readAt, &note); err != nil {
 		return nil, fmt.Errorf("sqlite: scan notification: %w", err)
 	}
 	n.Kind = domain.NotificationKind(kind)
@@ -220,6 +221,10 @@ func scanNotificationFrom(scan rowScanner) (*domain.Notification, error) {
 	if toValue.Valid {
 		v := toValue.String
 		n.ToValue = &v
+	}
+	if note.Valid {
+		v := note.String
+		n.Note = &v
 	}
 	if commentID.Valid {
 		v := commentID.Int64

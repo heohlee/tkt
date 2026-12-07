@@ -52,8 +52,10 @@ letting you pick the category.
 - If the team puts the ticket **On hold**, the ticket shows what they need from you right above
   the reply box. The **On hold** label next to the title jumps there. Your reply ends the hold.
 - When the team marks the ticket **Resolved**, the ticket asks **Is your issue solved?**. Choose
-  **Yes, close ticket**, or **No, I still need help** to send it back. A rejected resolution
-  reopens the ticket without a workflow, so a workflow cannot close it behind your back.
+  **Yes, close ticket**, or **No, I still need help** to send it back. Sending it back asks for
+  an optional reason, which the assignee reads in the activity and in the notification. A
+  rejected resolution reopens the ticket without a workflow, so a workflow cannot close it behind
+  your back.
 - Resolved and closed tickets have no reply box.
 
 Your list uses the labels **Received**, **In progress**, **Resolved**, **Closed**, and
@@ -84,25 +86,31 @@ waits in the claimable list.
   <img src="images/ticket-detail-light.webp" alt="tkt ticket detail: description, activity, properties, and the current workflow step" width="1440">
 </picture>
 
-- **State** moves through **Start**, **Resolve**, **Cancel**, and **Reopen**, offering only the
-  actions legal for that ticket.
+- **State** moves through **Start**, **Resolve**, **Cancel ticket**, and **Reopen**, offering
+  only the actions legal for that ticket.
 - **Reply** is public: the requester reads it and is notified. **Internal note** is staff-only
   and never shown to the requester, including its attachments.
 - **Attachments** follow the comment they belong to: a file on an internal note is staff-only,
   any other file is visible to whoever can open the ticket.
 - **Properties** changes the priority and reassigns the ticket when you have permission.
-  Reassigning to another person requires a reason; claiming an unassigned ticket does not.
+  Choosing another person for an assigned ticket opens **Reassign ticket**, which asks for a
+  reason; the activity shows it under the change. Assigning an unassigned ticket saves at once.
+  An agent who hands their own ticket to someone else can no longer open it, so the change takes
+  them back to their ticket list.
 
 ### Hold, resolve and close
 
-- **Put on hold** parks a ticket that waits on the requester. They see the reason you write, the
-  resolution clock pauses, and the first-response clock keeps running. **Resume** ends the hold,
-  and so does a public reply from the requester.
+- **Put on hold**, next to **Resolve** in the header, parks a ticket that waits on the
+  requester. They see the reason you write, the resolution clock pauses, and the first-response
+  clock keeps running. **Resume** takes its place while the ticket waits and ends the hold, and so
+  does a public reply from the requester.
 - **Resolve** asks the requester to confirm, as described above.
 - A ticket with a requester cannot be closed by hand from the resolved state: only the
-  requester's confirmation or a workflow step that closes it ends the ticket. Cancelling ends a
-  ticket nobody will work on, and it cannot be reopened.
-- Reopening a closed ticket requires a reason and returns it to **In progress**.
+  requester's confirmation or a workflow step that closes it ends the ticket.
+- **Cancel ticket** ends a ticket nobody will work on. It asks for confirmation and a reason the
+  requester will see; **Keep ticket** leaves it as it was.
+- Reopening a closed or cancelled ticket requires a reason and returns it to **In progress**.
+  A reopened cancelled ticket continues without its workflow, like a rejected resolution.
 
 ### Workflow steps
 
@@ -124,7 +132,12 @@ open tickets.
   from a list. A required field cannot be left empty. Fill them and choose **Complete**.
 - A step with instructions and no fields is a task: read what to do, do it, and choose
   **Complete**.
+- When the step is the last one and the workflow ends by resolving the ticket, the button reads
+  **Complete and resolve** and asks for an optional **Closing note**. The note is a public reply,
+  shown in the activity as the resolution, for the requester to read before confirming.
 - The answers stay on the ticket, under the step that asked them.
+- When the next step sends the ticket to someone on a desk you are not on, you can no longer
+  open it: completing takes you back to your ticket list.
 
 Everyone else sees who the step waits for: **Waiting on <name>**, **Waiting on the requester**,
 and **Waiting on you** for the person who can act. A step that needs an agent on a ticket nobody

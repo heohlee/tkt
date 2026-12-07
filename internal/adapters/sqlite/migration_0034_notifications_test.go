@@ -61,6 +61,8 @@ func TestMigration0034NotificationsShape(t *testing.T) {
 		{"step_index", "INTEGER", 0, 0},
 		{"created_at", "TEXT", 1, 0},
 		{"read_at", "TEXT", 0, 0},
+		// 0050 (issue #541) appends the requester's optional rejection note.
+		{"note", "TEXT", 0, 0},
 	})
 
 	rows, err := s.db.Query(`SELECT name FROM pragma_table_info('notifications') WHERE dflt_value IS NOT NULL`)

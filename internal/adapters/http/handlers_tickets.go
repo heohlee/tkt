@@ -1,8 +1,8 @@
 package httpadapter
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
@@ -1907,8 +1909,12 @@ func (h *TicketHandlers) renderCreateError(w http.ResponseWriter, r *http.Reques
 type transitionTarget struct {
 	To          domain.State
 	NeedsReason bool // closed -> in_progress requires a reopen reason
+	// Confirm marks the move that asks for confirmation and a reason in its own
+	// dialog before it is posted: cancelling the ticket (issue #541).
+	Confirm bool
 	// LabelKey is the catalogue verb the header renders: the move reads as an
-	// action (Start, Resolve, Close, Reopen, Cancel), never as a state name.
+	// action (Start, Resolve, Close, Reopen, Cancel ticket), never as a state
+	// name.
 	LabelKey string
 	// Weight is the button's place in the header's hierarchy (S1): the forward
 	// move is primary, Cancel is the quiet danger button, the rest secondary.
@@ -1975,7 +1981,7 @@ func allowedNext(s domain.State) []transitionTarget {
 // are assigned, so the labels can name the verb the move reads as.
 func rawNext(s domain.State) []transitionTarget {
 	target := func(to domain.State, needsReason bool) transitionTarget {
-		return transitionTarget{To: to, NeedsReason: needsReason, LabelKey: transitionVerb(s, to)}
+		return transitionTarget{To: to, NeedsReason: needsReason, Confirm: to == domain.StateCancelled, LabelKey: transitionVerb(s, to)}
 	}
 	switch s {
 	case domain.StateNew:
@@ -1984,10 +1990,11 @@ func rawNext(s domain.State) []transitionTarget {
 		return []transitionTarget{target(domain.StateResolved, false), target(domain.StateCancelled, false)}
 	case domain.StateResolved:
 		return []transitionTarget{target(domain.StateClosed, false), target(domain.StateInProgress, true)}
-	case domain.StateClosed:
+	case domain.StateClosed, domain.StateCancelled:
+		// A cancelled ticket reopens like a closed one, with a reason (issue #541).
 		return []transitionTarget{target(domain.StateInProgress, true)}
 	default:
-		return nil // cancelled is terminal
+		return nil
 	}
 }
 
@@ -2119,6 +2126,20 @@ type detailData struct {
 	// hold dialog reopens with the error inside it instead of hiding the
 	// message behind the modal (issue #352).
 	HoldFailed bool
+	// OpenDialog names the action dialog a refused request re-renders open, with
+	// the server's message inside it (issue #541): "reassign", "cancel",
+	// "reject" or "resolve". The dialog is rendered open, so the page without
+	// scripts shows it in place; the script turns it into the modal. Empty on
+	// every successful read.
+	OpenDialog string
+	// DialogReason keeps what the person typed in that refused dialog.
+	DialogReason string
+	// ReassignFrom is the current assignee the Reassign dialog names, set when
+	// the picker offers a reassignment (an assigned, open ticket the actor may
+	// assign). ReassignTo is the person a refused reassignment asked for; the
+	// script fills the same row when a pick opens the dialog.
+	ReassignFrom *dialogPerson
+	ReassignTo   *dialogPerson
 	// Attachments are the files attached at ticket creation (issue #366),
 	// listed under the description. Each comment's files travel on its own
 	// Timeline entry, so both lists are already filtered by the visibility the
@@ -2162,6 +2183,18 @@ type detailData struct {
 	CanOrderTimeline bool
 }
 
+// dialogPerson is one person row of an action dialog (issue #541): the value
+// the form posts, the display name and the mark the shell paints for them.
+type dialogPerson struct {
+	ID       string
+	Name     string
+	Initials string
+}
+
+func newDialogPerson(u domain.User) *dialogPerson {
+	return &dialogPerson{ID: strconv.FormatInt(u.ID, 10), Name: u.Name, Initials: initialsOf(u.Name)}
+}
+
 // QueueHref is the detail's "← Queue" target: the validated list return href
 // when the navigation carried one, else the plain queue. The fallback lives
 // here so a detailData built without a BackHref (the golden fixtures, an
@@ -2181,9 +2214,11 @@ const ticketQueueReturnHeader = "X-TKT-Queue-Return"
 // ONLY for a reader who chose oldest first. It returns a copy in that case, so a
 // reversal never mutates the view the caller shares with the rest of the
 // request, and answers the shared slice unchanged otherwise (newest first is
-// already the stored order).
+// already the stored order). The page also shows a resolution that left a
+// closing note as the note's entry alone (issue #541); that hiding is this
+// page's projection, never the shared view's, so the API keeps every event.
 func (d detailData) TimelineItems() []application.TimelineItem {
-	source := d.View.Timeline
+	source := application.WithoutNotedResolutions(d.View.Timeline)
 	if !d.TimelineOldestFirst {
 		return source
 	}
@@ -2368,6 +2403,11 @@ type workflowChecklistRow struct {
 	Instructions string
 	CanAct       bool
 	Blocked      string
+	// Resolves marks the current person step whose completion resolves the
+	// ticket: the last authored step of a version that finishes by resolving
+	// (issue #541). Its button reads "Complete and resolve" and opens the
+	// closing-note dialog; every other step keeps a plain "Complete".
+	Resolves bool
 }
 
 // ticketID resolves and validates the {id} path parameter; 0 + false on a
@@ -2570,16 +2610,24 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 			return detailData{}, http.StatusInternalServerError, err
 		}
 	}
+	// The Reassign dialog (issue #541) names the person the ticket leaves; it
+	// exists exactly where the picker can move an assigned ticket to someone else.
+	var reassignFrom *dialogPerson
+	canAssign := application.NewPolicy().Capabilities(actor.Role).Require(application.CapAssignTicket) && !closed
+	if canAssign && !claim.Active && view.AssignedUser != nil {
+		reassignFrom = newDialogPerson(*view.AssignedUser)
+	}
 	return detailData{
 		pageData:           page,
 		View:               view,
 		Next:               next,
+		ReassignFrom:       reassignFrom,
 		Options:            opts,
 		Values:             values,
 		Now:                now,
 		CanCommentInternal: canReadInternal,
 		CanEdit:            application.NewPolicy().Capabilities(actor.Role).Require(application.CapEditTicket) && !closed,
-		CanAssign:          application.NewPolicy().Capabilities(actor.Role).Require(application.CapAssignTicket) && !closed,
+		CanAssign:          canAssign,
 		// The header shortcut needs an open, unassigned ticket: a ticket that
 		// already has an assignee changes hands through the picker, which is the
 		// same rule the assign use case enforces for a reassignment reason.
@@ -2613,8 +2661,9 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 // Active=false (no checklist) for legacy unpinned tickets and absent runs, so
 // the Timeline omits it exactly as before. A COMPLETED run
 // keeps the same card as a read-only summary instead (T7, S8): Finished=true,
-// every authored step done with the actor and instant its completion audit
-// sealed, and no control at all — the answers they left already live in the
+// every authored step the run reached done with the actor and instant its
+// completion audit sealed (a run a cancellation closed leaves the rest
+// unticked, issue #541), and no control at all — the answers they left already live in the
 // timeline, so the summary only says what happened. The
 // persisted actor predicate decides CanAct: form[assignee] requires
 // the current assignee, form[requester] the ticket requester, and a claim is
@@ -2637,6 +2686,11 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 	}
 	tr := i18n.New(requestLocale(r))
 	completions := completionAuditsByStep(snap.Workflow, events)
+	// A run the workflow finished has its cursor past the last step. A run that
+	// a manual terminal move closed (cancelling, issue #541) keeps the cursor on
+	// the step it stopped at, so only the steps before it ran: the rest stay
+	// unticked and uncounted.
+	ran := max(0, min(cur, len(snap.Workflow)))
 	rows := make([]workflowChecklistRow, 0, len(snap.Workflow))
 	for i, step := range snap.Workflow {
 		row := workflowChecklistRow{Position: i + 1}
@@ -2646,7 +2700,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		}
 		row.Name = checklistStepName(tr, step, desk)
 		switch {
-		case finished || i < cur:
+		case i < ran:
 			row.State, row.Glyph = "done", "✓"
 			if ev, ok := completions[i]; ok {
 				row.Completed = true
@@ -2659,9 +2713,13 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 					row.Actor = ev.Actor
 				}
 			}
+		case finished:
+			// A step the closed run never reached: not done, and nobody's turn.
+			row.State, row.Glyph = "next", "○"
 		case i == cur:
 			row.State, row.Glyph = "current", "●"
 			h.fillChecklistCurrent(tr, &row, step, desk, actor, t, assignee, claim)
+			row.Resolves = row.CanAct && row.Kind == "form" && i == len(snap.Workflow)-1 && snap.OnFinish == domain.OnFinishResolve
 		default:
 			row.State, row.Glyph = "next", "○"
 			row.Meta = checklistPendingMeta(tr, step)
@@ -2669,15 +2727,12 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		rows = append(rows, row)
 	}
 	total := len(snap.Workflow)
-	progress := cur
-	if finished {
-		progress = total
-	}
+	progress := ran
 	percent := (100*progress + total/2) / total
 	if finished {
 		return workflowChecklist{
 			Finished: true,
-			Done:     total,
+			Done:     progress,
 			Total:    total,
 			Percent:  percent,
 			Rows:     rows,
@@ -3003,6 +3058,20 @@ func (h *TicketHandlers) transition(w http.ResponseWriter, r *http.Request) {
 
 	_, err := h.tickets.Transition(r.Context(), actor, id, to, reason)
 	if err != nil {
+		// A refused cancellation keeps its confirmation dialog open with the
+		// server's message (issue #541); without scripts, the header button
+		// posts no reason and lands here with that same dialog shown in place.
+		if to == domain.StateCancelled {
+			h.renderDialogError(w, r, id, err, "cancel", reason)
+			return
+		}
+		// A reopen refused for its missing reason does the same with the
+		// Reopen dialog, from the closed and the cancelled states alike.
+		var reopen *domain.ReopenReasonRequiredError
+		if errors.As(err, &reopen) {
+			h.renderDialogError(w, r, id, err, "reopen", reason)
+			return
+		}
 		h.renderDetailError(w, r, id, err)
 		return
 	}
@@ -3095,18 +3164,23 @@ func (h *TicketHandlers) confirmation(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := *userFromContext(r.Context())
 
-	var decide func(context.Context, domain.User, int64) (*domain.Ticket, error)
+	var err error
 	switch r.Form.Get("decision") {
 	case "confirm":
-		decide = h.tickets.ConfirmResolution
+		_, err = h.tickets.ConfirmResolution(r.Context(), actor, id)
 	case "reject":
-		decide = h.tickets.RejectResolution
+		// The requester's optional reason (issue #541) travels with the "No,
+		// I still need help" answer; a refusal reopens its dialog.
+		reason := r.Form.Get("reason")
+		if _, err = h.tickets.RejectResolution(r.Context(), actor, id, reason); err != nil {
+			h.renderDialogError(w, r, id, err, "reject", reason)
+			return
+		}
 	default:
 		h.renderDetailError(w, r, id, &domain.ValidationError{Field: "decision", Message: "decision must be confirm or reject", Key: "error.invalid_decision"})
 		return
 	}
-
-	if _, err := decide(r.Context(), actor, id); err != nil {
+	if err != nil {
 		h.renderDetailError(w, r, id, err)
 		return
 	}
@@ -3190,19 +3264,89 @@ func (h *TicketHandlers) assign(w http.ResponseWriter, r *http.Request) {
 
 	_, err := h.tickets.Assign(r.Context(), actor, id, assigneeID, r.Form.Get("reason"))
 	if err != nil {
-		h.renderDetailError(w, r, id, err)
+		h.renderAssignError(w, r, id, assigneeID, err)
+		return
+	}
+	data, status, err := h.detailDataFor(r, id)
+	if status == http.StatusNotFound {
+		// Issue #541: an agent who hands their own ticket to somebody else (or
+		// clears its assignee) can no longer open it. The change is committed,
+		// so it is never reported as a failure: the agent lands on their ticket
+		// list, with no toast and no error.
+		h.leftTicket(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, mapErrorMsg(r, err), status)
 		return
 	}
 	// The picker confirms its pick with the shared save toast (issue #386, S5):
 	// the listbox menu replaced the explicit Apply, so the pick itself has to
 	// report that it was stored.
 	saveFeedback(w, r, saveFeedbackSaved, saveFeedbackSuccess)
-	h.afterMutation(w, r, id, "ticket_detail")
+	h.renderAfterMutation(w, r, id, "ticket_detail", data)
+}
+
+// leftTicket answers a committed change after which the actor can no longer
+// open the ticket (issue #541): an assignment that hands it to somebody else or
+// clears it, or a workflow completion whose next step routes it away. The actor
+// is sent to /tickets — HX-Redirect for htmx, which performs a full navigation
+// instead of swapping a detail it may not read, and the ordinary 303 otherwise.
+// No toast: the confirmation toast is reserved for saving configuration.
+func (h *TicketHandlers) leftTicket(w http.ResponseWriter, r *http.Request) {
+	if htmxRequest(r) {
+		w.Header().Set("HX-Redirect", "/tickets")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	redirect(w, r, "/tickets")
+}
+
+// renderAssignError answers a refused assignment. A refused REASSIGNMENT —
+// the ticket has an assignee and the request names somebody else — re-renders
+// with the Reassign dialog open, the server's own message inside it, the
+// person asked for in its To row and the typed reason kept (issue #541). This
+// is also the no-script path: the picker posts no reason, and the dialog the
+// refusal renders asks for it. Every other refusal keeps the inline error.
+func (h *TicketHandlers) renderAssignError(w http.ResponseWriter, r *http.Request, id int64, assigneeID *int64, err error) {
+	h.renderDetailErrorWith(w, r, id, err, func(data *detailData) {
+		current := data.View.Ticket.UserID
+		if data.ReassignFrom == nil || assigneeID == nil || current == nil || *current == *assigneeID {
+			return
+		}
+		for _, u := range data.Options.AssignableUsers {
+			if u.ID == *assigneeID {
+				data.ReassignTo = newDialogPerson(u)
+				break
+			}
+		}
+		if data.ReassignTo == nil {
+			return
+		}
+		data.OpenDialog = "reassign"
+		data.DialogReason = r.Form.Get("reason")
+	})
 }
 
 // renderDetailError re-renders the detail view with an inline error and the
 // mapped status (HX → ticket_detail fragment; full → tickets_show page).
 func (h *TicketHandlers) renderDetailError(w http.ResponseWriter, r *http.Request, id int64, err error) {
+	h.renderDetailErrorWith(w, r, id, err, nil)
+}
+
+// renderDialogError re-renders the detail after a refused action dialog
+// (issue #541) with that dialog open, the server's own message inside it and
+// the text the person typed kept in its field.
+func (h *TicketHandlers) renderDialogError(w http.ResponseWriter, r *http.Request, id int64, err error, dialog, typed string) {
+	h.renderDetailErrorWith(w, r, id, err, func(data *detailData) {
+		data.OpenDialog = dialog
+		data.DialogReason = typed
+	})
+}
+
+// renderDetailErrorWith is renderDetailError with a last adjustment of the
+// payload, for the refusals that reopen the dialog they came from.
+func (h *TicketHandlers) renderDetailErrorWith(w http.ResponseWriter, r *http.Request, id int64, err error, adjust func(*detailData)) {
 	status, msg := mapErrorFor(r, err)
 	if status == http.StatusInternalServerError {
 		http.Error(w, msg, status)
@@ -3213,11 +3357,39 @@ func (h *TicketHandlers) renderDetailError(w http.ResponseWriter, r *http.Reques
 		http.Error(w, mapErrorMsg(r, dataErr), statusFor(dataErr))
 		return
 	}
-	data.Error = msg
+	data.Error = reasonRefusalSentence(err, msg)
 	// Preserve the transition the user picked so a reopen-reason 422 keeps the
 	// option selected and the reason group revealed after the outerHTML swap.
 	data.SelectedTo = r.Form.Get("to")
+	if adjust != nil {
+		adjust(&data)
+	}
 	h.renderer.Render(w, r, "tickets_show", "ticket_detail", data, status)
+}
+
+// reasonRefusalSentence presents the missing-reason refusals of reassign,
+// cancel and reopen as a sentence — capital first letter, final period — in the
+// viewer's language (issue #541): they are read inside the action dialogs and
+// the detail banner. The catalogue keeps the domain's lowercase bytes, which
+// the API and MCP answer verbatim; only this presentation changes. Every other
+// message passes through untouched.
+func reasonRefusalSentence(err error, msg string) string {
+	var reopen *domain.ReopenReasonRequiredError
+	var reassign *domain.ReassignReasonRequiredError
+	var validation *domain.ValidationError
+	if !errors.As(err, &reopen) && !errors.As(err, &reassign) &&
+		!(errors.As(err, &validation) && validation.Key == "error.cancel_reason_required") {
+		return msg
+	}
+	first, size := utf8.DecodeRuneInString(msg)
+	if size == 0 {
+		return msg
+	}
+	msg = string(unicode.ToUpper(first)) + msg[size:]
+	if !strings.HasSuffix(msg, ".") {
+		msg += "."
+	}
+	return msg
 }
 
 // afterMutation answers a successful ticket mutation: HX → re-rendered
@@ -3233,6 +3405,11 @@ func (h *TicketHandlers) afterMutation(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, mapErrorMsg(r, err), status)
 		return
 	}
+	h.renderAfterMutation(w, r, id, fragment, data)
+}
+
+// renderAfterMutation is afterMutation once the detail has been read.
+func (h *TicketHandlers) renderAfterMutation(w http.ResponseWriter, r *http.Request, id int64, fragment string, data detailData) {
 	if r.Header.Get("HX-Request") != "" {
 		h.renderer.Render(w, r, "tickets_show", fragment, data, http.StatusOK)
 		return
@@ -3460,23 +3637,31 @@ func (h *TicketHandlers) completeWorkflow(w http.ResponseWriter, r *http.Request
 		h.renderDetailError(w, r, id, err)
 		return
 	}
+	// The optional closing note of "Complete and resolve" (issue #541) rides on
+	// the same completion; the runner refuses it unless the step resolves.
+	closingNote := r.Form.Get("closing_note")
 	cmd := application.CompleteWorkflowCommand{
-		TicketID: id, ActorUserID: actor.ID, ActorName: actor.Name,
-		ExpectedPosition: pos, RawAnswers: raw,
+		TicketID: id, ActorUserID: actor.ID, ActorName: actor.Name, ActorRole: actor.Role,
+		ExpectedPosition: pos, RawAnswers: raw, ClosingNote: closingNote,
+	}
+	refused := func(err error) {
+		if h.renderAgentQueueClaimError(w, r, actor, err) {
+			return
+		}
+		if strings.TrimSpace(closingNote) != "" {
+			h.renderDialogError(w, r, id, err, "resolve", closingNote)
+			return
+		}
+		h.renderDetailError(w, r, id, err)
 	}
 	plan, err := h.runner.PlanComplete(r.Context(), *snap, cmd)
 	if err != nil {
-		if h.renderAgentQueueClaimError(w, r, actor, err) {
-			return
-		}
-		h.renderDetailError(w, r, id, err)
+		refused(err)
 		return
 	}
-	if _, err := h.workflowTx.ApplyWorkflowPlan(r.Context(), plan); err != nil {
-		if h.renderAgentQueueClaimError(w, r, actor, err) {
-			return
-		}
-		h.renderDetailError(w, r, id, err)
+	result, err := h.workflowTx.ApplyWorkflowPlan(r.Context(), plan)
+	if err != nil {
+		refused(err)
 		return
 	}
 	if isAgentQueueClaimRequest(r, actor) {
@@ -3491,6 +3676,13 @@ func (h *TicketHandlers) completeWorkflow(w http.ResponseWriter, r *http.Request
 	// #ticket-detail in place, so the re-rendered fragment is the
 	// confirmation — no success toast and no native in-response flash.
 	data, status, err := h.detailDataFor(r, id)
+	if status == http.StatusNotFound && result.Ticket != nil {
+		// Issue #541: the next step routed the ticket to somebody the actor
+		// cannot follow it to. The completion is committed, so the actor lands
+		// on their ticket list, with no toast and no error.
+		h.leftTicket(w, r)
+		return
+	}
 	if err != nil {
 		http.Error(w, mapErrorMsg(r, err), status)
 		return

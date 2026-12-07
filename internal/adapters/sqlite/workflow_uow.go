@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/heohlee/tkt/internal/application"
@@ -190,6 +191,9 @@ func (u *workflowUnitOfWork) ApplyWorkflowPlan(ctx context.Context, in applicati
 	if err := validateMutationPlan(ctx, tx, ticket, run, storedDef, in); err != nil {
 		return application.WorkflowExecutionResult{}, err
 	}
+	if err := validateClosingComment(ticket, run, storedDef, in); err != nil {
+		return application.WorkflowExecutionResult{}, err
+	}
 
 	// Apply the fixed data-only operations in literal order (audits/answers/
 	// assignee/state). The validator proved they reproduce in.NextTicketState.
@@ -220,6 +224,16 @@ func (u *workflowUnitOfWork) ApplyWorkflowPlan(ctx context.Context, in applicati
 			continue
 		}
 		rows = append(rows, c.Rows...)
+	}
+
+	// The closing note of a resolving completion (issue #541) is written through
+	// the ONE comment insertion, inside this transaction, so the note and the
+	// resolution it explains commit or roll back together.
+	if in.ClosingComment != nil {
+		closing := *in.ClosingComment
+		if err := insertCommentTx(ctx, tx, &closing); err != nil {
+			return application.WorkflowExecutionResult{}, err
+		}
 	}
 
 	// Persist the final ticket state (proven equal by the validator).
@@ -254,6 +268,33 @@ func (u *workflowUnitOfWork) ApplyWorkflowPlan(ctx context.Context, in applicati
 
 	// Return a REFRESHED persisted result read back after the writes.
 	return refreshWorkflowResult(ctx, u.db, in.TicketID)
+}
+
+// validateClosingComment rechecks the closing note of a resolving completion
+// (issue #541) BEFORE any write: it must be one public, non-blank comment on this
+// ticket, written by the plan's own actor, marked as the closing note, at an
+// instant inside the run, and the plan must end the run on the resolve finish
+// step with the ticket moving into resolved. Anything else is a typed conflict.
+func validateClosingComment(ticket *domain.Ticket, run *application.WorkflowRun, def domain.WorkflowDefinition, in application.WorkflowMutationPlan) error {
+	c := in.ClosingComment
+	if c == nil {
+		return nil
+	}
+	last := len(def) - 1
+	if last < 0 || def[last].Type != domain.StepResolve || in.NextRunStatus != "completed" ||
+		in.NextTicketState != domain.StateResolved || ticket.State == domain.StateResolved {
+		return conflictError("closing comment without resolution")
+	}
+	if c.TicketID != in.TicketID || c.AuthorUserID == nil || *c.AuthorUserID != in.ActorUserID || c.Author != in.ActorName {
+		return conflictError("closing comment author mismatch")
+	}
+	if !c.ClosingNote || c.Visibility != domain.CommentPublic || strings.TrimSpace(c.Body) == "" || c.Body != strings.TrimSpace(c.Body) {
+		return conflictError("closing comment shape mismatch")
+	}
+	if c.CreatedAt.Before(run.StartedAt) {
+		return conflictError("closing comment before run start")
+	}
+	return nil
 }
 
 // pinnedID resolves the ticket's pinned version id from the reloaded ticket.

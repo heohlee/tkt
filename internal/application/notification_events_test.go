@@ -208,7 +208,7 @@ func TestNotificationOnResolutionConfirmation(t *testing.T) {
 			return err
 		}, domain.NotificationResolutionConfirmed, "resolved", "closed"},
 		{"reject", func(h *notifyHarness, actor domain.User) error {
-			_, err := h.svc.RejectResolution(context.Background(), actor, h.ticket.ID)
+			_, err := h.svc.RejectResolution(context.Background(), actor, h.ticket.ID, "")
 			return err
 		}, domain.NotificationResolutionRejected, "resolved", "in_progress"},
 	} {
@@ -378,7 +378,7 @@ func TestNotificationActorsAreAlsoAuditActors(t *testing.T) {
 		}, domain.NotificationResolutionConfirmed},
 		{"resolution_rejected", resolved, func(h *notifyHarness) error {
 			actor := domain.User{ID: h.requester.ID, Name: h.requester.Name, Role: h.requester.Role}
-			_, err := h.svc.RejectResolution(context.Background(), actor, h.ticket.ID)
+			_, err := h.svc.RejectResolution(context.Background(), actor, h.ticket.ID, "")
 			return err
 		}, domain.NotificationResolutionRejected},
 		{"priority_changed", nil, func(h *notifyHarness) error {
@@ -445,4 +445,48 @@ func TestNotificationNeverAddressesAServiceUser(t *testing.T) {
 	if got := h.notified(h.assignee.ID); len(got) != 1 {
 		t.Fatalf("service assignee rows = %+v, want only the one from before it became a service user", got)
 	}
+}
+
+// TestRejectResolutionCarriesTheReason pins issue #541: the requester's optional
+// reason for rejecting a resolution is stored trimmed in the transition's audit
+// note and on the assignee's resolution_rejected row, so Activity, the bell and
+// the email quote it. A blank reason stores neither.
+func TestRejectResolutionCarriesTheReason(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		want   *string
+	}{
+		{"with a reason", "  Accounting still cannot invoice  ", ptrString("Accounting still cannot invoice")},
+		{"without a reason", "   ", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newNotifyHarness(t)
+			h.ticket.State = domain.StateResolved
+			if err := h.tickets.Update(context.Background(), &h.ticket); err != nil {
+				t.Fatalf("seed resolved: %v", err)
+			}
+			actor := domain.User{ID: h.requester.ID, Name: h.requester.Name, Role: h.requester.Role}
+			if _, err := h.svc.RejectResolution(context.Background(), actor, h.ticket.ID, tc.reason); err != nil {
+				t.Fatalf("RejectResolution: %v", err)
+			}
+			events, _ := h.audits.ListByTicket(context.Background(), h.ticket.ID)
+			if len(events) != 1 || !sameStringPtr(events[0].Note, tc.want) {
+				t.Fatalf("audit = %+v, want one event with note %v", events, tc.want)
+			}
+			row := h.requireOne(t, h.assignee.ID, domain.NotificationResolutionRejected, "resolved", "in_progress")
+			if !sameStringPtr(row.Note, tc.want) {
+				t.Fatalf("notification note = %v, want %v", row.Note, tc.want)
+			}
+		})
+	}
+}
+
+func ptrString(s string) *string { return &s }
+
+func sameStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }

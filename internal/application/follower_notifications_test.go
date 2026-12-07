@@ -166,7 +166,7 @@ func TestFollowersHearEveryTicketEvent(t *testing.T) {
 			follower: func(_ *testing.T, h *fanOutHarness) domain.User { return h.assignee },
 			act: func(t *testing.T, h *fanOutHarness) {
 				requester := domain.User{ID: h.requester.ID, Name: h.requester.Name, Role: h.requester.Role}
-				if _, err := h.ticketSvc().RejectResolution(context.Background(), requester, h.ticket.ID); err != nil {
+				if _, err := h.ticketSvc().RejectResolution(context.Background(), requester, h.ticket.ID, ""); err != nil {
 					t.Fatalf("RejectResolution: %v", err)
 				}
 			},

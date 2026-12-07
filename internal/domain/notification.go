@@ -170,6 +170,11 @@ type Notification struct {
 	// StepIndex is the zero-based pinned workflow step of a form_waiting
 	// notification (same meaning as audit_events.step_index, migration 0008).
 	StepIndex *int
+	// Note is the requester's own reason for rejecting a resolution (issue
+	// #541), quoted under the sentence in the bell and the email. It is the
+	// only free text a row carries, so only resolution_rejected may hold it;
+	// nil when the requester gave no reason.
+	Note      *string
 	CreatedAt time.Time
 	// ReadAt is nil while the notification is unread; the bell count is the
 	// number of the recipient's rows with read_at NULL.
@@ -230,6 +235,9 @@ func (n Notification) Validate() error {
 	if !n.Kind.IsComment() && n.CommentID != nil {
 		return &NotificationInvariantError{Field: "comment_id", Message: notifMsgCommentUnexpected}
 	}
+	if n.Note != nil && n.Kind != NotificationResolutionRejected {
+		return &NotificationInvariantError{Field: "note", Message: notifMsgNoteUnexpected}
+	}
 	return nil
 }
 
@@ -260,4 +268,5 @@ const (
 	notifMsgPendingUserRequired   = "company account notification requires the account waiting for approval"
 	notifMsgPendingUserUnexpected = "only a company account notification carries a pending account"
 	notifMsgAccountFactUnexpected = "a company account notification carries no ticket facts"
+	notifMsgNoteUnexpected        = "only a rejected resolution carries a note"
 )

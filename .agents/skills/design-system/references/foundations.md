@@ -74,6 +74,12 @@ as high.
 `--internal-comment-bg` is an administrator's instance setting rather than chrome. It
 renders a timeline affordance and must retain the configured distinction, including the existing dark-theme mapping.
 
+The Activity action cards reuse the same state pairs as their activity colour (red, green,
+amber, and `--accent` with `--accent-soft`): the token paints the border and the rail dot,
+its soft fill the head. Text on those heads stays on the ink ladder (`--ink`, `--muted`,
+the `--gray-ink` pill); never put a state ink on its own soft fill there, since the light
+`--amber` reaches only 4.38:1 on `--amber-soft`.
+
 ### Type
 
 One family, vendored and embedded, and it must actually load: declaring a family is not
@@ -129,8 +135,10 @@ Existing deviations, scoped to where they live; new buttons follow the contract:
   instead of a hover token.
 - `.btn[disabled]` fades with opacity .5 rather than with ink alpha.
 - Auth form buttons are full width and 50px tall at 14px (`.auth-entry__form-panel .btn`).
-- Ticket detail overflow-menu items are 32px, left-aligned and borderless
-  (`.detail-overflow-menu .btn`).
+- Row overflow-menu items (categories, catalog folders, desks) are full-width, left-aligned
+  and borderless with 8px 9px padding, outside every button family
+  (`.category-overflow-menu a`, `.category-overflow-menu button`). The ticket detail header
+  has no overflow menu: Put on hold and Resume are visible header buttons.
 
 ## The checks that enforce this
 

@@ -25,19 +25,13 @@
       <p class="detail-meta">{{t "tickets.detail.opened_by"}} <span class="detail-meta-requester">{{.View.Ticket.RequesterName}}</span> · <time datetime="{{formatDatetime .View.Ticket.CreatedAt}}" title="{{formatTime .View.Ticket.CreatedAt}}">{{relativeTime .View.Ticket.CreatedAt .Now}}</time> · <span class="detail-meta-category">{{.View.Category.Name}}</span></p>
     </div>
     <div class="command-actions detail-actions">
-{{if and .Next .CanTransition}}{{range .Next}}{{if .NeedsReason}}      <button class="btn {{.Weight}}" type="button" data-transition-open="{{.To}}" aria-haspopup="dialog" aria-controls="ticket-transition-dialog">{{t .LabelKey}}</button>
+{{if and .Next .CanTransition}}{{range .Next}}{{if .Confirm}}{{if $.CanEdit}}{{template "hold_action" $}}{{end}}      <form class="detail-action" method="post" action="/tickets/{{$.View.Ticket.ID}}/transition" hx-post="/tickets/{{$.View.Ticket.ID}}/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="{{.To}}"><button class="btn {{.Weight}}" type="submit" data-dialog-open="ticket-cancel-dialog" aria-haspopup="dialog" aria-controls="ticket-cancel-dialog">{{t .LabelKey}}</button></form>
+{{else if .NeedsReason}}      <button class="btn {{.Weight}}" type="button" data-transition-open="{{.To}}" aria-haspopup="dialog" aria-controls="ticket-transition-dialog">{{t .LabelKey}}</button>
 {{else}}      <form class="detail-action" method="post" action="/tickets/{{$.View.Ticket.ID}}/transition" hx-post="/tickets/{{$.View.Ticket.ID}}/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="{{.To}}"><button class="btn {{.Weight}}" type="submit">{{t .LabelKey}}</button></form>
 {{end}}{{end}}{{end}}
 {{if .Claim.CanAct}}      <form class="detail-action" method="post" action="/tickets/{{.View.Ticket.ID}}/workflow/steps/{{.Claim.Position}}/complete" hx-post="/tickets/{{.View.Ticket.ID}}/workflow/steps/{{.Claim.Position}}/complete" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" type="submit">{{t "tickets.detail.assign_to_me"}}</button></form>
 {{else if .CanAssignToMe}}      <form class="detail-action" method="post" action="/tickets/{{.View.Ticket.ID}}/assign" hx-post="/tickets/{{.View.Ticket.ID}}/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="{{.CurrentUser.ID}}"><button class="btn" type="submit">{{t "tickets.detail.assign_to_me"}}</button></form>
 {{end}}{{if .Follow}}      <form class="detail-action detail-follow" method="post" action="{{.Follow.Action}}" hx-post="{{.Follow.Action}}" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" type="submit" aria-pressed="{{.Follow.Following}}">{{.Follow.Label}}</button></form>
-{{end}}{{if .CanEdit}}      <details class="detail-overflow" id="ticket-actions-overflow">
-        <summary class="btn detail-overflow-button" aria-haspopup="menu" aria-label="{{t "tickets.detail.more_actions"}}">•••</summary>
-        <div class="detail-overflow-menu" role="menu">
-{{if .View.Ticket.OnHoldSince}}          <form class="hold-resume" method="post" action="/tickets/{{.View.Ticket.ID}}/resume" hx-post="/tickets/{{.View.Ticket.ID}}/resume" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" role="menuitem" type="submit">{{t "tickets.hold.resume"}}</button></form>
-{{else}}          <button class="btn" type="button" role="menuitem" data-hold-open aria-haspopup="dialog" aria-controls="ticket-hold-dialog">{{t "tickets.hold.title"}}</button>
-{{end}}        </div>
-      </details>
 {{end}}    </div>
   </div>
   <div class="cards">
@@ -72,7 +66,7 @@
             </div>
             <div class="prop-row">
               <span class="prop-label">{{t "tickets.detail.assignee"}}</span>
-{{if and .CanAssign (not .Claim.Active)}}              <form class="prop-control listbox-form" method="post" action="/tickets/{{.View.Ticket.ID}}/assign" hx-post="/tickets/{{.View.Ticket.ID}}/assign" hx-target="#ticket-detail" hx-swap="outerHTML">{{template "listbox" (assigneePicker .Values.UserID .Options.AssignableUsers)}}</form>
+{{if and .CanAssign (not .Claim.Active)}}              <form class="prop-control listbox-form" method="post" action="/tickets/{{.View.Ticket.ID}}/assign" hx-post="/tickets/{{.View.Ticket.ID}}/assign" hx-target="#ticket-detail" hx-swap="outerHTML"{{with .ReassignFrom}} data-reassign-from="{{.ID}}"{{end}}>{{template "listbox" (assigneePicker .Values.UserID .Options.AssignableUsers)}}</form>
 {{else}}              <span id="assign-user-value" class="prop-value">{{if .View.AssignedUser}}{{.View.AssignedUser.Name}}{{else}}{{t "tickets.detail.unassigned"}}{{end}}</span>
 {{end}}            </div>
             <div class="prop-row">
@@ -130,26 +124,56 @@
   </div>
 {{if and .CanEdit (not .View.Ticket.OnHoldSince)}}  <dialog id="ticket-hold-dialog" aria-labelledby="ticket-hold-dialog-title" aria-describedby="ticket-hold-dialog-copy"{{if .HoldFailed}} data-open-on-load{{end}}>
     <h2 id="ticket-hold-dialog-title">{{t "tickets.hold.title"}}</h2>
-    <p id="ticket-hold-dialog-copy">{{t "tickets.hold.help"}}</p>
+    <p id="ticket-hold-dialog-copy">{{if .View.Ticket.RequesterName}}{{strongf (t "tickets.hold.help_named") .View.Ticket.RequesterName}}{{else}}{{t "tickets.hold.help"}}{{end}}</p>
 {{if .HoldFailed}}    <p class="hold-dialog-error" role="alert">{{.Error}}</p>
 {{end}}    <form method="post" action="/tickets/{{.View.Ticket.ID}}/hold" hx-post="/tickets/{{.View.Ticket.ID}}/hold" hx-target="#ticket-detail" hx-swap="outerHTML">
-      <label class="hold-dialog-field" for="hold-reason">{{t "tickets.hold.reason_label"}}
+      <label class="hold-dialog-field" for="hold-reason">{{t "tickets.dialog.reason"}}
         <textarea id="hold-reason" name="reason" rows="3" required placeholder="{{t "tickets.hold.reason_placeholder"}}">{{.HoldReason}}</textarea>
       </label>
       <div><button type="button" class="btn" data-hold-cancel>{{t "common.cancel"}}</button><button class="btn primary" type="submit">{{t "tickets.hold.submit"}}</button></div>
     </form>
   </dialog>
-{{end}}{{if and .Next .CanTransition}}{{range .Next}}{{if .NeedsReason}}  <dialog id="ticket-transition-dialog" aria-labelledby="ticket-transition-dialog-title"{{if $.SelectedTo}} data-open-on-load{{end}}>
-    <h2 id="ticket-transition-dialog-title">{{t "tickets.detail.reopen_reason"}}</h2>
-    <form method="post" action="/tickets/{{$.View.Ticket.ID}}/transition" hx-post="/tickets/{{$.View.Ticket.ID}}/transition" hx-target="#ticket-detail" hx-swap="outerHTML">
+{{end}}{{if and .Next .CanTransition}}{{range .Next}}{{if .NeedsReason}}  <dialog id="ticket-transition-dialog" aria-labelledby="ticket-transition-dialog-title" aria-describedby="ticket-transition-dialog-copy"{{if eq $.OpenDialog "reopen"}} open data-open-on-load{{else if $.SelectedTo}} data-open-on-load{{end}}>
+    <h2 id="ticket-transition-dialog-title">{{t "tickets.reopen.title"}}</h2>
+    <p id="ticket-transition-dialog-copy">{{t "tickets.reassign.help"}}</p>
+{{if eq $.OpenDialog "reopen"}}    <p class="hold-dialog-error" role="alert">{{$.Error}}</p>
+{{end}}    <form method="post" action="/tickets/{{$.View.Ticket.ID}}/transition" hx-post="/tickets/{{$.View.Ticket.ID}}/transition" hx-target="#ticket-detail" hx-swap="outerHTML">
       <input type="hidden" name="to" value="{{.To}}">
-      <label class="hold-dialog-field" for="state-reason"><span class="visually-hidden">{{t "tickets.detail.reopen_reason"}}</span>
-        <textarea id="state-reason" name="reason" rows="3" required placeholder="{{t "tickets.detail.reopen_reason"}}"></textarea>
+      <label class="hold-dialog-field" for="state-reason">{{t "tickets.dialog.reason"}}
+        <textarea id="state-reason" name="reason" rows="3" required>{{if eq $.OpenDialog "reopen"}}{{$.DialogReason}}{{end}}</textarea>
       </label>
       <div><button type="button" class="btn" data-transition-cancel>{{t "common.cancel"}}</button><button class="btn primary" type="submit">{{t .LabelKey}}</button></div>
     </form>
   </dialog>
-{{end}}{{end}}{{end}}
+{{end}}{{end}}{{end}}{{if and .Next .CanTransition}}{{range .Next}}{{if .Confirm}}  <dialog id="ticket-cancel-dialog" aria-labelledby="ticket-cancel-dialog-title" aria-describedby="ticket-cancel-dialog-copy"{{if eq $.OpenDialog "cancel"}} open data-open-on-load{{end}}>
+    <h2 id="ticket-cancel-dialog-title">{{t "tickets.cancel.title"}}</h2>
+    <p id="ticket-cancel-dialog-copy">{{if $.View.Ticket.RequesterName}}{{strongf (t "tickets.cancel.help_named") $.View.Ticket.RequesterName}}{{else}}{{t "tickets.cancel.help"}}{{end}}</p>
+{{if eq $.OpenDialog "cancel"}}    <p class="hold-dialog-error" role="alert">{{$.Error}}</p>
+{{end}}    <form method="post" action="/tickets/{{$.View.Ticket.ID}}/transition" hx-post="/tickets/{{$.View.Ticket.ID}}/transition" hx-target="#ticket-detail" hx-swap="outerHTML">
+      <input type="hidden" name="to" value="{{.To}}">
+      <label class="hold-dialog-field" for="cancel-reason">{{t "tickets.dialog.reason"}}
+        <textarea id="cancel-reason" name="reason" rows="3" required>{{if eq $.OpenDialog "cancel"}}{{$.DialogReason}}{{end}}</textarea>
+      </label>
+      <div><button type="button" class="btn" data-dialog-close>{{t "tickets.cancel.keep"}}</button><button class="btn" type="submit" data-cancel-confirm>{{t "tickets.cancel.submit"}}</button></div>
+    </form>
+  </dialog>
+{{end}}{{end}}{{end}}{{with .ReassignFrom}}  <dialog id="ticket-reassign-dialog" aria-labelledby="ticket-reassign-dialog-title" aria-describedby="ticket-reassign-dialog-copy"{{if eq $.OpenDialog "reassign"}} open data-open-on-load{{end}}>
+    <h2 id="ticket-reassign-dialog-title">{{t "tickets.reassign.title"}}</h2>
+    <p id="ticket-reassign-dialog-copy">{{t "tickets.reassign.help"}}</p>
+{{if eq $.OpenDialog "reassign"}}    <p class="hold-dialog-error" role="alert">{{$.Error}}</p>
+{{end}}    <form method="post" action="/tickets/{{$.View.Ticket.ID}}/assign" hx-post="/tickets/{{$.View.Ticket.ID}}/assign" hx-target="#ticket-detail" hx-swap="outerHTML">
+      <dl class="reassign-people">
+        <div class="reassign-row"><dt>{{t "tickets.reassign.from"}}</dt><dd><span class="person-mark" aria-hidden="true">{{.Initials}}</span><span class="reassign-name" title="{{.Name}}">{{.Name}}</span></dd></div>
+        <div class="reassign-row"><dt>{{t "tickets.reassign.to"}}</dt><dd><span class="person-mark" aria-hidden="true" data-reassign-initials>{{with $.ReassignTo}}{{.Initials}}{{end}}</span><span class="reassign-name" data-reassign-name{{with $.ReassignTo}} title="{{.Name}}"{{end}}>{{with $.ReassignTo}}{{.Name}}{{end}}</span></dd></div>
+      </dl>
+      <input type="hidden" name="user_id" value="{{with $.ReassignTo}}{{.ID}}{{end}}" data-reassign-user>
+      <label class="hold-dialog-field" for="reassign-reason">{{t "tickets.dialog.reason"}}
+        <textarea id="reassign-reason" name="reason" rows="3" required>{{if eq $.OpenDialog "reassign"}}{{$.DialogReason}}{{end}}</textarea>
+      </label>
+      <div><button type="button" class="btn" data-dialog-close>{{t "common.cancel"}}</button><button class="btn primary" type="submit">{{t "tickets.reassign.submit"}}</button></div>
+    </form>
+  </dialog>
+{{end}}
   <dialog id="ticket-title-dialog" aria-labelledby="ticket-title-dialog-title" aria-describedby="ticket-title-dialog-copy">
     <h2 id="ticket-title-dialog-title">{{t "tickets.detail.title_dialog.title"}}</h2>
     <p id="ticket-title-dialog-copy">{{t "tickets.detail.title_dialog.body"}}</p>
@@ -183,10 +207,32 @@
 		<form class="resolution-actions" method="post" action="/tickets/{{.View.Ticket.ID}}/confirmation"
 		      hx-post="/tickets/{{.View.Ticket.ID}}/confirmation" hx-target="#ticket-detail" hx-swap="outerHTML">
 			<button class="btn primary" type="submit" name="decision" value="confirm">{{t "tickets.detail.resolution.confirm"}}</button>
-			<button class="btn ghost" type="submit" name="decision" value="reject">{{t "tickets.detail.resolution.reject"}}</button>
+			<button class="btn ghost" type="submit" name="decision" value="reject" data-dialog-open="ticket-reject-dialog" aria-haspopup="dialog" aria-controls="ticket-reject-dialog">{{t "tickets.detail.resolution.reject"}}</button>
 		</form>
 	</section>
+	<dialog id="ticket-reject-dialog" aria-labelledby="ticket-reject-dialog-title" aria-describedby="ticket-reject-dialog-copy"{{if eq .OpenDialog "reject"}} open data-open-on-load{{end}}>
+		<h2 id="ticket-reject-dialog-title">{{t "tickets.reject.title"}}</h2>
+		<p id="ticket-reject-dialog-copy">{{if .View.AssignedUser}}{{strongf (t "tickets.reject.help_named") .View.AssignedUser.Name}}{{else}}{{t "tickets.reject.help"}}{{end}}</p>
+{{if eq .OpenDialog "reject"}}		<p class="hold-dialog-error" role="alert">{{.Error}}</p>
+{{end}}		<form method="post" action="/tickets/{{.View.Ticket.ID}}/confirmation" hx-post="/tickets/{{.View.Ticket.ID}}/confirmation" hx-target="#ticket-detail" hx-swap="outerHTML">
+			<input type="hidden" name="decision" value="reject">
+			<label class="hold-dialog-field" for="reject-reason"><span>{{t "tickets.dialog.reason"}} <span class="dialog-optional">{{t "tickets.dialog.optional"}}</span></span>
+				<textarea id="reject-reason" name="reason" rows="3">{{if eq .OpenDialog "reject"}}{{.DialogReason}}{{end}}</textarea>
+			</label>
+			<div><button type="button" class="btn" data-dialog-close>{{t "common.cancel"}}</button><button class="btn primary" type="submit">{{t "tickets.detail.resolution.reject"}}</button></div>
+		</form>
+	</dialog>
 {{end}}
 {{if .CanComment}}{{template "comment_form" .}}{{end}}
     </div>
 {{end}}
+
+{{/*
+  The header's hold control (issue #541): "Put on hold" — or "Resume" while the
+  ticket waits — is a visible secondary button placed between the forward move
+  and "Cancel ticket". It replaced the one-item "•••" menu; if two or more
+  secondary actions ever exist, that menu comes back.
+*/}}
+{{define "hold_action"}}{{if .View.Ticket.OnHoldSince}}      <form class="detail-action hold-resume" method="post" action="/tickets/{{.View.Ticket.ID}}/resume" hx-post="/tickets/{{.View.Ticket.ID}}/resume" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn secondary" type="submit">{{t "tickets.hold.resume"}}</button></form>
+{{else}}      <button class="btn secondary" type="button" data-hold-open aria-haspopup="dialog" aria-controls="ticket-hold-dialog">{{t "tickets.hold.title"}}</button>
+{{end}}{{end}}

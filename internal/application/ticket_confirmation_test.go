@@ -141,7 +141,7 @@ func TestRejectResolution(t *testing.T) {
 		actor := domain.User{ID: requester.ID, Name: requester.Name, Email: requester.Email, Role: domain.RoleUser}
 		h.clock.Advance(timeMinute)
 
-		updated, err := h.svc.RejectResolution(context.Background(), actor, ticket.ID)
+		updated, err := h.svc.RejectResolution(context.Background(), actor, ticket.ID, "")
 		if err != nil {
 			t.Fatalf("RejectResolution: requester rejection must succeed, got %v", err)
 		}
@@ -184,7 +184,7 @@ func TestRejectResolution(t *testing.T) {
 		actor := domain.User{ID: requester.ID, Name: requester.Name, Email: requester.Email, Role: domain.RoleUser}
 		h.clock.Advance(timeMinute)
 
-		updated, err := h.svc.RejectResolution(context.Background(), actor, ticket.ID)
+		updated, err := h.svc.RejectResolution(context.Background(), actor, ticket.ID, "")
 		if err != nil {
 			t.Fatalf("RejectResolution: manual-ticket rejection must succeed, got %v", err)
 		}
@@ -336,7 +336,9 @@ func TestResolutionDecisionRequiresResolved(t *testing.T) {
 		to   domain.State
 		call func(*application.TicketService, context.Context, domain.User, int64) (*domain.Ticket, error)
 	}{
-		{"reject", domain.StateInProgress, (*application.TicketService).RejectResolution},
+		{"reject", domain.StateInProgress, func(s *application.TicketService, ctx context.Context, actor domain.User, id int64) (*domain.Ticket, error) {
+			return s.RejectResolution(ctx, actor, id, "still broken")
+		}},
 		{"confirm", domain.StateClosed, (*application.TicketService).ConfirmResolution},
 	}
 	states := []domain.State{domain.StateNew, domain.StateInProgress, domain.StateClosed, domain.StateCancelled}
@@ -374,5 +376,46 @@ func TestResolutionDecisionRequiresResolved(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestReopenCancelledDetachesTheWorkflow pins issue #541: a cancelled ticket
+// that is reopened is no longer driven by its workflow — the same detachment a
+// rejected resolution makes (WorkflowVersionID nil-ed in the one ticket write),
+// so the Steps panel cannot claim steps that never ran. Cancelling itself
+// keeps the pin.
+func TestReopenCancelledDetachesTheWorkflow(t *testing.T) {
+	h := newTicketHarness()
+	agent := h.users.seedRole("Ana", "ana@example.com", domain.RoleAgent, true)
+	const versionID int64 = 7
+	cat := h.categories.seed("Bugs")
+	ticket := seededTicket(h.tickets, cat.ID, domain.StateInProgress)
+	ticket.UserID = &agent.ID
+	pin := versionID
+	ticket.WorkflowVersionID = &pin
+	if err := h.tickets.Update(context.Background(), &ticket); err != nil {
+		t.Fatalf("seed pinned ticket: %v", err)
+	}
+	actor := domain.User{ID: agent.ID, Name: agent.Name, Email: agent.Email, Role: domain.RoleAgent}
+	h.clock.Advance(timeMinute)
+
+	cancelled, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateCancelled, "Duplicate")
+	if err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if cancelled.WorkflowVersionID == nil || *cancelled.WorkflowVersionID != versionID {
+		t.Fatalf("cancelling must keep the pin %d, got %v", versionID, cancelled.WorkflowVersionID)
+	}
+	h.clock.Advance(timeMinute)
+	reopened, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateInProgress, "Not a duplicate")
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if reopened.State != domain.StateInProgress || reopened.WorkflowVersionID != nil {
+		t.Fatalf("reopened = state %q pin %v, want in_progress and detached", reopened.State, reopened.WorkflowVersionID)
+	}
+	stored, _ := h.tickets.GetByID(context.Background(), ticket.ID, application.TicketQuery{Scope: application.ScopeAll})
+	if stored.State != domain.StateInProgress || stored.WorkflowVersionID != nil {
+		t.Fatalf("stored row = state %q pin %v, want a detached in_progress ticket", stored.State, stored.WorkflowVersionID)
 	}
 }

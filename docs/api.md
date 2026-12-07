@@ -337,12 +337,12 @@ Body: string `state` (target state) and optional string `reason`.
 {"state":"in_progress","reason":"Investigating the network outage"}
 ```
 
-The same state machine as the UI applies. Reopening `closed` to `in_progress` requires a
-nonblank reason. A requester-owned `resolved` ticket cannot be manually transitioned to
+The same state machine as the UI applies. Cancelling, and reopening `closed` or `cancelled`
+to `in_progress`, require a nonblank reason. A requester-owned `resolved` ticket cannot be manually transitioned to
 `closed`: its requester must use `/confirm`.
 **Response:** 200, full ticket detail as above with the new state and timeline; no additional
 `tickets:read` scope required. User-role caller or forbidden closure: 403; out-of-scope ID:
-404; invalid transition or missing reopen reason: 422 `rejected`.
+404; invalid transition or missing cancel or reopen reason: 422 `rejected`.
 
 ## POST /api/v1/tickets/{id}/comments
 

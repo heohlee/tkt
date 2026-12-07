@@ -35,9 +35,20 @@
 		<form class="resolution-actions" method="post" action="/tickets/1/confirmation"
 		      hx-post="/tickets/1/confirmation" hx-target="#ticket-detail" hx-swap="outerHTML">
 			<button class="btn primary" type="submit" name="decision" value="confirm">Yes, close ticket</button>
-			<button class="btn ghost" type="submit" name="decision" value="reject">No, I still need help</button>
+			<button class="btn ghost" type="submit" name="decision" value="reject" data-dialog-open="ticket-reject-dialog" aria-haspopup="dialog" aria-controls="ticket-reject-dialog">No, I still need help</button>
 		</form>
 	</section>
+	<dialog id="ticket-reject-dialog" aria-labelledby="ticket-reject-dialog-title" aria-describedby="ticket-reject-dialog-copy">
+		<h2 id="ticket-reject-dialog-title">Return to the team</h2>
+		<p id="ticket-reject-dialog-copy">The ticket goes back to <strong>Ana Torres</strong>.</p>
+		<form method="post" action="/tickets/1/confirmation" hx-post="/tickets/1/confirmation" hx-target="#ticket-detail" hx-swap="outerHTML">
+			<input type="hidden" name="decision" value="reject">
+			<label class="hold-dialog-field" for="reject-reason"><span>Reason <span class="dialog-optional">(optional)</span></span>
+				<textarea id="reject-reason" name="reason" rows="3"></textarea>
+			</label>
+			<div><button type="button" class="btn" data-dialog-close>Cancel</button><button class="btn primary" type="submit">No, I still need help</button></div>
+		</form>
+	</dialog>
 
 
 <form class="card comment-form" method="post" action="/tickets/1/comments" enctype="multipart/form-data">

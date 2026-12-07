@@ -23,14 +23,9 @@
     </div>
     <div class="command-actions detail-actions">
       <form class="detail-action" method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="resolved"><button class="btn primary" type="submit">Resolve</button></form>
-      <form class="detail-action" method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="cancelled"><button class="btn danger" type="submit">Cancel</button></form>
+      <form class="detail-action hold-resume" method="post" action="/tickets/1/resume" hx-post="/tickets/1/resume" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn secondary" type="submit">Resume</button></form>
+      <form class="detail-action" method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="to" value="cancelled"><button class="btn danger" type="submit" data-dialog-open="ticket-cancel-dialog" aria-haspopup="dialog" aria-controls="ticket-cancel-dialog">Cancel ticket</button></form>
 
-      <details class="detail-overflow" id="ticket-actions-overflow">
-        <summary class="btn detail-overflow-button" aria-haspopup="menu" aria-label="More actions">•••</summary>
-        <div class="detail-overflow-menu" role="menu">
-          <form class="hold-resume" method="post" action="/tickets/1/resume" hx-post="/tickets/1/resume" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" role="menuitem" type="submit">Resume</button></form>
-        </div>
-      </details>
     </div>
   </div>
   <div class="cards">
@@ -78,11 +73,12 @@
 
 
 
-  <article class="timeline-entry timeline-event">
+  <article class="timeline-entry timeline-comment timeline-act act-amber">
     <div class="timeline-entry-head">
-      <div class="narrative"><strong class="timeline-actor">Admin</strong> <span class="timeline-action">put the ticket on hold: waiting for the VPN logs</span></div>
+      <div class="narrative"><strong class="timeline-actor">Admin</strong> <span class="timeline-action">put the ticket on hold</span></div>
       <div class="when"><time datetime="2026-08-06T10:30:00Z" title="10:30 · 06-08-2026">10:30 · 06-08-2026</time></div>
     </div>
+    <div class="timeline-body">waiting for the VPN logs</div>
   </article>
 
 
@@ -239,6 +235,17 @@
       </details>
     </aside>
   </div>
+  <dialog id="ticket-cancel-dialog" aria-labelledby="ticket-cancel-dialog-title" aria-describedby="ticket-cancel-dialog-copy">
+    <h2 id="ticket-cancel-dialog-title">Cancel ticket</h2>
+    <p id="ticket-cancel-dialog-copy">The ticket closes unsolved and <strong>Ana Torres</strong> will see the reason.</p>
+    <form method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML">
+      <input type="hidden" name="to" value="cancelled">
+      <label class="hold-dialog-field" for="cancel-reason">Reason
+        <textarea id="cancel-reason" name="reason" rows="3" required></textarea>
+      </label>
+      <div><button type="button" class="btn" data-dialog-close>Keep ticket</button><button class="btn" type="submit" data-cancel-confirm>Cancel ticket</button></div>
+    </form>
+  </dialog>
 
   <dialog id="ticket-title-dialog" aria-labelledby="ticket-title-dialog-title" aria-describedby="ticket-title-dialog-copy">
     <h2 id="ticket-title-dialog-title">Save the title first?</h2>

@@ -95,7 +95,7 @@ func TestTicketsIndexUserSplitsNeedsYourActionOpenAndClosed(t *testing.T) {
 	h.seedTransition(t, closed.ID, domain.StateResolved, "")
 	closeViaRequester(t, h, user, closed.ID)
 	cancelled := createTicketFor(t, h, user, "Cancelled request title")
-	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "")
+	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "duplicate request")
 	otherHeld := createTicketFor(t, h, other, "Other owner held request")
 	holdViaService(t, h, otherHeld.ID, "not your ticket")
 	otherResolved := createTicketFor(t, h, other, "Other owner resolved request")

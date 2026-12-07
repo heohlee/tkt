@@ -19,8 +19,8 @@ var closedStates = []State{StateResolved, StateClosed, StateCancelled}
 
 // IsClosed reports whether a ticket state is closed (read-only): resolved,
 // closed, or cancelled. A closed ticket may no longer be edited, assigned,
-// or commented on — only its state may change, and cancelled is fully
-// terminal (no transitions at all, see transitions).
+// or commented on — only its state may change: resolved, closed and
+// cancelled each keep a reopen (see transitions).
 func IsClosed(s State) bool {
 	for _, c := range closedStates {
 		if s == c {
@@ -39,8 +39,9 @@ func ClosedStates() []State {
 	return out
 }
 
-// transitions is the single source of truth for legal moves.
-// cancelled is terminal; no transition may move back into new.
+// transitions is the single source of truth for legal moves. No transition
+// may move back into new. Cancelling asks for a reason, and so does reopening a
+// closed or cancelled ticket (issue #541).
 var transitions = map[State]map[State]bool{
 	StateNew: {
 		StateInProgress: true,
@@ -58,5 +59,7 @@ var transitions = map[State]map[State]bool{
 	StateClosed: {
 		StateInProgress: true, // reopen, reason required
 	},
-	StateCancelled: {},
+	StateCancelled: {
+		StateInProgress: true, // reopen, reason required (issue #541)
+	},
 }

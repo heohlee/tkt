@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,8 @@ type matrixCase struct {
 	// reopening resolved clears resolved_at; reopening closed clears both.
 	clearResolved bool
 	clearBoth     bool
-	// reopen from closed requires a non-empty reason recorded in the audit note.
+	// reopen from closed or cancelled, and cancelling, require a non-empty
+	// reason recorded in the audit note (issue #541).
 	reason string
 }
 
@@ -90,13 +92,13 @@ func TestTransitionMatrix(t *testing.T) {
 		{from: domain.StateNew, to: domain.StateInProgress, allow: true},
 		{from: domain.StateNew, to: domain.StateResolved, allow: true, setResolved: true},
 		{from: domain.StateNew, to: domain.StateClosed},
-		{from: domain.StateNew, to: domain.StateCancelled, allow: true},
+		{from: domain.StateNew, to: domain.StateCancelled, allow: true, reason: "duplicate of TKT-1"},
 		// From in_progress.
 		{from: domain.StateInProgress, to: domain.StateNew},
 		{from: domain.StateInProgress, to: domain.StateInProgress},
 		{from: domain.StateInProgress, to: domain.StateResolved, allow: true, setResolved: true},
 		{from: domain.StateInProgress, to: domain.StateClosed},
-		{from: domain.StateInProgress, to: domain.StateCancelled, allow: true},
+		{from: domain.StateInProgress, to: domain.StateCancelled, allow: true, reason: "duplicate of TKT-1"},
 		// From resolved.
 		{from: domain.StateResolved, to: domain.StateNew},
 		{from: domain.StateResolved, to: domain.StateInProgress, allow: true, clearResolved: true}, // reopen, reason-free
@@ -109,9 +111,9 @@ func TestTransitionMatrix(t *testing.T) {
 		{from: domain.StateClosed, to: domain.StateResolved},
 		{from: domain.StateClosed, to: domain.StateClosed},
 		{from: domain.StateClosed, to: domain.StateCancelled},
-		// From cancelled (terminal: no move out).
+		// From cancelled: the only move out is the reasoned reopen (issue #541).
 		{from: domain.StateCancelled, to: domain.StateNew},
-		{from: domain.StateCancelled, to: domain.StateInProgress},
+		{from: domain.StateCancelled, to: domain.StateInProgress, allow: true, reason: "cancelled by mistake"},
 		{from: domain.StateCancelled, to: domain.StateResolved},
 		{from: domain.StateCancelled, to: domain.StateClosed},
 		{from: domain.StateCancelled, to: domain.StateCancelled},
@@ -208,12 +210,12 @@ func TestTransitionMatrix(t *testing.T) {
 				t.Fatalf("closed_at must be %v, got %v", wantClosed, tt.ClosedAt)
 			}
 
-			// Reopen from closed must land its reason in the audit note;
-			// other transitions (including the reason-free reopen from
-			// resolved) have none.
-			if tc.to == domain.StateInProgress && tc.from == domain.StateClosed {
+			// Reopen from closed or cancelled, and cancelling, must land the
+			// reason in the audit note; other transitions (including the
+			// reason-free reopen from resolved) have none.
+			if tc.reason != "" {
 				if event.Note == nil || *event.Note != tc.reason {
-					t.Fatalf("reopen from closed must record the reason in the audit note, got %v", event.Note)
+					t.Fatalf("%s -> %s must record the reason in the audit note, got %v", tc.from, tc.to, event.Note)
 				}
 			} else if event.Note != nil {
 				t.Fatalf("no reason expected for %s -> %s, got %q", tc.from, tc.to, *event.Note)
@@ -305,6 +307,62 @@ func TestReopenFromClosedWithoutReason(t *testing.T) {
 	}
 	if event != nil {
 		t.Fatalf("rejected reopen must not produce an audit event, got %+v", event)
+	}
+}
+
+// TestCancelRequiresReason pins issue #541: cancelling a ticket asks why, so a
+// blank reason is refused with the catalogue-keyed validation error and the
+// ticket keeps its state, its timestamps and gets no audit event.
+func TestCancelRequiresReason(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	for _, from := range []domain.State{domain.StateNew, domain.StateInProgress} {
+		for _, reason := range []string{"", "   "} {
+			t.Run(string(from)+"/"+strconv.Quote(reason), func(t *testing.T) {
+				tt := newTicketInState(from, now.Add(-time.Hour))
+				before := tt.UpdatedAt
+				event, err := tt.Transition(domain.StateCancelled, reason, now)
+				var ve *domain.ValidationError
+				if !errors.As(err, &ve) {
+					t.Fatalf("want *ValidationError, got %T (%v)", err, err)
+				}
+				if ve.Field != "reason" || ve.Key != "error.cancel_reason_required" || ve.Message != domain.ErrMsgCancelReasonRequired {
+					t.Fatalf("error = %+v, want reason/error.cancel_reason_required/%q", ve, domain.ErrMsgCancelReasonRequired)
+				}
+				if event != nil || tt.State != from || !tt.UpdatedAt.Equal(before) {
+					t.Fatalf("refused cancel changed the ticket: event=%v state=%s updated=%v", event, tt.State, tt.UpdatedAt)
+				}
+			})
+		}
+	}
+	tt := newTicketInState(domain.StateInProgress, now)
+	event, err := tt.Transition(domain.StateCancelled, "  duplicate  ", now)
+	if err != nil {
+		t.Fatalf("cancel with a reason must succeed, got %v", err)
+	}
+	if event.Note == nil || *event.Note != "duplicate" {
+		t.Fatalf("cancel must record the trimmed reason, got %v", event.Note)
+	}
+}
+
+// TestReopenFromCancelledRequiresReason pins issue #541: a cancelled ticket can
+// be reopened, and like the closed reopen it needs a reason.
+func TestReopenFromCancelledRequiresReason(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	tt := newTicketInState(domain.StateCancelled, now)
+	event, err := tt.Transition(domain.StateInProgress, " ", now)
+	var rre *domain.ReopenReasonRequiredError
+	if !errors.As(err, &rre) {
+		t.Fatalf("want *ReopenReasonRequiredError, got %T (%v)", err, err)
+	}
+	if event != nil || tt.State != domain.StateCancelled {
+		t.Fatalf("refused reopen changed the ticket: event=%v state=%s", event, tt.State)
+	}
+	event, err = tt.Transition(domain.StateInProgress, "cancelled by mistake", now)
+	if err != nil {
+		t.Fatalf("reopen from cancelled with a reason must succeed, got %v", err)
+	}
+	if tt.State != domain.StateInProgress || event.Note == nil || *event.Note != "cancelled by mistake" {
+		t.Fatalf("reopen = state %s note %v", tt.State, event.Note)
 	}
 }
 

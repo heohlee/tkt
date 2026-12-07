@@ -134,12 +134,13 @@
       </details>
     </aside>
   </div>
-  <dialog id="ticket-transition-dialog" aria-labelledby="ticket-transition-dialog-title">
-    <h2 id="ticket-transition-dialog-title">Reopen reason</h2>
+  <dialog id="ticket-transition-dialog" aria-labelledby="ticket-transition-dialog-title" aria-describedby="ticket-transition-dialog-copy">
+    <h2 id="ticket-transition-dialog-title">Reopen ticket</h2>
+    <p id="ticket-transition-dialog-copy">Everyone who can open the ticket will see the reason in Activity.</p>
     <form method="post" action="/tickets/1/transition" hx-post="/tickets/1/transition" hx-target="#ticket-detail" hx-swap="outerHTML">
       <input type="hidden" name="to" value="in_progress">
-      <label class="hold-dialog-field" for="state-reason"><span class="visually-hidden">Reopen reason</span>
-        <textarea id="state-reason" name="reason" rows="3" required placeholder="Reopen reason"></textarea>
+      <label class="hold-dialog-field" for="state-reason">Reason
+        <textarea id="state-reason" name="reason" rows="3" required></textarea>
       </label>
       <div><button type="button" class="btn" data-transition-cancel>Cancel</button><button class="btn primary" type="submit">Reopen</button></div>
     </form>

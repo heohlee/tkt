@@ -18,6 +18,9 @@ const (
 	// an actor who is not the persisted ticket's requester (role-authorization
 	// delta: confirm/reject are requester-only identity paths, no role bypass).
 	ErrMsgNotTicketRequester = "only the ticket requester can confirm or reject the resolution"
+	// ErrMsgClosingNoteWithoutResolution rejects a closing note on a workflow
+	// completion that does not resolve the ticket (issue #541).
+	ErrMsgClosingNoteWithoutResolution = "a closing note is only accepted when the step resolves the ticket"
 )
 
 // Capability identifies a single server-side permission (role-authorization

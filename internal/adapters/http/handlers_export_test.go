@@ -174,7 +174,7 @@ func TestTicketExportRequesterCoversEveryListSection(t *testing.T) {
 	closeViaRequester(t, h, requester, closed.ID)
 	unrelated := createTicketFor(t, h, requester, "Printer jam on floor three")
 	cancelled := createTicketFor(t, h, requester, "VPN cancelled case")
-	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "")
+	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "duplicate request")
 	otherResolved := createTicketFor(t, h, other, "VPN other requester case")
 	h.seedTransition(t, otherResolved.ID, domain.StateResolved, "")
 
@@ -281,7 +281,7 @@ func TestTicketExportRequesterIgnoresCallerStateViewAndHold(t *testing.T) {
 	// A cancelled ticket stays out of the file, exactly as it stays out of
 	// every section of the list.
 	cancelled := createTicketFor(t, h, requester, "Cancelled for good")
-	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "")
+	h.seedTransition(t, cancelled.ID, domain.StateCancelled, "duplicate request")
 	another := requesterExportTitles(getCSV(t, h.getAs(t, "/tickets/export.csv", sess.ID)))
 	for _, title := range another {
 		if title == cancelled.Title {

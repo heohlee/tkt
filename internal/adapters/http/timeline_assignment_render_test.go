@@ -129,15 +129,23 @@ func TestTimelineCompletionEventsSuppressDetailButAssignmentReasonShows(t *testi
 		domain.ActionWorkflowAssigneeForm,
 	} {
 		body := renderTimelineFragment(t, []application.TimelineItem{completion(action)})
-		if strings.Contains(body, "must-not-leak") || strings.Contains(body, "Reason:") {
+		if strings.Contains(body, "must-not-leak") || strings.Contains(body, "timeline-body") {
 			t.Fatalf("%s detail line must be suppressed, got: %s", action, body)
 		}
 	}
 
-	item := assignmentRenderItem("Ada Torres", "Network")
-	item.Event.Reason = &reason
+	// A manual reassignment's reason is the view model's ActionText (issue
+	// #541): it renders as the body of the accent card.
+	from, to, field := "6", "7", "user"
+	item := application.TimelineItem{
+		Event:        &domain.AuditEvent{Actor: "Admin", Action: domain.ActionUpdate, Field: &field, FromValue: &from, ToValue: &to, Reason: &reason, CreatedAt: assignmentRenderT0},
+		ActorLabel:   "Admin",
+		NarrativeMsg: application.MsgRef("tickets.timeline.narrative.reassigned_to", application.Text("Ada Torres")),
+		ActionTone:   application.ActionToneAccent,
+		ActionText:   reason,
+	}
 	body := renderTimelineFragment(t, []application.TimelineItem{item})
-	if !strings.Contains(body, `Reason: handover to second-line`) {
+	if !strings.Contains(body, `<div class="timeline-body">handover to second-line</div>`) {
 		t.Fatalf("a validated A→B assignment reason must render, got: %s", body)
 	}
 	if strings.Contains(body, reason+" ") && strings.Count(body, reason) != 1 {

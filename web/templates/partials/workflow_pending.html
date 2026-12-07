@@ -49,9 +49,19 @@
             >{{end}}
           </div>
 {{end}}{{end}}{{if eq .Kind "claim"}}          <button class="btn primary workflow-pending-complete" type="submit">{{t "tickets.agent.claim_ticket"}}</button>
+{{else if .Resolves}}          <button class="btn primary workflow-pending-complete" type="submit" data-dialog-open="workflow-resolve-dialog" data-dialog-validate aria-haspopup="dialog" aria-controls="workflow-resolve-dialog">{{t "tickets.pending.complete_resolve"}}</button>
+          <dialog id="workflow-resolve-dialog" aria-labelledby="workflow-resolve-dialog-title" aria-describedby="workflow-resolve-dialog-copy"{{if eq $.OpenDialog "resolve"}} open data-open-on-load{{end}}>
+            <h2 id="workflow-resolve-dialog-title">{{t "tickets.pending.complete_resolve"}}</h2>
+            <p id="workflow-resolve-dialog-copy">{{if $.View.Ticket.RequesterName}}{{strongf (t "tickets.resolve_note.help_named") $.View.Ticket.RequesterName}}{{else}}{{t "tickets.resolve_note.help"}}{{end}}</p>
+{{if eq $.OpenDialog "resolve"}}            <p class="hold-dialog-error" role="alert">{{$.Error}}</p>
+{{end}}            <label class="hold-dialog-field" for="closing-note"><span>{{t "tickets.resolve_note.label"}} <span class="dialog-optional">{{t "tickets.dialog.optional"}}</span></span>
+              <textarea id="closing-note" name="closing_note" rows="3">{{if eq $.OpenDialog "resolve"}}{{$.DialogReason}}{{end}}</textarea>
+            </label>
+            <div><button type="button" class="btn" data-dialog-close>{{t "common.cancel"}}</button><button class="btn primary" type="submit">{{t "tickets.pending.complete_resolve"}}</button></div>
+          </dialog>
 {{else}}          <button class="btn primary workflow-pending-complete" type="submit">{{t "tickets.pending.complete"}}</button>
 {{end}}        </form>
-{{end}}{{end}}{{if eq .State "next"}}        <span class="workflow-checklist-meta">{{.Meta}}</span>
+{{end}}{{end}}{{if and (eq .State "next") .Meta}}        <span class="workflow-checklist-meta">{{.Meta}}</span>
 {{end}}      </div>
     </li>
 {{end}}  </ul>

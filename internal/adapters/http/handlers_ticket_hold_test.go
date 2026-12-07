@@ -365,7 +365,9 @@ func TestTicketDetailStaffHoldForm(t *testing.T) {
 		`id="hold-reason"`,
 		`name="reason"`,
 		`required`,
-		`Reason (the requester will read it)`,
+		// Issue #541: the label is just "Reason"; the dialog's one sentence
+		// names the requester who will read it.
+		`for="hold-reason">Reason`,
 		`Put on hold`,
 	} {
 		if !strings.Contains(body, want) {
@@ -380,9 +382,9 @@ func TestTicketDetailStaffHoldForm(t *testing.T) {
 	}
 
 	// The hold costs no room until it is needed: the reason lives in a dialog
-	// opened from the header's overflow menu (issue #386, S1), and the SLA panel
-	// keeps its content.
-	assertHoldTriggerInHeaderOverflow(t, body)
+	// opened from a visible header button (issue #541; it was the "•••" menu of
+	// issue #386, S1), and the SLA panel keeps its content.
+	assertHoldTriggerInHeader(t, body)
 	dialogStart := strings.Index(body, `<dialog id="ticket-hold-dialog"`)
 	form := strings.Index(body, `action="`+ticketPath(tkt.ID)+`/hold"`)
 	if dialogStart < 0 || form < dialogStart || form > dialogStart+strings.Index(body[dialogStart:], `</dialog>`) {
@@ -393,20 +395,19 @@ func TestTicketDetailStaffHoldForm(t *testing.T) {
 	}
 }
 
-// assertHoldTriggerInHeaderOverflow proves the "Put on hold" button renders in
-// the header's overflow menu (issue #386, S1) and not in the SLA section any
-// more, while the dialog it opens stays where it was.
-func assertHoldTriggerInHeaderOverflow(t *testing.T, body string) {
+// assertHoldTriggerInHeader proves the "Put on hold" button renders in the
+// header's action row (issue #541) and not in the SLA section, while the dialog
+// it opens stays where it was. No overflow menu is drawn for a single action.
+func assertHoldTriggerInHeader(t *testing.T, body string) {
 	t.Helper()
-	overflow := strings.Index(body, `id="ticket-actions-overflow"`)
+	actions := strings.Index(body, `class="command-actions detail-actions"`)
 	trigger := strings.Index(body, `data-hold-open`)
-	if overflow < 0 || trigger < 0 || trigger < overflow {
-		t.Fatalf("the hold trigger must live in the header overflow (overflow=%d trigger=%d), got: %s", overflow, trigger, body)
+	cards := strings.Index(body, `<div class="cards">`)
+	if actions < 0 || trigger < actions || cards < trigger {
+		t.Fatalf("the hold trigger must live in the header actions (actions=%d trigger=%d cards=%d), got: %s", actions, trigger, cards, body)
 	}
-	// The menu closes before the cards, so a trigger rendered in the SLA panel
-	// cannot pass by being after the overflow opener.
-	if menuEnd := strings.Index(body[overflow:], `</details>`); menuEnd >= 0 && trigger > overflow+menuEnd {
-		t.Errorf("the hold trigger must stay inside the overflow menu, got: %s", body)
+	if strings.Contains(body, `ticket-actions-overflow`) {
+		t.Errorf("no overflow menu may render for a single action, got: %s", body)
 	}
 }
 
@@ -424,7 +425,7 @@ func TestTicketDetailHoldTriggerWithFrozenSLA(t *testing.T) {
 	if !strings.Contains(body, `data-sla-countdown`) {
 		t.Fatalf("the fixture must render SLA milestones, got: %s", body)
 	}
-	assertHoldTriggerInHeaderOverflow(t, body)
+	assertHoldTriggerInHeader(t, body)
 }
 
 // TestTicketDetailStaffOnHoldBanner proves a held ticket shows the agent when
@@ -462,7 +463,7 @@ func TestTicketDetailStaffOnHoldBanner(t *testing.T) {
 	}
 	// The maintainer moved the staff notice into the SLA section: no banner
 	// above the ticket, and the notice sits after the SLA heading. The Resume
-	// control moved to the header's overflow menu (issue #386, S1).
+	// control is a header button (issue #541).
 	if strings.Contains(body, `class="hold-banner"`) {
 		t.Errorf("staff must not get the top banner any more, got: %s", body)
 	}
@@ -475,10 +476,11 @@ func TestTicketDetailStaffOnHoldBanner(t *testing.T) {
 	if heading < 0 || notice < heading {
 		t.Errorf("the on-hold notice must live in the SLA section (heading=%d notice=%d)", heading, notice)
 	}
-	overflow := strings.Index(body, `id="ticket-actions-overflow"`)
+	actions := strings.Index(body, `class="command-actions detail-actions"`)
 	resume := strings.Index(body, `action="`+ticketPath(tkt.ID)+`/resume"`)
-	if overflow < 0 || resume < overflow {
-		t.Errorf("the Resume control must live in the header overflow (overflow=%d resume=%d), got: %s", overflow, resume, body)
+	cards := strings.Index(body, `<div class="cards">`)
+	if actions < 0 || resume < actions || cards < resume {
+		t.Errorf("the Resume control must live in the header actions (actions=%d resume=%d cards=%d), got: %s", actions, resume, cards, body)
 	}
 }
 
@@ -579,7 +581,7 @@ func TestTicketDetailTerminalTicketHasNoHoldControl(t *testing.T) {
 			if state == domain.StateResolved {
 				h.seedTransition(t, tkt.ID, domain.StateInProgress, "")
 			}
-			h.seedTransition(t, tkt.ID, state, "")
+			h.seedTransition(t, tkt.ID, state, "duplicate request")
 
 			body := h.get(t, ticketPath(tkt.ID), false).Body.String()
 
@@ -652,8 +654,8 @@ func TestTicketDetailSLAResolvePausesOnHold(t *testing.T) {
 }
 
 // TestTicketTimelineHoldNarrative proves the two hold actions read as a
-// narrative, the hold carrying its reason, on the staff AND the requester
-// timeline (issue #352 S3/S8).
+// narrative on the staff AND the requester timeline (issue #352 S3/S8); the
+// hold is an amber card whose body is its reason (issue #541).
 func TestTicketTimelineHoldNarrative(t *testing.T) {
 	h := newHarness(t)
 	requester := seedUserRole(t, h.store, "Rosa", "rosa-narrative@tkt.test", domain.RoleUser)
@@ -665,11 +667,17 @@ func TestTicketTimelineHoldNarrative(t *testing.T) {
 		{name: "staff", body: h.get(t, ticketPath(tkt.ID), false).Body.String()},
 		{name: "requester", body: getDetailAs(t, h, ticketPath(tkt.ID), sess.ID, false).Body.String()},
 	} {
-		if !strings.Contains(got.body, "put the ticket on hold: waiting for the VPN logs") {
-			t.Errorf("%s timeline must narrate the hold with its reason, got: %s", got.name, got.body)
+		for _, want := range []string{
+			`<article class="timeline-entry timeline-comment timeline-act act-amber">`,
+			`<span class="timeline-action">put the ticket on hold</span></div>`,
+			`<div class="timeline-body">waiting for the VPN logs</div>`,
+		} {
+			if !strings.Contains(got.body, want) {
+				t.Errorf("%s timeline must contain %q, got: %s", got.name, want, got.body)
+			}
 		}
-		if strings.Contains(got.body, "Reason: waiting for the VPN logs") {
-			t.Errorf("%s timeline must not print the reason twice, got: %s", got.name, got.body)
+		if strings.Contains(got.body, "put the ticket on hold: ") {
+			t.Errorf("%s timeline must not keep the reason inside the sentence, got: %s", got.name, got.body)
 		}
 	}
 
@@ -708,7 +716,7 @@ func TestTicketHoldSurfaceInSpanish(t *testing.T) {
 
 	// Open, not on hold: the staff form speaks Spanish.
 	staffOpen := h.get(t, ticketPath(tkt.ID), false).Body.String()
-	for _, want := range []string{"Poner en espera", "Motivo (el solicitante lo va a leer)", "¿Qué necesitas del solicitante?"} {
+	for _, want := range []string{"Poner en espera", `for="hold-reason">Motivo`, "espera a <strong>Rosa</strong>, que leerá el motivo.", "¿Qué necesitas del solicitante?"} {
 		if !strings.Contains(staffOpen, want) {
 			t.Errorf("es hold form must contain %q, got: %s", want, staffOpen)
 		}
@@ -720,7 +728,8 @@ func TestTicketHoldSurfaceInSpanish(t *testing.T) {
 		"En espera desde",
 		"Reanudar",
 		`<span class="chip">En espera</span>`,
-		"pusiste el ticket en espera: envíanos una foto de la bandeja",
+		`<span class="timeline-you">Tú</span> <span class="timeline-action">pusiste el ticket en espera</span></div>`,
+		`<div class="timeline-body">envíanos una foto de la bandeja</div>`,
 	} {
 		if !strings.Contains(staffHeld, want) {
 			t.Errorf("es staff detail of a held ticket must contain %q, got: %s", want, staffHeld)

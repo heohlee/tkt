@@ -965,9 +965,17 @@ type CompleteWorkflowCommand struct {
 	// (semantic workflow completion and contextual workflow_assignment),
 	// matching TicketService.Assign (audit spec D14). It is
 	// session/command-derived and never taken from RawAnswers.
-	ActorName        string
+	ActorName string
+	// ActorRole is the actor's role snapshot, stamped on the closing comment
+	// like every comment's author role (issue #541).
+	ActorRole        domain.Role
 	ExpectedPosition int
 	RawAnswers       RawPositionalValues
+	// ClosingNote is the optional public note the actor leaves when this
+	// completion resolves the ticket (issue #541, "Complete and resolve"). A
+	// blank note adds nothing; a note on a completion that does not resolve the
+	// ticket is refused before anything is planned.
+	ClosingNote string
 }
 
 // WorkflowOperation is the sealed, ordered, data-only mutation contract: only
@@ -1202,6 +1210,11 @@ type WorkflowMutationPlan struct {
 	// rerouting drops them (the outgoing holder may no longer be able to open
 	// the ticket — S10 rule 2). See ConditionalAssigneeNotification.
 	ConditionalNotifications []ConditionalAssigneeNotification
+	// ClosingComment is the public closing note of a completion that resolves
+	// the ticket (issue #541): one comment by the plan's actor, marked as the
+	// closing note, written in the SAME transaction as the resolution. Nil when
+	// the actor left no note.
+	ClosingComment *domain.Comment
 }
 type WorkflowExecutionResult struct {
 	Ticket *domain.Ticket

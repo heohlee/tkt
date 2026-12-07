@@ -11,6 +11,7 @@ import (
 const (
 	ErrMsgTransitionNotAllowed      = "transition not allowed"
 	ErrMsgReopenReasonRequired      = "a reason is required to reopen the ticket"
+	ErrMsgCancelReasonRequired      = "a reason is required to cancel the ticket"
 	ErrMsgTitleRequired             = "title is required"
 	ErrMsgInvalidPriority           = "invalid priority"
 	ErrMsgConflictingUserAssignment = "cannot assign and unassign the user at the same time"

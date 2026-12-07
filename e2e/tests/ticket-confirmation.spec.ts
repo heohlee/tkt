@@ -16,6 +16,7 @@ import { assertHtmxSwap } from "./helpers/htmx.js";
 import {
   applyAssignee,
   applyTransition,
+  expectActionCard,
   pickerButton,
   transitionAction,
 } from "./helpers/ticket.js";
@@ -24,6 +25,7 @@ import {
   addWorkflowStep,
   openWorkflowBuilder,
   saveWorkflow,
+  setOnFinish,
   setStepActor,
   setStepInstructions,
 } from "./helpers/workflow.js";
@@ -292,13 +294,36 @@ test.describe("Ticket confirmation", () => {
     await expect(pinnedHistory).toHaveCount(1);
     await expect(pinnedHistory.locator("dt")).toHaveText("What was the fix");
     await expect(pinnedHistory.locator("dd").first()).toHaveText(workNote);
-    const rejectBtn = page.getByRole("button", { name: /No, I still need help/i });
+    const rejectBtn = page
+      .locator(".resolution-confirmation")
+      .getByRole("button", { name: /No, I still need help/i });
     await expect(rejectBtn).toBeVisible();
+
+    // Issue #541: "No, I still need help" asks for an OPTIONAL reason in a
+    // dialog first; the ticket reopens only on confirm.
+    await rejectBtn.click();
+    const rejectDialog = page.locator("#ticket-reject-dialog");
+    await expect(rejectDialog).toBeVisible();
+    await expect(rejectDialog.locator("h2")).toHaveText("Return to the team");
+    await expect(page.locator("#ticket-reject-dialog-copy")).toHaveText(
+      "The ticket goes back to Alice Admin.",
+    );
+    await expect(page.locator("#ticket-reject-dialog-copy strong")).toHaveText("Alice Admin");
+    await expect(page.locator('label[for="reject-reason"]')).toHaveText("Reason (optional)");
+    await expect(page.locator('label[for="reject-reason"] .dialog-optional')).toHaveText(
+      "(optional)",
+    );
+    const reason = page.locator("#reject-reason");
+    await expect(reason).toBeFocused();
+    await expect(reason).not.toHaveAttribute("required", /.*/);
+    await expect(page.locator(".badge.resolved").first()).toBeVisible();
+    const rejectReason = "Accounting still cannot invoice since 16:00.";
+    await reason.fill(rejectReason);
 
     const resp = await assertHtmxSwap(
       page,
       async () => {
-        await rejectBtn.click();
+        await rejectDialog.getByRole("button", { name: /No, I still need help/i }).click();
       },
       {
         endpoint: `/tickets/${id}/confirmation`,
@@ -308,6 +333,14 @@ test.describe("Ticket confirmation", () => {
       },
     );
     expect(resp.status()).toBe(200);
+    // Activity: a red card whose head names the requester with their You pill
+    // and whose body is their words (issue #541).
+    const rejection = page.locator("#timeline .timeline-act", {
+      hasText: "rejected the resolution",
+    });
+    await expect(rejection.locator(".narrative")).toHaveText("Hugo You rejected the resolution");
+    await expect(rejection.locator(".timeline-body")).toHaveText(rejectReason);
+    await expectActionCard(rejection, "red");
 
     // State `in_progress`; panel gone; the detached ticket keeps no run card.
     await expect(page.getByText("In Progress").first()).toBeVisible({ timeout: 10_000 });
@@ -341,6 +374,100 @@ test.describe("Ticket confirmation", () => {
     await page.reload();
     await expect(page.getByText("In Progress").first()).toBeVisible();
     await assertReopenedHistory();
+  });
+
+  test("the last step completes and resolves with a closing note the requester reads", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+    const suffix = Date.now().toString(36).slice(2, 8);
+    const requesterEmail = `dani-${suffix}@tkt.test`;
+    const requesterPassword = "Secret123!42";
+    await createUserAsAdmin(page, {
+      name: "Dani Usuario",
+      email: requesterEmail,
+      password: requesterPassword,
+    });
+    // A workflow whose one person step belongs to the assignee and which ends
+    // by resolving the ticket.
+    const category = "Resolving workflow " + suffix;
+    const categoryID = await createCategoryViaUi(page, category);
+    await openWorkflowBuilder(page, categoryID);
+    const step = await addWorkflowStep(page, "form");
+    await setStepActor(step, "assignee");
+    await setStepInstructions(step, "Handle the ticket");
+    await setOnFinish(page, "resolve");
+    await saveWorkflow(page);
+    await logout(page);
+
+    await loginAs(page, requesterEmail, requesterPassword);
+    const id = await createTicketViaUi(page, {
+      title: "Production server down " + suffix,
+      description: "nobody can invoice",
+      category,
+      priority: "high",
+    });
+    await logout(page);
+    await loginAsSeeded(page);
+    await page.goto(base() + `/tickets/${id}`);
+    await assertHtmxSwap(page, () => applyAssignee(page, "Alice Admin"), {
+      endpoint: `/tickets/${id}/assign`,
+      method: "POST",
+      expectedStatus: 200,
+      hxTarget: "#ticket-detail",
+    });
+
+    // The step that resolves says so, and asks for an optional closing note
+    // before anything is posted.
+    const pending = page.locator("#workflow-pending");
+    const complete = pending.locator(".workflow-pending-complete");
+    await expect(complete).toHaveText("Complete and resolve");
+    await complete.click();
+    const dialog = page.locator("#workflow-resolve-dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("h2")).toHaveText("Complete and resolve");
+    await expect(page.locator("#workflow-resolve-dialog-copy")).toHaveText(
+      "This resolves the ticket; Dani Usuario will read the note and confirm the result.",
+    );
+    await expect(page.locator('label[for="closing-note"]')).toHaveText("Closing note (optional)");
+    await expect(page.locator("#closing-note")).toBeFocused();
+    // Cancel leaves the step pending and the ticket unresolved.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".detail-state .badge")).toHaveText("New");
+
+    const note = "Restarted the ERP service; invoicing works again.";
+    await complete.click();
+    await page.locator("#closing-note").fill(note);
+    await assertHtmxSwap(
+      page,
+      () => dialog.getByRole("button", { name: "Complete and resolve" }).click(),
+      {
+        endpoint: `/tickets/${id}/workflow/steps/1/complete`,
+        method: "POST",
+        expectedStatus: 200,
+        hxTarget: "#ticket-detail",
+      },
+    );
+    await expect(page.locator(".detail-state .badge")).toHaveText("Resolved");
+    const closing = page.locator("#timeline .timeline-comment", { hasText: note });
+    await expect(closing.locator(".narrative")).toContainText("resolved the ticket");
+    await expect(closing.locator(".timeline-body")).toHaveText(note);
+    // The closing note is a green card (issue #541).
+    await expectActionCard(closing, "green");
+    // One entry for the resolution: no automatic line beside the note.
+    await expect(page.locator("#timeline")).not.toContainText("moved the ticket to resolved");
+
+    // The note is public: the requester reads it before confirming.
+    await logout(page);
+    await loginAs(page, requesterEmail, requesterPassword);
+    await page.goto(base() + `/tickets/${id}`);
+    await expect(page.locator(".resolution-confirmation")).toBeVisible();
+    const seen = page.locator("#timeline .timeline-comment", { hasText: note });
+    await expect(seen.locator(".narrative")).toHaveText("Alice Admin resolved the ticket");
+    await expectActionCard(seen, "green");
   });
 
   test("requester-owned resolved ticket viewed by an agent hides the panel and blocks manual close", async ({

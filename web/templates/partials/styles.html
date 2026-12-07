@@ -201,6 +201,7 @@
   .notification-open:hover{background:var(--hover);border-color:var(--line-strong)}
   .notification-ident{display:block;font-size:13px;font-weight:500;color:var(--ink-strong)}
   .notification-what{display:block;margin-top:2px;font-size:14px;color:var(--ink)}
+  .notification-note{display:block;margin-top:2px;font-size:13px;line-height:1.5;color:var(--ink-soft);overflow-wrap:anywhere}
   .notification-meta{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
   .notification-unread{border-radius:6px;background:var(--gray-soft);color:var(--ink);padding:1px 6px;font-size:12px;font-weight:500}
   .notifications-page{max-width:850px}
@@ -385,13 +386,20 @@
   .title-save[hidden]{display:none}
   #ticket-detail dialog{width:min(520px,calc(100vw - 32px));border:0;border-radius:12px;padding:28px;background:var(--surface);color:var(--ink);box-shadow:var(--elevation-modal)}
   #ticket-detail dialog::backdrop{background:var(--scrim)}
-  #ticket-detail dialog h2{font-size:20px}
+  #ticket-detail dialog h2{margin:.83em 0;font-size:20px;color:var(--ink)}
   #ticket-detail dialog p{color:var(--muted);line-height:1.55}
   #ticket-detail dialog div{display:flex;justify-content:flex-end;gap:10px}
   #ticket-detail dialog .hold-dialog-field{display:flex;flex-direction:column;gap:6px;margin:16px 0 20px;font-size:13px;font-weight:600;color:var(--ink)}
   #ticket-detail dialog .hold-dialog-field textarea{width:100%;font-weight:400}
   #ticket-detail dialog .hold-dialog-error{color:var(--red);font-weight:600}
-  #ticket-detail dialog [data-title-discard]{border-color:var(--red);background:var(--red);color:var(--surface)}
+  #ticket-detail dialog [data-title-discard],#ticket-detail dialog [data-cancel-confirm]{border-color:var(--red);background:var(--red);color:var(--surface)}
+  #ticket-detail dialog p strong{color:var(--ink);font-weight:600}
+  #ticket-detail dialog .dialog-optional{color:var(--muted);font-weight:400}
+  #ticket-detail dialog .reassign-people{display:grid;gap:8px;margin:16px 0 0}
+  #ticket-detail dialog .reassign-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;justify-content:start;gap:12px}
+  #ticket-detail dialog .reassign-row dt{min-width:40px;color:var(--muted);font-size:13px}
+  #ticket-detail dialog .reassign-row dd{display:flex;align-items:center;gap:8px;min-width:0;margin:0;color:var(--ink);font-size:14px}
+  #ticket-detail dialog .reassign-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .ticket-description{white-space:pre-line;overflow-wrap:anywhere}
   .detail-header{flex-wrap:wrap}
   .detail-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
@@ -405,14 +413,6 @@
   .detail-actions{gap:8px}
   .detail-action{margin:0;display:flex}
   .detail-actions .btn.danger{color:var(--red);border-color:var(--red-soft)}
-  .detail-overflow{position:relative}
-  .detail-overflow > summary{list-style:none}
-  .detail-overflow > summary::-webkit-details-marker{display:none}
-  .detail-overflow-button{letter-spacing:1px;line-height:1}
-  .detail-overflow-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:50;display:grid;gap:2px;width:180px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--card);box-shadow:var(--elevation-raised)}
-  .detail-overflow-menu .btn{justify-content:flex-start;width:100%;border-color:transparent;background:transparent;height:32px}
-  .detail-overflow-menu .btn:hover{background:var(--hover)}
-  .detail-overflow:not([open]) .detail-overflow-menu{display:none}
   .detail-properties{border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:visible}
   .detail-properties-summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer;list-style:none}
   .detail-properties-summary::-webkit-details-marker{display:none}
@@ -596,6 +596,13 @@
   .timeline-comment.internal::before{background:color-mix(in srgb,var(--internal-comment-bg) 55%,var(--ink));border-color:color-mix(in srgb,var(--internal-comment-bg) 55%,var(--ink))}
   .timeline-comment.mine .timeline-entry-head{background:var(--gray-soft)}
   .timeline-comment.mentioned .timeline-entry-head{background:var(--accent-soft)}
+  .timeline-act.act-red{--act:var(--red);--act-soft:var(--red-soft)}
+  .timeline-act.act-green{--act:var(--green);--act-soft:var(--green-soft)}
+  .timeline-act.act-amber{--act:var(--amber);--act-soft:var(--amber-soft)}
+  .timeline-act.act-accent{--act:var(--accent);--act-soft:var(--accent-soft)}
+  .timeline-comment.timeline-act{border-color:var(--act)}
+  .timeline-comment.timeline-act::before{background:var(--act);border-color:var(--act)}
+  .timeline-comment.timeline-act .timeline-entry-head{background:var(--act-soft);border-bottom-color:var(--act-soft)}
   .timeline-event.st-new::before{background:var(--accent);border-color:var(--accent)}
   .timeline-event.st-in_progress::before{background:var(--amber);border-color:var(--amber)}
   .timeline-event.st-resolved::before{background:var(--green);border-color:var(--green)}
@@ -618,7 +625,7 @@
   .timeline-mention{border-radius:4px;padding:0 4px;background:var(--accent-soft);color:var(--accent-ink);font-weight:500}
   .timeline-mention.me{background:var(--accent);color:var(--bg)}
   .timeline-comment .attachments{margin:0;padding:0 12px 10px}
-  .timeline-detail{margin-top:4px;color:var(--muted);font-size:12px}
+  .timeline-action .timeline-value{color:var(--ink);font-weight:600}
   .attachments{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}
   .attachments li{display:flex;gap:8px;align-items:baseline;min-width:0}
   .attachments .attachment-name{overflow-wrap:anywhere}
@@ -1067,9 +1074,10 @@
     .page-actions,.command-actions{width:100%;flex-wrap:wrap}
     .detail-actions{width:100%}
     .detail-actions .btn,.detail-actions .detail-action{flex:1 1 auto}
-    .detail-overflow{flex:0 0 auto}
     .listbox-popover{right:auto;left:0;width:min(260px,calc(100vw - 60px))}
     .cards > .conversation,.cards > .evidence{grid-column:1;grid-row:auto}
+    .timeline-comment .timeline-entry-head{align-items:flex-start}
+    .timeline-comment .timeline-action{display:block}
     .comment-tools{gap:8px}
     .comment-submit{flex:1 1 100%;justify-content:center}
     .save-feedback{bottom:72px;right:12px;left:12px;max-width:none;min-width:0}

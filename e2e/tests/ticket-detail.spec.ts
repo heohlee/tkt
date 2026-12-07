@@ -19,6 +19,7 @@ import {
   grantUserRole,
   loginAs,
   logout,
+  seededCredentials,
   setSLAEnabled,
 } from "./helpers/auth.js";
 import {
@@ -40,6 +41,7 @@ import {
   applyTransition,
   composer,
   currentAssignee,
+  expectActionCard,
   currentPriority,
   openPicker,
   picker,
@@ -50,6 +52,44 @@ import {
 } from "./helpers/ticket.js";
 
 /** The staff-only SLA panel of the ticket detail page. */
+// Issue #541: a reopen refused for its missing reason (whitespace passes the
+// browser's own required check) reopens the Reopen dialog as the modal with the
+// server's sentence inside it; Escape then closes it without a request. The
+// browser logs that deliberate 422 as a console error: when the journey
+// collects consoleErrors for its baseline, exactly that one entry is removed.
+async function expectReopenRefusedInDialog(
+  page: Page,
+  id: string | number,
+  consoleErrors?: string[],
+) {
+  const deliberate = (text: string) => text.includes("status of 422");
+  const logged = consoleErrors ? consoleErrors.filter(deliberate).length : 0;
+  const opener = transitionAction(page, "in_progress");
+  await opener.click();
+  const dialog = page.locator("#ticket-transition-dialog");
+  await expect(dialog).toBeVisible();
+  await page.locator("#state-reason").fill("   ");
+  await assertHtmxSwap(page, () => dialog.locator('button[type="submit"]').click(), {
+    endpoint: `/tickets/${id}/transition`,
+    method: "POST",
+    expectedStatus: 422,
+    hxTarget: "#ticket-detail",
+  });
+  const refused = page.locator("#ticket-transition-dialog");
+  await expect(refused).toBeVisible();
+  await expect.poll(() => refused.evaluate((el) => el.matches(":modal"))).toBe(true);
+  await expect(page.locator("#state-reason")).toBeFocused();
+  await expect(refused.locator(".hold-dialog-error")).toHaveText(
+    "A reason is required to reopen the ticket.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(refused).toBeHidden();
+  if (consoleErrors) {
+    await expect.poll(() => consoleErrors.filter(deliberate).length).toBe(logged + 1);
+    consoleErrors.splice(consoleErrors.findIndex(deliberate), 1);
+  }
+}
+
 function slaPanel(page: Page) {
   return page
     .locator("#ticket-detail .prop-section")
@@ -597,12 +637,47 @@ test.describe("Ticket detail", () => {
       priority: "high",
     });
     await page.goto(base() + `/tickets/${cancelId}`);
-    await expect(transitionAction(page, "cancelled")).toBeVisible();
+    // Issue #541: the header button says what it does, keeps the outlined red
+    // style, and asks for confirmation with a reason before anything is posted.
+    const cancelButton = transitionAction(page, "cancelled");
+    await expect(cancelButton).toHaveText("Cancel ticket");
+    await expect(cancelButton).toHaveClass(/\bdanger\b/);
+    const cancelDialog = page.locator("#ticket-cancel-dialog");
+    const cancelPosts: string[] = [];
+    const recordCancelPost = (request: Request) => {
+      if (request.method() === "POST" && request.url().endsWith(`/tickets/${cancelId}/transition`))
+        cancelPosts.push(request.url());
+    };
+    page.on("request", recordCancelPost);
+    await cancelButton.click();
+    await expect(cancelDialog).toBeVisible();
+    await expect(cancelDialog.locator("h2")).toHaveText("Cancel ticket");
+    await expect(page.locator("#ticket-cancel-dialog-copy")).toHaveText(
+      "The ticket closes unsolved and Alice Admin will see the reason.",
+    );
+    await expect(page.locator('label[for="cancel-reason"]')).toHaveText("Reason");
+    await expect(page.locator("#cancel-reason")).toBeFocused();
+    await expect(page.locator("#cancel-reason")).toHaveAttribute("required", "");
+    // The confirm button is the solid destructive one; the way out is "Keep
+    // ticket", so the dialog never shows two "Cancel" buttons.
+    const confirmCancel = cancelDialog.locator("button[data-cancel-confirm]");
+    await expect(confirmCancel).toHaveText("Cancel ticket");
+    const confirmFill = await confirmCancel.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const outlinedFill = await cancelButton.evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(confirmFill, "the confirm button is filled, the header one outlined").not.toBe(
+      outlinedFill,
+    );
+    await cancelDialog.getByRole("button", { name: "Keep ticket" }).click();
+    await expect(cancelDialog).toBeHidden();
+    await expect(cancelButton).toBeFocused();
+    page.removeListener("request", recordCancelPost);
+    expect(cancelPosts, "opening and dismissing the dialog posts nothing").toEqual([]);
+    const cancelReason = "Duplicate of the ERP outage ticket.";
     {
       const resp = await assertHtmxSwap(
         page,
         async () => {
-          await applyTransition(page, "cancelled");
+          await applyTransition(page, "cancelled", cancelReason);
         },
         {
           endpoint: `/tickets/${cancelId}/transition`,
@@ -617,6 +692,20 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${cancelId}`);
     await expect(page.getByText("Cancelled").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.getByLabel(/comment body/i)).toHaveCount(0);
+    // Activity: a red card — the agent's name, their You pill and the action
+    // in its head, the typed reason as its body (issue #541).
+    const cancelledEntry = page.locator("#timeline .timeline-act", {
+      hasText: "cancelled the ticket",
+    });
+    await expect(cancelledEntry.locator(".narrative")).toHaveText(
+      `${seededCredentials.name} You cancelled the ticket`,
+    );
+    await expect(cancelledEntry.locator(".timeline-body")).toHaveText(cancelReason);
+    await expectActionCard(cancelledEntry, "red");
+    // A cancelled ticket offers Reopen through the existing reason dialog.
+    await expect(transitionAction(page, "in_progress")).toHaveText("Reopen");
+    await expectReopenRefusedInDialog(page, cancelId, obs.consoleErrors);
+    await expect(page.locator(".detail-state .badge")).toHaveText("Cancelled");
     // Read-only tickets still offer the same per-user order control, without
     // accidentally reintroducing a composer in either direction.
     for (const order of ["oldest", "newest"]) {
@@ -632,6 +721,20 @@ test.describe("Ticket detail", () => {
       await expect(page.getByLabel(/comment body/i)).toHaveCount(0);
       await expect(page.locator(".detail-state .badge")).toHaveText("Cancelled");
     }
+    await assertHtmxSwap(
+      page,
+      async () => {
+        await applyTransition(page, "in_progress", "Not a duplicate after all.");
+      },
+      {
+        endpoint: `/tickets/${cancelId}/transition`,
+        method: "POST",
+        expectedStatus: 200,
+        hxTarget: "#ticket-detail",
+      },
+    );
+    await expect(page.locator(".detail-state .badge")).toHaveText("In Progress");
+    await expect(transitionAction(page, "cancelled")).toHaveText("Cancel ticket");
 
     await assertCanonicalScreen(page, {
       viewport: 1280,
@@ -704,13 +807,20 @@ test.describe("Ticket detail", () => {
     await expect(dialog).toBeHidden();
     await reasonOpener.click();
     await expect(dialog).toBeVisible();
-    const reason = page.locator("#state-reason");
+    await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Reopen ticket");
+    await expect(dialog.locator("#ticket-transition-dialog-copy")).toHaveText(
+      "Everyone who can open the ticket will see the reason in Activity.",
+    );
+    const reason = dialog.getByLabel("Reason", { exact: true });
     await expect(reason).toBeFocused();
+    await expect(reason).not.toHaveAttribute("placeholder");
     await expect(reason).toHaveAttribute("required", "");
     // Escape closes it and hands the focus back, without a request.
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
     await expect(reasonOpener).toBeFocused();
+    await expectReopenRefusedInDialog(page, id);
+    await expect(page.getByText("Closed").first()).toBeVisible();
 
     // The reopen swap changes the header by design: a closed ticket renders an
     // h1, an editable in_progress ticket renders the title form. That is the
@@ -920,6 +1030,238 @@ test.describe("Ticket detail", () => {
     await expect(page.getByLabel("Internal comment")).toBeChecked();
     // Applying a property is not posting the comment: nothing was stored.
     await expect(page.locator("#timeline")).not.toContainText(draft);
+  });
+
+  test("picking another assignee asks for a reason and Activity shows it on an accent card", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const obs = collectObservability(page);
+    await loginAsSeeded(page);
+    const suffix = Date.now().toString(36).slice(2, 8);
+    const longName = `Eva Agente Con Un Nombre Bastante Largo Para Probar ${suffix}`;
+    await createUserAsAdmin(page, {
+      name: longName,
+      email: `eva-${suffix}@tkt.test`,
+      password: "Secret123!42",
+    });
+    await grantUserRole(page, longName, "agent");
+    const id = await createTicketViaUi(page, {
+      title: "Reassign probe " + suffix,
+      description: "reassignment asks why",
+      category: "General",
+      priority: "high",
+    });
+    await page.goto(base() + `/tickets/${id}`);
+    const assignPath = `/tickets/${id}/assign`;
+
+    // Assigning a ticket that has no assignee keeps saving directly.
+    await assertHtmxSwap(page, () => applyAssignee(page, "Alice Admin"), {
+      endpoint: assignPath,
+      method: "POST",
+      expectedStatus: 200,
+      hxTarget: "#ticket-detail",
+    });
+    await expect(pickerButton(page, "assign-user")).toContainText("Alice Admin");
+
+    // Choosing another person does not save: it opens "Reassign ticket" with
+    // From / To rows and a required reason, and posts nothing.
+    const assignPosts: string[] = [];
+    const recordAssignPost = (request: Request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === assignPath)
+        assignPosts.push(request.url());
+    };
+    page.on("request", recordAssignPost);
+    await applyAssignee(page, longName);
+    const dialog = page.locator("#ticket-reassign-dialog");
+    await expect(dialog).toBeVisible();
+    page.removeListener("request", recordAssignPost);
+    expect(assignPosts, "picking another person must not post yet").toEqual([]);
+    await expect(dialog.locator("h2")).toHaveText("Reassign ticket");
+    await expect(page.locator("#ticket-reassign-dialog-copy")).toHaveText(
+      "Everyone who can open the ticket will see the reason in Activity.",
+    );
+    const rows = dialog.locator(".reassign-row");
+    await expect(rows.nth(0).locator("dt")).toHaveText("From");
+    await expect(rows.nth(0).locator(".reassign-name")).toHaveText("Alice Admin");
+    await expect(rows.nth(1).locator("dt")).toHaveText("To");
+    const toName = rows.nth(1).locator(".reassign-name");
+    await expect(toName).toHaveText(longName);
+    await expect(rows.nth(1).locator(".person-mark")).toHaveText("E" + suffix[0].toUpperCase());
+    // A long name stays on one line and truncates with an ellipsis.
+    const truncation = await toName.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        ellipsis: style.textOverflow,
+        nowrap: style.whiteSpace,
+        clipped: el.scrollWidth > el.clientWidth,
+      };
+    });
+    expect(truncation).toEqual({ ellipsis: "ellipsis", nowrap: "nowrap", clipped: true });
+    const reason = page.locator("#reassign-reason");
+    await expect(reason).toBeFocused();
+    await expect(reason).toHaveAttribute("required", "");
+    await expect(page.locator('label[for="reassign-reason"]')).toHaveText("Reason");
+
+    // Escape behaves like Cancel: the dialog closes without a request and the
+    // focus returns to the assignee picker that opened it, never the body.
+    page.on("request", recordAssignPost);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("#assign-user")).toBeFocused();
+    page.removeListener("request", recordAssignPost);
+    expect(assignPosts, "Escape must not post").toEqual([]);
+    await expect(pickerButton(page, "assign-user")).toContainText("Alice Admin");
+    await applyAssignee(page, longName);
+    await expect(dialog).toBeVisible();
+    await expect(reason).toBeFocused();
+
+    // A server refusal is shown inside the dialog with the server's message,
+    // read as a sentence.
+    await reason.fill("   ");
+    await assertHtmxSwap(page, () => dialog.getByRole("button", { name: "Reassign" }).click(), {
+      endpoint: assignPath,
+      method: "POST",
+      expectedStatus: 422,
+      hxTarget: "#ticket-detail",
+    });
+    const refused = page.locator("#ticket-reassign-dialog");
+    await expect(refused).toBeVisible();
+    // The refusal reopens it as the modal, not as an inline open dialog.
+    await expect.poll(() => refused.evaluate((el) => el.matches(":modal"))).toBe(true);
+    await expect(page.locator("#reassign-reason")).toBeFocused();
+    await expect(refused.locator(".hold-dialog-error")).toHaveText(
+      "A reason is required to reassign the ticket.",
+    );
+    await expect(refused.locator(".reassign-row").nth(1).locator(".reassign-name")).toHaveText(
+      longName,
+    );
+    await expect(pickerButton(page, "assign-user")).toContainText("Alice Admin");
+
+    const why = "Eva covers HR onboarding this week.";
+    await page.locator("#reassign-reason").fill(why);
+    await assertHtmxSwap(page, () => refused.getByRole("button", { name: "Reassign" }).click(), {
+      endpoint: assignPath,
+      method: "POST",
+      expectedStatus: 200,
+      hxTarget: "#ticket-detail",
+    });
+    await expect(page.locator("#ticket-reassign-dialog")).toBeHidden();
+    await expect(pickerButton(page, "assign-user")).toContainText(longName);
+    const entry = page.locator("#timeline .timeline-act", { hasText: "reassigned the ticket" });
+    await expect(entry.locator(".narrative")).toHaveText(
+      `${seededCredentials.name} You reassigned the ticket to ${longName}`,
+    );
+    await expect(entry.locator(".timeline-value")).toHaveText(longName);
+    await expect(entry.locator(".timeline-body")).toHaveText(why);
+    // An accent card (issue #541): the typed text is the body, in the body's
+    // ink, set apart from the muted sentence in the tinted head.
+    await expectActionCard(entry, "accent");
+    const colors = await entry.evaluate((el) => ({
+      sentence: getComputedStyle(el.querySelector(".timeline-action") as Element).color,
+      body: getComputedStyle(el.querySelector(".timeline-body") as Element).color,
+    }));
+    expect(colors.body).not.toBe(colors.sentence);
+    // At 390px the action phrase drops to its own line under the name while
+    // the time stays top right.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const narrow = await entry.evaluate((el) => {
+      const rect = (selector: string) =>
+        (el.querySelector(selector) as Element).getBoundingClientRect();
+      return {
+        actorBottom: rect(".timeline-actor").bottom,
+        actionTop: rect(".timeline-action").top,
+        whenTop: rect(".when").top,
+        headTop: rect(".timeline-entry-head").top,
+        whenRight: rect(".when").right,
+        headRight: rect(".timeline-entry-head").right,
+      };
+    });
+    expect(
+      narrow.actionTop,
+      "the action phrase sits under the name at 390px",
+    ).toBeGreaterThanOrEqual(narrow.actorBottom - 1);
+    expect(narrow.whenTop - narrow.headTop, "the time stays at the top of the head").toBeLessThan(
+      12,
+    );
+    expect(narrow.headRight - narrow.whenRight, "the time stays at the right").toBeLessThan(16);
+    // The card itself fits the phone: no overflow inside it and no part of it
+    // past the viewport (the page-wide check is left to the canonical screens,
+    // because this journey's deliberately long name also sits in the picker).
+    const fit = await entry.evaluate((el) => ({
+      scroll: el.scrollWidth,
+      client: el.clientWidth,
+      right: el.getBoundingClientRect().right,
+    }));
+    expect(fit.scroll, "the card's content fits its box at 390px").toBeLessThanOrEqual(fit.client);
+    expect(fit.right, "the card stays inside the 390px viewport").toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // The deliberate 422 above is a logged console error; only the swap
+    // itself is checked here, so the baseline ignores that one response.
+    expect(obs.pageErrors).toEqual([]);
+  });
+
+  test("an agent who reassigns their own ticket lands on their list without a toast", async ({
+    page,
+  }) => {
+    // Issue #541: the reassignment takes the ticket out of the agent's reach.
+    // It is committed, so the agent is never told it failed: htmx follows the
+    // server's HX-Redirect to /tickets, with no toast (reserved for saving
+    // configuration) and no error banner.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const obs = collectObservability(page);
+    await loginAsSeeded(page);
+    const suffix = Date.now().toString(36).slice(2, 8);
+    const brunoName = `Bruno Agente ${suffix}`;
+    const brunoEmail = `bruno-${suffix}@tkt.test`;
+    const password = "Secret123!42";
+    const evaName = `Eva Agente ${suffix}`;
+    await createUserAsAdmin(page, { name: brunoName, email: brunoEmail, password });
+    await grantUserRole(page, brunoName, "agent");
+    await createUserAsAdmin(page, { name: evaName, email: `eva2-${suffix}@tkt.test`, password });
+    await grantUserRole(page, evaName, "agent");
+    const id = await createTicketViaUi(page, {
+      title: "Handoff probe " + suffix,
+      description: "an agent hands their ticket over",
+      category: "General",
+      priority: "medium",
+    });
+    await page.goto(base() + `/tickets/${id}`);
+    await pickAssignee(page, brunoName);
+    await expect(pickerButton(page, "assign-user")).toContainText(brunoName);
+    await logout(page);
+
+    await loginAs(page, brunoEmail, password);
+    await page.goto(base() + `/tickets/${id}`);
+    await applyAssignee(page, evaName);
+    const dialog = page.locator("#ticket-reassign-dialog");
+    await expect(dialog).toBeVisible();
+    await page.locator("#reassign-reason").fill("Eva covers HR onboarding this week.");
+    const answer = page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "POST" &&
+        new URL(resp.url()).pathname === `/tickets/${id}/assign`,
+    );
+    await dialog.getByRole("button", { name: "Reassign" }).click();
+    const response = await answer;
+    expect(response.request().headers()["hx-request"]).toBe("true");
+    expect(response.status()).toBe(200);
+    expect(response.headers()["hx-redirect"]).toBe("/tickets");
+
+    // A full navigation to the agent's list, not a swap or an error.
+    await expect(page).toHaveURL(new RegExp(`${base()}/tickets$`));
+    await expect(page.locator("#ticket-detail")).toHaveCount(0);
+    await expect(page.locator("#save-feedback")).toBeHidden();
+    await expect(page.locator(".error-banner, [role='alert']")).toHaveCount(0);
+    await expect(page.getByText("Unable to save changes. Please try again.")).toHaveCount(0);
+    expect(obs.pageErrors).toEqual([]);
+
+    // The change is saved: the administrator reads Eva as the assignee.
+    await logout(page);
+    await loginAsSeeded(page);
+    await page.goto(base() + `/tickets/${id}`);
+    await expect(pickerButton(page, "assign-user")).toContainText(evaName);
   });
 
   test("an internal draft keeps its visibility across an assignee apply", async ({ page }) => {

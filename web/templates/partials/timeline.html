@@ -11,6 +11,13 @@
   that draws ONE small typed dot per entry. A comment is its own card (S2) — head
   over body, never grouped — and a change stays a single line (S3). Nothing on the
   rail is a person mark or a glyph: the dot's fill is the entry's type.
+
+  An entry that carries text a person typed (issue #541: a cancel, reopen,
+  reassignment or hold reason, a rejected resolution's reason, the closing note)
+  is drawn as a comment-shaped card whose border, head tint and dot take the
+  colour of its activity (timeline-act act-<tone>, the tone whitelisted by the
+  view model), with the actor's name and the reader's "You" pill in its head and
+  the typed text as its body. The same action without text stays one line.
   Completed forms also keep their header and semantic answers inside one card.
 
   The feed is viewer-relative (S4): your own comment carries a "You" chip and a
@@ -27,27 +34,33 @@
 {{define "timeline_entries"}}
 {{range .TimelineItems}}
 {{if .IsComment}}
-  <article class="timeline-entry timeline-comment{{if eq .Comment.Visibility "internal"}} internal{{end}}{{if $.IsOwnComment .Comment}} mine{{end}}{{if $.CommentMentionsViewer .Comment}} mentioned{{end}}">
+  <article class="timeline-entry timeline-comment{{if eq .Comment.Visibility "internal"}} internal{{end}}{{if $.IsOwnComment .Comment}} mine{{end}}{{if $.CommentMentionsViewer .Comment}} mentioned{{end}}{{with .ActionTone}} timeline-act act-{{.}}{{end}}">
     <div class="timeline-entry-head">
-      <div class="narrative"><strong class="timeline-actor">{{.Comment.Author}}</strong>{{if $.IsOwnComment .Comment}} <span class="timeline-you">{{t "tickets.timeline.you"}}</span>{{end}} <span class="timeline-action">{{if eq .Comment.Visibility "internal"}}{{tFor "tickets.timeline.added_internal" ($.IsOwnComment .Comment)}}{{else}}{{tFor "tickets.timeline.added_public" ($.IsOwnComment .Comment)}}{{end}}</span>{{if $.CommentMentionsViewer .Comment}} <span class="timeline-mentions-you">{{t "tickets.timeline.mentions_you"}}</span>{{end}}</div>
+      <div class="narrative"><strong class="timeline-actor">{{.Comment.Author}}</strong>{{if $.IsOwnComment .Comment}} <span class="timeline-you">{{t "tickets.timeline.you"}}</span>{{end}} <span class="timeline-action">{{if eq .Comment.Visibility "internal"}}{{tFor "tickets.timeline.added_internal" ($.IsOwnComment .Comment)}}{{else if .Comment.ClosingNote}}{{tFor "tickets.timeline.resolved_with_note" ($.IsOwnComment .Comment)}}{{else}}{{tFor "tickets.timeline.added_public" ($.IsOwnComment .Comment)}}{{end}}</span>{{if $.CommentMentionsViewer .Comment}} <span class="timeline-mentions-you">{{t "tickets.timeline.mentions_you"}}</span>{{end}}</div>
       <div class="when"><time datetime="{{formatDatetime .Comment.CreatedAt}}" title="{{formatTime .Comment.CreatedAt}}">{{relativeTime .Comment.CreatedAt $.Now}}</time></div>
     </div>
     <div class="timeline-body">{{range $.CommentBodySpans .Comment}}{{if .Mention}}<span class="timeline-mention{{if eq .Name $.CurrentUser.Name}} me{{end}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}</div>
 {{if .Attachments}}    <ul class="attachments" aria-label="{{t "tickets.detail.attachments"}}">{{range .Attachments}}<li><a class="attachment-name" href="/attachments/{{.ID}}">{{.FileName}}</a> <span class="attachment-size">{{fileSize .Size}}</span></li>{{end}}</ul>
 {{end}}  </article>
+{{else if .ActionText}}
+  <article class="timeline-entry timeline-comment timeline-act act-{{.ActionTone}}">
+    <div class="timeline-entry-head">
+      <div class="narrative">{{if and .ActorLabel (not (automaticActor .Event.Actor))}}<strong class="timeline-actor">{{.ActorLabel}}</strong>{{if $.IsOwnEvent .Event}} <span class="timeline-you">{{t "tickets.timeline.you"}}</span>{{end}} {{end}}<span class="timeline-action">{{if .EmphasizeArgs}}{{msgForStrong .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}}</span></div>
+      <div class="when"><time datetime="{{formatDatetime .Event.CreatedAt}}" title="{{formatTime .Event.CreatedAt}}">{{relativeTime .Event.CreatedAt $.Now}}</time></div>
+    </div>
+    <div class="timeline-body">{{.ActionText}}</div>
+  </article>
 {{else}}
   <article class="timeline-entry timeline-event{{if .StepFields}} timeline-form{{end}}{{if .IsWorkflowAssignment}}{{else if .StateClass}} st-{{.StateClass}}{{end}}"{{with $.EventDotClass .}} data-dot="{{.}}"{{end}}>
     <div class="timeline-entry-head">
-      <div class="narrative">{{if and .ActorLabel (not (automaticActor .Event.Actor))}}<strong class="timeline-actor">{{if $.IsOwnEvent .Event}}{{t "tickets.timeline.you"}}{{else}}{{.ActorLabel}}{{end}}</strong> {{end}}{{if .IsWorkflowAssignment}}<span class="timeline-action">{{if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}} <strong>{{if .AssignmentPersonMsg.Key}}{{msg .AssignmentPersonMsg}}{{else}}{{.AssignmentPerson}}{{end}}</strong> {{t "tickets.timeline.at"}} <strong>{{if .AssignmentDeskMsg.Key}}{{msg .AssignmentDeskMsg}}{{else}}{{.AssignmentDesk}}{{end}}</strong></span>{{else}}<span class="timeline-action">{{if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}}</span>{{end}}</div>
+      <div class="narrative">{{if and .ActorLabel (not (automaticActor .Event.Actor))}}<strong class="timeline-actor">{{if $.IsOwnEvent .Event}}{{t "tickets.timeline.you"}}{{else}}{{.ActorLabel}}{{end}}</strong> {{end}}{{if .IsWorkflowAssignment}}<span class="timeline-action">{{if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}} <strong>{{if .AssignmentPersonMsg.Key}}{{msg .AssignmentPersonMsg}}{{else}}{{.AssignmentPerson}}{{end}}</strong> {{t "tickets.timeline.at"}} <strong>{{if .AssignmentDeskMsg.Key}}{{msg .AssignmentDeskMsg}}{{else}}{{.AssignmentDesk}}{{end}}</strong></span>{{else}}<span class="timeline-action">{{if .EmphasizeArgs}}{{msgForStrong .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .NarrativeMsg.Key}}{{msgFor .NarrativeMsg ($.IsOwnEvent .Event)}}{{else if .Narrative}}{{.Narrative}}{{else}}{{.Summary}}{{end}}</span>{{end}}</div>
       <div class="when"><time datetime="{{formatDatetime .Event.CreatedAt}}" title="{{formatTime .Event.CreatedAt}}">{{relativeTime .Event.CreatedAt $.Now}}</time></div>
     </div>
 {{if .StepFields}}    <dl class="workflow-responses">
 {{range .StepFields}}      <dt>{{.Label}}</dt>
       <dd>{{if eq .Kind "checkbox"}}{{if eq .Value "true"}}<span class="workflow-bool workflow-bool-true" role="img" aria-label="{{t "common.yes"}}">✓</span>{{else}}<span class="workflow-bool workflow-bool-false" role="img" aria-label="{{t "common.no"}}">×</span>{{end}}{{else}}{{.Value}}{{end}}</dd>
 {{end}}    </dl>
-{{end}}{{if not .SuppressDetail}}{{if .Event.Reason}}    <div class="timeline-detail">{{t "tickets.timeline.reason"}} {{.Event.Reason}}</div>
-{{else if .Event.Note}}    <div class="timeline-detail">{{t "tickets.timeline.reason"}} {{.Event.Note}}</div>
-{{end}}{{end}}  </article>
+{{end}}  </article>
 {{end}}
 {{else}}
   <p class="empty">{{t "tickets.timeline.empty"}}</p>

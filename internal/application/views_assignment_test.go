@@ -28,10 +28,13 @@ type assignmentFixture struct {
 	users   *fakeUserStore
 	desks   *fakeDeskStore
 	audits  *fakeAuditStore
-	ticket  domain.Ticket
-	user    domain.User
-	desk    domain.Desk
-	clock   *fakeClock
+	// comments lets a case add the closing note a resolving completion writes
+	// (issue #541).
+	comments *fakeCommentStore
+	ticket   domain.Ticket
+	user     domain.User
+	desk     domain.Desk
+	clock    *fakeClock
 }
 
 func seedAssignmentFixture(t *testing.T) assignmentFixture {
@@ -45,18 +48,21 @@ func seedAssignmentFixture(t *testing.T) assignmentFixture {
 	desks := newFakeDeskStore()
 
 	user := users.seed("Beto", "beto@example.com", true)
+	// The requester tells a rejected resolution from an agent reopen (issue
+	// #541); seeded after Beto so his id stays the one every case expects.
+	requester := users.seed("Rita", "rita@example.com", true)
 	cat := categories.seed("Bugs")
 	desk := &domain.Desk{Name: "Network"}
 	if err := desks.Create(context.Background(), desk); err != nil {
 		t.Fatalf("seed desk: %v", err)
 	}
 	ticket := tickets.seed(domain.Ticket{
-		Title: "Seeded", CategoryID: cat.ID, Priority: domain.PriorityLow,
+		Title: "Seeded", CategoryID: cat.ID, Priority: domain.PriorityLow, RequesterUserID: &requester.ID,
 		State: domain.StateInProgress, CreatedAt: clock.now, UpdatedAt: clock.now,
 	})
 	return assignmentFixture{
 		builder: application.NewViewBuilder(tickets, users, categories, comments, audits, desks),
-		users:   users, desks: desks, audits: audits,
+		users:   users, desks: desks, audits: audits, comments: comments,
 		ticket: ticket, user: user, desk: *desk, clock: clock,
 	}
 }

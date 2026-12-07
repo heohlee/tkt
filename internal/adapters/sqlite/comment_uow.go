@@ -121,10 +121,10 @@ func insertCommentTx(ctx context.Context, tx commentInserter, c *domain.Comment)
 		role := string(c.AuthorRole)
 		authorRole = &role
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO comments (ticket_id, author, body, visibility, created_at, author_user_id, author_role)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	res, err := tx.ExecContext(ctx, `INSERT INTO comments (ticket_id, author, body, visibility, created_at, author_user_id, author_role, closing_note)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.TicketID, c.Author, c.Body, string(vis), formatTime(c.CreatedAt),
-		nullableInt64(c.AuthorUserID), nullableString(authorRole))
+		nullableInt64(c.AuthorUserID), nullableString(authorRole), c.ClosingNote)
 	if err != nil {
 		return fmt.Errorf("sqlite: add comment: %w", err)
 	}
