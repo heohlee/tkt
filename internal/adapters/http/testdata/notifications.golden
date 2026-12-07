@@ -119,7 +119,7 @@
   <input type="hidden" name="ticket_id" value="8">
   <button class="notification-open" type="submit">
     <span class="notification-ident">TKT-11 · Invoice export misses August</span>
-    <span class="notification-what">State changed from New to In Progress</span>
+    <span class="notification-what">State changed from <strong class="timeline-value">New</strong> to <strong class="timeline-value">In Progress</strong></span>
     <span class="notification-meta">Marco Ruiz · <time datetime="2026-08-06T10:00:00Z">10:00 · 06 Aug</time> <span class="notification-unread">Unread</span></span>
   </button>
 </form></li>
@@ -156,7 +156,7 @@
   <input type="hidden" name="ticket_id" value="4">
   <button class="notification-open" type="submit">
     <span class="notification-ident">TKT-7 · Laptop battery swells</span>
-    <span class="notification-what">Priority changed from Medium to High</span>
+    <span class="notification-what">Priority changed from <strong class="timeline-value">Medium</strong> to <strong class="timeline-value">High</strong></span>
     <span class="notification-meta">Ana Torres · <time datetime="2026-08-05T10:00:00Z">10:00 · 05 Aug</time> <span class="notification-unread">Unread</span></span>
   </button>
 </form></li>

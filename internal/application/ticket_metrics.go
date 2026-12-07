@@ -42,8 +42,9 @@ type TicketMetricsRecord struct {
 	CategoryName string
 	// SLA is the commitment FROZEN onto the ticket at creation, nil when the
 	// ticket has no frozen row (legacy tickets, or tickets created while SLA
-	// was disabled). Milestones are the observed FIRST public staff response
-	// and FIRST resolution, each nil when it has not happened.
+	// was disabled). Milestones are the SLA milestones the ticket detail
+	// projects (SLAStore.Milestones): the first public staff response, the
+	// resolution that stands and the cancellation instant (issue #542).
 	SLA        *domain.TicketSLA
 	Milestones domain.SLAMilestones
 }

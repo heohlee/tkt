@@ -288,7 +288,6 @@ var readerVoiceKeys = []string{
 	"tickets.timeline.narrative.rejected_resolution",
 	"tickets.timeline.narrative.resumed",
 	"tickets.timeline.narrative.submitted_request",
-	"tickets.timeline.narrative.submitted_work",
 }
 
 // TestEveryCataloguedKeyIsReferencedAndEveryReferenceIsCatalogued is the

@@ -337,9 +337,15 @@ Body: string `state` (target state) and optional string `reason`.
 {"state":"in_progress","reason":"Investigating the network outage"}
 ```
 
-The same state machine as the UI applies. Cancelling, and reopening `closed` or `cancelled`
-to `in_progress`, require a nonblank reason. A requester-owned `resolved` ticket cannot be manually transitioned to
+The same state machine as the UI applies. Cancelling, and every reopen to `in_progress` (from
+`resolved`, `closed` or `cancelled`), require a nonblank reason. A requester-owned `resolved` ticket cannot be manually transitioned to
 `closed`: its requester must use `/confirm`.
+
+**Breaking change (issue #542):** a reopen from `resolved` used to accept a missing or blank
+`reason`; it is now refused with 422 `rejected` and nothing is written, like the reopen from
+`closed` or `cancelled`. Every reopen also detaches the ticket from its workflow, as `/reject`
+does: the response's `workflow` is null and the ticket continues manually. Machine values do
+not change: states, timeline `action`, `field`, `from` and `to` keep their identifiers.
 **Response:** 200, full ticket detail as above with the new state and timeline; no additional
 `tickets:read` scope required. User-role caller or forbidden closure: 403; out-of-scope ID:
 404; invalid transition or missing cancel or reopen reason: 422 `rejected`.

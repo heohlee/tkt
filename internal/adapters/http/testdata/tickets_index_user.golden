@@ -108,7 +108,7 @@
       <li class="req" data-href="/tickets/1">
         <span class="visually-hidden">Updated since your last visit</span><a class="req-title req-title-changed" href="/tickets/1">Login page down</a>
         <span class="req-meta">TKT-1 · Updated <time class="card-timestamp" tabindex="0" datetime="2026-08-06T10:00:00Z" aria-label="10:00 · 06-08-2026" data-full-date="10:00 · 06-08-2026" title="10:00 · 06-08-2026">10:00 · 06-08-2026</time></span>
-        <span class="req-side"><span class="badge new">Received</span></span>
+        <span class="req-side"><span class="badge new">New</span></span>
       </li>
     </ul>
   </section>

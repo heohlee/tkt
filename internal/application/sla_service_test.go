@@ -1016,7 +1016,7 @@ func TestSLAServiceForTicketsParityAndBatchReads(t *testing.T) {
 		},
 		milestones: map[int64]domain.SLAMilestones{
 			1: {FirstResponseAt: ptr(clock.now.Add(10 * time.Minute))}, // met
-			3: {FirstResolvedAt: ptr(clock.now.Add(2 * time.Hour))},    // met (7200s < 14400s)
+			3: {ResolvedAt: ptr(clock.now.Add(2 * time.Hour))},         // met (7200s < 14400s)
 		},
 	}
 	clock.Advance(14500 * time.Second) // past the resolve due: ticket 3's response state visible

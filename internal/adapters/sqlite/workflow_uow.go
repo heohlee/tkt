@@ -1599,10 +1599,13 @@ func createTicketWithRunTx(ctx context.Context, tx *sql.Tx, t *domain.Ticket, ve
 	return nil
 }
 
-// insertRunTx inserts the run at its initial cursor/status/timestamps.
+// insertRunTx inserts the run at its initial cursor/status/timestamps. The run
+// records the version its ticket is pinned to (migration 0051), read from the
+// ticket row this same transaction wrote, so the run's history survives the
+// reopen that detaches the ticket (issue #542).
 func insertRunTx(ctx context.Context, tx *sql.Tx, ticketID int64, cursor int, status string, started time.Time) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_workflow_runs (ticket_id, current_step_index, status, started_at, completed_at)
-		VALUES (?, ?, ?, ?, NULL)`, ticketID, cursor, status, formatTime(started)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ticket_workflow_runs (ticket_id, current_step_index, status, started_at, completed_at, workflow_version_id)
+		VALUES (?, ?, ?, ?, NULL, (SELECT workflow_version_id FROM tickets WHERE id = ?))`, ticketID, cursor, status, formatTime(started), ticketID); err != nil {
 		return fmt.Errorf("sqlite: insert run: %w", err)
 	}
 	return nil

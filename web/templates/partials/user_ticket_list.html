@@ -21,7 +21,7 @@
         {{if .Changed}}<span class="visually-hidden">{{t "tickets.list.changed"}}</span>{{end}}<a class="req-title{{if .Changed}} req-title-changed{{end}}" href="/tickets/{{.ID}}">{{.Title}}</a>
 {{if .Description}}        <p class="req-desc">{{.Description}}</p>
 {{end}}        <span class="req-meta">{{ticketNumber .Number}} · {{t "tickets.list.updated"}} <time class="card-timestamp" tabindex="0" datetime="{{formatDatetime .UpdatedAt}}" aria-label="{{formatTime .UpdatedAt}}" data-full-date="{{formatTime .UpdatedAt}}" title="{{formatTime .UpdatedAt}}">{{relativeTime .UpdatedAt $.Now}}</time></span>
-        <span class="req-side">{{template "state_badge" (requesterStateBadge .State)}}</span>
+        <span class="req-side">{{template "state_badge" .State}}</span>
       </li>
 {{end}}    </ul>{{else}}    <div class="req-empty"><p class="empty">{{if .HasActiveQuery}}{{t "tickets.list.user_no_match"}}{{else}}{{t "tickets.list.user_empty"}}{{end}}</p><a class="btn primary" href="/tickets/new">{{t "tickets.screen.new"}}</a></div>{{end}}{{template "pagination" .Open}}
   </section>
@@ -32,7 +32,7 @@
         {{if .Changed}}<span class="visually-hidden">{{t "tickets.list.changed"}}</span>{{end}}<a class="req-title{{if .Changed}} req-title-changed{{end}}" href="/tickets/{{.ID}}">{{.Title}}</a>
 {{if .Description}}        <p class="req-desc">{{.Description}}</p>
 {{end}}        <span class="req-meta">{{ticketNumber .Number}} · {{t "tickets.list.updated"}} <time class="card-timestamp" tabindex="0" datetime="{{formatDatetime .UpdatedAt}}" aria-label="{{formatTime .UpdatedAt}}" data-full-date="{{formatTime .UpdatedAt}}" title="{{formatTime .UpdatedAt}}">{{relativeTime .UpdatedAt $.Now}}</time></span>
-        <span class="req-side">{{template "state_badge" (requesterStateBadge .State)}}</span>
+        <span class="req-side">{{template "state_badge" .State}}</span>
       </li>
 {{end}}    </ul>{{template "pagination" .Closed}}
   </details>

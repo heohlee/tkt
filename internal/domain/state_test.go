@@ -101,7 +101,7 @@ func TestTransitionMatrix(t *testing.T) {
 		{from: domain.StateInProgress, to: domain.StateCancelled, allow: true, reason: "duplicate of TKT-1"},
 		// From resolved.
 		{from: domain.StateResolved, to: domain.StateNew},
-		{from: domain.StateResolved, to: domain.StateInProgress, allow: true, clearResolved: true}, // reopen, reason-free
+		{from: domain.StateResolved, to: domain.StateInProgress, allow: true, clearResolved: true, reason: "still failing"}, // reopen, reason required (issue #542)
 		{from: domain.StateResolved, to: domain.StateResolved},
 		{from: domain.StateResolved, to: domain.StateClosed, allow: true, setClosed: true},
 		{from: domain.StateResolved, to: domain.StateCancelled},
@@ -210,9 +210,8 @@ func TestTransitionMatrix(t *testing.T) {
 				t.Fatalf("closed_at must be %v, got %v", wantClosed, tt.ClosedAt)
 			}
 
-			// Reopen from closed or cancelled, and cancelling, must land the
-			// reason in the audit note; other transitions (including the
-			// reason-free reopen from resolved) have none.
+			// Every reopen and cancelling must land the reason in the audit
+			// note; the other transitions have none.
 			if tc.reason != "" {
 				if event.Note == nil || *event.Note != tc.reason {
 					t.Fatalf("%s -> %s must record the reason in the audit note, got %v", tc.from, tc.to, event.Note)
@@ -366,36 +365,66 @@ func TestReopenFromCancelledRequiresReason(t *testing.T) {
 	}
 }
 
-// TestReopenFromResolvedWithoutReason proves resolved -> in_progress is
-// reason-free (ticket-state-machine spec: reopen from resolved MUST NOT
-// require a reason), while reopen from closed still requires one.
-func TestReopenFromResolvedWithoutReason(t *testing.T) {
+// TestReopenFromResolvedRequiresReason pins issue #542: every reopen asks why,
+// the one from resolved included, so a blank reason is refused with the reopen
+// error and the ticket keeps its state, its stamps and gets no audit event; a
+// reason lands trimmed in the audit note and clears resolved_at.
+func TestReopenFromResolvedRequiresReason(t *testing.T) {
+	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
+	for _, reason := range []string{"", "   "} {
+		tt := newTicketInState(domain.StateResolved, now.Add(-time.Hour))
+		before := tt.UpdatedAt
+		event, err := tt.Transition(domain.StateInProgress, reason, now)
+		var rre *domain.ReopenReasonRequiredError
+		if !errors.As(err, &rre) {
+			t.Fatalf("reason %q: want *ReopenReasonRequiredError, got %T (%v)", reason, err, err)
+		}
+		if event != nil || tt.State != domain.StateResolved || tt.ResolvedAt == nil || !tt.UpdatedAt.Equal(before) {
+			t.Fatalf("reason %q: refused reopen changed the ticket: event=%v state=%s resolved_at=%v", reason, event, tt.State, tt.ResolvedAt)
+		}
+	}
+	tt := newTicketInState(domain.StateResolved, now)
+	event, err := tt.Transition(domain.StateInProgress, "  still failing  ", now)
+	if err != nil {
+		t.Fatalf("reopen from resolved with a reason must succeed, got %v", err)
+	}
+	if tt.State != domain.StateInProgress || tt.ResolvedAt != nil || tt.ClosedAt != nil {
+		t.Fatalf("reopen = state %s resolved_at %v closed_at %v", tt.State, tt.ResolvedAt, tt.ClosedAt)
+	}
+	if event.Note == nil || *event.Note != "still failing" {
+		t.Fatalf("reopen must record the trimmed reason, got %v", event.Note)
+	}
+}
+
+// TestRejectResolutionReasonIsOptional pins the requester's answer (issues
+// #541, #542): rejecting a resolution is the one reopen whose reason stays
+// optional, a typed reason lands trimmed in the audit note, and anything but a
+// resolved ticket is refused as an invalid transition with nothing changed.
+func TestRejectResolutionReasonIsOptional(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	tt := newTicketInState(domain.StateResolved, now)
-
-	event, err := tt.Transition(domain.StateInProgress, "", now)
-
+	event, err := tt.RejectResolution(" ", now)
 	if err != nil {
-		t.Fatalf("reopen from resolved without a reason must succeed, got %v", err)
+		t.Fatalf("a blank rejection must succeed, got %v", err)
 	}
-	if tt.State != domain.StateInProgress {
-		t.Fatalf("state must be in_progress, got %s", tt.State)
+	if tt.State != domain.StateInProgress || tt.ResolvedAt != nil || event.Note != nil {
+		t.Fatalf("blank rejection = state %s resolved_at %v note %v", tt.State, tt.ResolvedAt, event.Note)
 	}
-	if tt.ResolvedAt != nil || tt.ClosedAt != nil {
-		t.Fatalf("resolved_at must be cleared and closed_at untouched, got resolved_at=%v closed_at=%v", tt.ResolvedAt, tt.ClosedAt)
+	if *event.FromValue != string(domain.StateResolved) || *event.ToValue != string(domain.StateInProgress) || event.Action != domain.ActionTransition {
+		t.Fatalf("rejection event = %+v", event)
 	}
-	if !tt.UpdatedAt.Equal(now) {
-		t.Fatalf("updated_at must be refreshed to the transition time, got %v", tt.UpdatedAt)
+	tt = newTicketInState(domain.StateResolved, now)
+	event, err = tt.RejectResolution("  printer still jams ", now)
+	if err != nil || event.Note == nil || *event.Note != "printer still jams" {
+		t.Fatalf("rejection with a reason = %v, note %v", err, event)
 	}
-	if event == nil {
-		t.Fatal("allowed transition must return an audit event")
-	}
-	if event.FromValue == nil || *event.FromValue != string(domain.StateResolved) ||
-		event.ToValue == nil || *event.ToValue != string(domain.StateInProgress) {
-		t.Fatalf("audit from/to must be resolved -> in_progress, got %v -> %v", event.FromValue, event.ToValue)
-	}
-	if event.Note != nil {
-		t.Fatalf("reason-free reopen must not record an audit note, got %q", *event.Note)
+	for _, from := range []domain.State{domain.StateNew, domain.StateInProgress, domain.StateClosed, domain.StateCancelled} {
+		tt := newTicketInState(from, now)
+		event, err := tt.RejectResolution("why", now)
+		var ive *domain.InvalidTransitionError
+		if !errors.As(err, &ive) || event != nil || tt.State != from {
+			t.Fatalf("rejecting from %s = %v (%T), event %v, state %s", from, err, err, event, tt.State)
+		}
 	}
 }
 

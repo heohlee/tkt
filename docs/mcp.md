@@ -133,7 +133,7 @@ The API reference holds the full field rules and the response shapes.
 | `get_ticket` | `tickets:read` | `GET /api/v1/tickets/{id}` | `ticket_id` |
 | `create_ticket` | `tickets:write` | `POST /api/v1/tickets` | `category_id`, `title`, `priority`; optional `description` |
 | `complete_workflow_step` | `tickets:write` | `POST /api/v1/tickets/{id}/workflow/steps/{position}/complete` | `ticket_id`, `position`; optional `answers` |
-| `transition_ticket` | `tickets:write` | `POST /api/v1/tickets/{id}/transition` | `ticket_id`, `state`; optional `reason` |
+| `transition_ticket` | `tickets:write` | `POST /api/v1/tickets/{id}/transition` | `ticket_id`, `state`; `reason`, required to cancel and to reopen |
 | `add_comment` | `comments:write`, or `comments:internal` when `internal` is true | `POST /api/v1/tickets/{id}/comments` | `ticket_id`, `body`; optional `internal` (boolean) |
 | `confirm_resolution` | `tickets:write` | `POST /api/v1/tickets/{id}/confirm` | `ticket_id` |
 | `reject_resolution` | `tickets:write` | `POST /api/v1/tickets/{id}/reject` | `ticket_id` |
@@ -152,6 +152,9 @@ The API reference holds the full field rules and the response shapes.
   The ticket is read first: a ticket the caller cannot read answers `Not found` (404) before
   anything is written, while a caller who can read it but cannot take the step is refused
   with 403 before anything is written.
+- `transition_ticket` needs a `reason` to cancel a ticket and to reopen one from `resolved`,
+  `closed` or `cancelled` (issue #542: the reopen from `resolved` used to accept none); without
+  it the tool answers the API's 422 `rejected` and nothing is written.
 - `add_comment` sends `internal: true` as `visibility: "internal"`; otherwise the comment is public.
 - A successful tool returns the endpoint's JSON response, both as text and as structured content.
 

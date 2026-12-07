@@ -309,6 +309,24 @@ test.describe("Ticket on hold", () => {
       `the chip label must fit its box, got ${chipMetrics.scrollWidth}px in ${chipMetrics.clientWidth}px`,
     ).toBeLessThanOrEqual(chipMetrics.clientWidth + 1);
 
+    // Issue #542: while the ticket waits for its requester, the Steps panel
+    // says so in the neutral chip the On hold label uses and on the current
+    // step, instead of "Your turn" / "Waiting on you", and makes no call to act
+    // (no accent border).
+    const steps = page.locator("#workflow-pending");
+    const waitingChip = steps.locator(".workflow-checklist-head .chip");
+    await expect(waitingChip).toHaveText("Waiting for the requester");
+    await expect(
+      steps.locator(".workflow-checklist-step.is-current .workflow-checklist-meta"),
+    ).toHaveText("Waiting for the requester");
+    await expect(steps).not.toContainText("Your turn");
+    await expect(steps).not.toContainText("Waiting on you");
+    await expect(steps).toHaveClass(/workflow-pending-info/);
+    expect(
+      await waitingChip.evaluate((el) => getComputedStyle(el).borderTopLeftRadius),
+      "the wait is the 6px neutral chip, not the accent badge",
+    ).toBe("6px");
+
     // ---------- S2: only the resolution milestone pauses ----------
 
     const sla = slaSection(page);

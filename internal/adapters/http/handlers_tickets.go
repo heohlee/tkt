@@ -467,7 +467,10 @@ func (f filterState) query() application.TicketQuery {
 	}
 	switch f.View {
 	case viewUnassigned:
+		// Only open work can be taken (issue #542): a cancelled, resolved or
+		// closed ticket without an assignee is not unassigned work.
 		q.Unassigned = true
+		q.States = []domain.State{domain.StateNew, domain.StateInProgress}
 	case viewOnHold:
 		q.OnHold = true
 	case viewResolved:
@@ -618,7 +621,8 @@ type slaMilestoneView struct {
 	// ticks, a zero due instant (a legacy row with no frozen target) is not a
 	// countdown target either, and a PAUSED milestone holds a frozen remainder
 	// — ticking it would show a clock that is deliberately stopped (issue
-	// #352).
+	// #352). Nor does the stopped clock of a cancelled ticket, breached or not
+	// (issue #542).
 	Countdown bool
 	// Paused marks a pending milestone whose clock is stopped because the
 	// ticket waits for the requester (issue #352). The template renders the
@@ -665,10 +669,12 @@ func slaMilestoneViewFor(locale, label string, m domain.SLAMilestoneStatus) slaM
 		Label:     label,
 		State:     m.State,
 		DueAt:     m.DueAt,
-		Countdown: m.AchievedAt == nil && !m.DueAt.IsZero() && !m.Paused,
+		Countdown: m.AchievedAt == nil && !m.DueAt.IsZero() && !m.Paused && !m.Stopped,
 		Paused:    m.Paused,
 	}
-	if m.AchievedAt == nil {
+	// A stopped clock (a cancelled ticket, issue #542) has no time left to
+	// show: the state word says it all.
+	if m.AchievedAt == nil && m.State != domain.SLAStopped {
 		seconds := int(m.Remaining / time.Second)
 		if seconds < 0 {
 			v.Remaining = slaDurationLabel(-seconds) + " " + i18n.T(locale, "sla.detail.overdue")
@@ -2371,12 +2377,21 @@ type workflowChecklist struct {
 	// steps as a read-only record, so a completed workflow leaves a summary on
 	// the ticket instead of disappearing with the run (T7, S8).
 	Finished bool
-	Done     int
-	Total    int
-	Percent  int
-	CanAct   bool
-	Badge    string
-	Rows     []workflowChecklistRow
+	// Ended replaces the count when the workflow ended before it finished its
+	// own way (issue #542): a reopen voided it ("Workflow ended · handled
+	// manually") or the ticket was cancelled ("Workflow ended · ticket
+	// cancelled"). The steps stay as history, with no progress bar.
+	Ended   string
+	Done    int
+	Total   int
+	Percent int
+	CanAct  bool
+	// Held marks an active run on a ticket waiting for its requester (issue
+	// #542): Badge then names the wait in the neutral chip, and the card makes
+	// no call to act even when its reader could complete the step.
+	Held  bool
+	Badge string
+	Rows  []workflowChecklistRow
 }
 
 // workflowChecklistRow is one step row. State is done | current | next and
@@ -2473,10 +2488,17 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	// are two views of the same pinned step, so a second read of the run or of
 	// a desk could let the two controls disagree about who may act.
 	run, _ := h.workflowRuns.GetWorkflowExecution(r.Context(), id)
+	// A ticket a reopen detached from its workflow (issue #542) keeps the run
+	// it walked as history: the Steps panel says the workflow ended and the
+	// Desk property still names the desk the run reached.
+	history := run
+	if run == nil {
+		history, _ = h.workflowRuns.GetDetachedWorkflow(r.Context(), id)
+	}
 	deskNames := map[int64]string{}
 	claim := h.claimFor(r, run, actor, deskNames)
-	pending := h.checklistFor(r, run, actor, view.Ticket, view.AuditEvents, view.AssignedUser, claim, deskNames)
-	desk := h.handledDeskFor(r, view.AuditEvents, claim, deskNames)
+	pending := h.checklistFor(r, history, run == nil, actor, view.Ticket, view.AuditEvents, view.AssignedUser, claim, deskNames)
+	desk := h.handledDeskFor(r, view.AuditEvents, claim, history, deskNames)
 	// Requester-confirmation presentation flags (D7): identity mirror + the
 	// resolved carve-out on the comment form; the services stay the
 	// enforcement points for both.
@@ -2672,19 +2694,37 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 // with no control — they advance synchronously with the plan. deskNames is the
 // caller's shared per-render desk cache, so a desk is named once for the whole
 // detail, and claim is the SAME projection the Assignment panel renders.
-func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.WorkflowExecutionSnapshot, actor domain.User, t *domain.Ticket, events []domain.AuditEvent, assignee *domain.User, claim workflowClaim, deskNames map[int64]string) workflowChecklist {
+//
+// Issue #542: detached marks a run a reopen detached from its ticket; it is
+// history only, so the card says the workflow ended and is handled manually,
+// ticks the steps that ran and draws no progress bar. A cancelled ticket's
+// closed run reads the same way, ending because the ticket was cancelled. A
+// held ticket's current step waits for the requester for every staff reader.
+func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.WorkflowExecutionSnapshot, detached bool, actor domain.User, t *domain.Ticket, events []domain.AuditEvent, assignee *domain.User, claim workflowClaim, deskNames map[int64]string) workflowChecklist {
 	if snap == nil || snap.Run == nil {
 		return workflowChecklist{}
 	}
-	finished := snap.Run.Status == "completed"
+	tr := i18n.New(requestLocale(r))
+	ended := ""
+	switch {
+	case t.State == domain.StateCancelled && (detached || snap.Run.Status == "completed"):
+		ended = tr.T("tickets.pending.ended_cancelled")
+	case detached:
+		ended = tr.T("tickets.pending.ended_manual")
+	}
+	finished := snap.Run.Status == "completed" || detached
 	cur := snap.Run.CurrentStepIndex
 	if !finished && (snap.Run.Status != "active" || cur < 0 || cur >= len(snap.Workflow)) {
 		return workflowChecklist{}
 	}
 	if len(snap.Workflow) == 0 {
+		// A run detached before it recorded its version (migration 0051) can
+		// still say the workflow ended; it has no steps to list.
+		if ended != "" {
+			return workflowChecklist{Finished: true, Ended: ended}
+		}
 		return workflowChecklist{}
 	}
-	tr := i18n.New(requestLocale(r))
 	completions := completionAuditsByStep(snap.Workflow, events)
 	// A run the workflow finished has its cursor past the last step. A run that
 	// a manual terminal move closed (cancelling, issue #541) keeps the cursor on
@@ -2732,6 +2772,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 	if finished {
 		return workflowChecklist{
 			Finished: true,
+			Ended:    ended,
 			Done:     progress,
 			Total:    total,
 			Percent:  percent,
@@ -2740,9 +2781,16 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 	}
 	// S4/S7: the card is badged only for the actor who can complete the
 	// current step, and the badge names what the step asks of them — a claim is
-	// their desk's to take, everything else is their turn.
+	// their desk's to take, everything else is their turn. A held ticket waits
+	// for its requester instead (issue #542): every staff reader reads that on
+	// the step and in the chip, and nobody is told it is their turn.
 	badge := ""
-	if rows[cur].CanAct {
+	held := t.IsOnHold() && actor.Role != domain.RoleUser
+	switch {
+	case held:
+		badge = tr.T("tickets.pending.waiting_requester")
+		rows[cur].Meta, rows[cur].Blocked = badge, ""
+	case rows[cur].CanAct:
 		badge = tr.T("tickets.pending.your_turn")
 		if rows[cur].Kind == "claim" {
 			badge = tr.T("tickets.pending.your_desk")
@@ -2754,6 +2802,7 @@ func (h *TicketHandlers) checklistFor(r *http.Request, snap *application.Workflo
 		Total:   total,
 		Percent: percent,
 		CanAct:  rows[cur].CanAct,
+		Held:    held,
 		Badge:   badge,
 		Rows:    rows,
 	}
@@ -2946,25 +2995,34 @@ func (h *TicketHandlers) deskNameByID(r *http.Request, id int64, cache map[int64
 }
 
 // handledDeskFor names the desk that handled this ticket for the Desk property
-// (T7, S8): the desk of the pending claim, else the desk of the last routing
-// step the pinned definition reached, read from its contextual
-// workflow_assignment audit row — the one row that carries the desk
-// (domain/audit.go), written by both a claim and the automatic least-loaded
-// route. It answers "" when no desk fact exists, so the property keeps its em
-// dash instead of inventing one, and it derives every fact from data the detail
-// already read. A desk the session can no longer read degrades to the shared
-// "unknown desk" wording, exactly like the claim projection.
-func (h *TicketHandlers) handledDeskFor(r *http.Request, events []domain.AuditEvent, claim workflowClaim, deskNames map[int64]string) string {
+// (T7, S8): the desk of the pending claim; else the desk of the claim step a
+// closed or detached run stopped at, which the ticket keeps through a cancel,
+// a manual resolve and any reopen (issue #542); else the desk of the last
+// routing step the run reached, read from its contextual workflow_assignment
+// audit row — the one row that carries the desk (domain/audit.go), written by
+// both a claim and the automatic least-loaded route. It answers "" when no
+// desk fact exists, so the property keeps its em dash instead of inventing
+// one, and it derives every fact from data the detail already read. A desk the
+// session can no longer read degrades to the shared "unknown desk" wording,
+// exactly like the claim projection.
+func (h *TicketHandlers) handledDeskFor(r *http.Request, events []domain.AuditEvent, claim workflowClaim, snap *application.WorkflowExecutionSnapshot, deskNames map[int64]string) string {
 	if claim.Active {
 		return claim.DeskName
 	}
 	var deskID int64
 	found := false
+	if snap != nil && snap.Run != nil && snap.Run.CurrentStepIndex >= 0 && snap.Run.CurrentStepIndex < len(snap.Workflow) {
+		if step := snap.Workflow[snap.Run.CurrentStepIndex]; step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil {
+			deskID, found = step.AssignToDesk.DeskID, true
+		}
+	}
 	// The trail is created_at ASC, so the last contextual assignment it carries
 	// is the latest desk this ticket was routed through.
-	for _, ev := range events {
-		if ev.Action == domain.ActionWorkflowAssignment && ev.DeskID != nil {
-			deskID, found = *ev.DeskID, true
+	if !found {
+		for _, ev := range events {
+			if ev.Action == domain.ActionWorkflowAssignment && ev.DeskID != nil {
+				deskID, found = *ev.DeskID, true
+			}
 		}
 	}
 	if !found {

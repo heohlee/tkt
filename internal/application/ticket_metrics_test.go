@@ -491,6 +491,9 @@ func TestBuildTicketMetricsPendingAgesCountOnlyPendingStates(t *testing.T) {
 		{TicketID: 6, CreatedAt: age(15, 0), CurrentState: domain.StateNew, AgentID: &alice},
 		{TicketID: 7, CreatedAt: age(1, 0), CurrentState: domain.StateResolved},
 		{TicketID: 8, CreatedAt: age(1, 0), CurrentState: domain.StateClosed},
+		// Issue #542: a cancelled ticket is not open work, assigned or not.
+		{TicketID: 9, CreatedAt: age(1, 0), CurrentState: domain.StateCancelled},
+		{TicketID: 10, CreatedAt: age(20, 0), CurrentState: domain.StateCancelled, AgentID: &alice},
 	}
 
 	metrics := buildTicketMetrics(records, TicketMetricsFilter{Start: now, End: now, WorkloadBy: "agent"}, now)

@@ -81,7 +81,7 @@ func TestSLAAlertKindsSkipAchievedAndLegacy(t *testing.T) {
 	if got := verifyKinds(f, SLAMilestones{FirstResponseAt: &late}, later); !sameKinds(got, NotificationSLAResolutionBreached) {
 		t.Errorf("late achieved first response alerted: %v", got)
 	}
-	if got := verifyKinds(f, SLAMilestones{FirstResponseAt: &onTime, FirstResolvedAt: &late}, later); len(got) != 0 {
+	if got := verifyKinds(f, SLAMilestones{FirstResponseAt: &onTime, ResolvedAt: &late}, later); len(got) != 0 {
 		t.Errorf("achieved milestones alerted: %v", got)
 	}
 	if got := verifyKinds(nil, SLAMilestones{FirstResponseAt: &onTime}, later); len(got) != 0 {

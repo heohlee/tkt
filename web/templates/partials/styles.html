@@ -201,6 +201,7 @@
   .notification-open:hover{background:var(--hover);border-color:var(--line-strong)}
   .notification-ident{display:block;font-size:13px;font-weight:500;color:var(--ink-strong)}
   .notification-what{display:block;margin-top:2px;font-size:14px;color:var(--ink)}
+  .notification-what .timeline-value{color:var(--ink-strong);font-weight:600}
   .notification-note{display:block;margin-top:2px;font-size:13px;line-height:1.5;color:var(--ink-soft);overflow-wrap:anywhere}
   .notification-meta{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:12px;color:var(--muted)}
   .notification-unread{border-radius:6px;background:var(--gray-soft);color:var(--ink);padding:1px 6px;font-size:12px;font-weight:500}
@@ -302,6 +303,7 @@
   .sla-dot.at_risk{background:var(--amber)}
   .sla-dot.breached{background:var(--red)}
   .sla-dot.met{background:var(--green)}
+  .sla-dot.stopped{display:none}
 
   .badge{
     display:inline-flex;align-items:center;height:24px;padding:0 10px;
@@ -964,6 +966,7 @@
   .workflow-checklist-name{font-size:13px;font-weight:500;color:var(--ink-soft);overflow-wrap:anywhere;white-space:pre-wrap}
   .workflow-checklist-step.is-current .workflow-checklist-name{color:var(--ink-strong);font-weight:600}
   .workflow-checklist-step.is-next .workflow-checklist-name{color:var(--muted)}
+  .workflow-pending-ended .workflow-checklist-name{color:var(--muted)}
   .workflow-checklist-meta{font-size:12px;color:var(--muted)}
   .workflow-checklist-meta-nobody{color:var(--amber)}
   .workflow-checklist-blocked{margin:2px 0 0;font-size:12px;color:var(--amber)}

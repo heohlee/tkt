@@ -256,15 +256,26 @@ func nullableStringPtrFor(role string) any {
 	return role
 }
 
-// seedResolvedTransition inserts a resolved-state audit transition
-// directly (test arrange for Milestones).
+// seedResolvedTransition resolves the ticket directly (test arrange for
+// Milestones): the resolved-state audit transition and the stored state.
 func seedResolvedTransition(t *testing.T, s *Store, ticketID int64, at time.Time) {
+	t.Helper()
+	seedStateTransition(t, s, ticketID, domain.StateInProgress, domain.StateResolved, at)
+}
+
+// seedStateTransition moves the stored ticket from one state to another
+// directly: the audit transition plus the ticket's state column, the two facts
+// the milestone reads derive from (issue #542).
+func seedStateTransition(t *testing.T, s *Store, ticketID int64, from, to domain.State, at time.Time) {
 	t.Helper()
 	if _, err := s.db.ExecContext(context.Background(),
 		`INSERT INTO audit_events (ticket_id, actor, action, field, from_value, to_value, created_at)
-		 VALUES (?, 'Ada', 'transition', 'state', 'in_progress', 'resolved', ?)`,
-		ticketID, formatTime(at)); err != nil {
-		t.Fatalf("seed resolved transition: %v", err)
+		 VALUES (?, 'Ada', 'transition', 'state', ?, ?, ?)`,
+		ticketID, string(from), string(to), formatTime(at)); err != nil {
+		t.Fatalf("seed %s transition: %v", to, err)
+	}
+	if _, err := s.db.ExecContext(context.Background(), `UPDATE tickets SET state = ? WHERE id = ?`, string(to), ticketID); err != nil {
+		t.Fatalf("seed %s state: %v", to, err)
 	}
 }
 
@@ -283,8 +294,8 @@ func TestSLAMilestonesBothInstants(t *testing.T) {
 	if got.FirstResponseAt == nil || !got.FirstResponseAt.Equal(testClock.Add(10*time.Minute)) {
 		t.Errorf("FirstResponseAt = %v, want %v", got.FirstResponseAt, testClock.Add(10*time.Minute))
 	}
-	if got.FirstResolvedAt == nil || !got.FirstResolvedAt.Equal(testClock.Add(2*time.Hour)) {
-		t.Errorf("FirstResolvedAt = %v, want %v", got.FirstResolvedAt, testClock.Add(2*time.Hour))
+	if got.ResolvedAt == nil || !got.ResolvedAt.Equal(testClock.Add(2*time.Hour)) {
+		t.Errorf("ResolvedAt = %v, want %v", got.ResolvedAt, testClock.Add(2*time.Hour))
 	}
 }
 
@@ -316,27 +327,67 @@ func TestSLAMilestonesFirstResponseExclusions(t *testing.T) {
 	}
 }
 
-// TestSLAMilestonesFirstResolutionNotLast proves a reopened ticket keeps
-// its FIRST resolution instant: the SLA measures the commitment made at
-// creation, unlike the metrics read which takes the last.
-func TestSLAMilestonesFirstResolutionNotLast(t *testing.T) {
+// TestSLAMilestonesResolutionThatStands pins issue #542: the resolution
+// milestone is the resolution that stands — the latest one while the ticket is
+// still resolved or closed, and none once it is reopened, so the resolution
+// clock counts again against the commitment made at creation.
+func TestSLAMilestonesResolutionThatStands(t *testing.T) {
 	s := newTestDB(t)
 	ctx := context.Background()
 	ticketID := seedTicketForTimeline(t, s, 1)
+	resolvedAt := func() *time.Time {
+		t.Helper()
+		got, err := s.SLAStore().Milestones(ctx, ticketID)
+		if err != nil {
+			t.Fatalf("milestones: %v", err)
+		}
+		return got.ResolvedAt
+	}
 
 	seedResolvedTransition(t, s, ticketID, testClock.Add(2*time.Hour))
+	if got := resolvedAt(); got == nil || !got.Equal(testClock.Add(2*time.Hour)) {
+		t.Fatalf("resolved: ResolvedAt = %v, want +2h", got)
+	}
+	seedStateTransition(t, s, ticketID, domain.StateResolved, domain.StateInProgress, testClock.Add(3*time.Hour))
+	if got := resolvedAt(); got != nil {
+		t.Fatalf("reopened: ResolvedAt = %v, want nil (the resolution no longer stands)", got)
+	}
 	seedResolvedTransition(t, s, ticketID, testClock.Add(20*time.Hour))
+	seedStateTransition(t, s, ticketID, domain.StateResolved, domain.StateClosed, testClock.Add(21*time.Hour))
+	if got := resolvedAt(); got == nil || !got.Equal(testClock.Add(20*time.Hour)) {
+		t.Fatalf("resolved again and closed: ResolvedAt = %v, want the latest resolution at +20h", got)
+	}
+}
 
-	got, err := s.SLAStore().Milestones(ctx, ticketID)
-	if err != nil {
-		t.Fatalf("milestones: %v", err)
+// TestSLAMilestonesStoppedWhileCancelled pins issue #542: a cancelled ticket
+// reports the instant it was cancelled, so its clocks stop there; a reopen
+// clears it and the clocks run again.
+func TestSLAMilestonesStoppedWhileCancelled(t *testing.T) {
+	s := newTestDB(t)
+	ctx := context.Background()
+	ticketID := seedTicketForTimeline(t, s, 1)
+	read := func() domain.SLAMilestones {
+		t.Helper()
+		got, err := s.SLAStore().Milestones(ctx, ticketID)
+		if err != nil {
+			t.Fatalf("milestones: %v", err)
+		}
+		return got
 	}
-	if got.FirstResolvedAt == nil {
-		t.Fatal("FirstResolvedAt = nil, want the first resolution")
+	if got := read(); got.StoppedAt != nil {
+		t.Fatalf("new ticket: StoppedAt = %v, want nil", got.StoppedAt)
 	}
-	if !got.FirstResolvedAt.Equal(testClock.Add(2 * time.Hour)) {
-		t.Errorf("FirstResolvedAt = %v, want %v (the FIRST resolution, not the last)",
-			got.FirstResolvedAt, testClock.Add(2*time.Hour))
+	seedStateTransition(t, s, ticketID, domain.StateNew, domain.StateCancelled, testClock.Add(time.Hour))
+	if got := read(); got.StoppedAt == nil || !got.StoppedAt.Equal(testClock.Add(time.Hour)) || got.ResolvedAt != nil {
+		t.Fatalf("cancelled: milestones = %+v, want StoppedAt +1h and no resolution", got)
+	}
+	seedStateTransition(t, s, ticketID, domain.StateCancelled, domain.StateInProgress, testClock.Add(2*time.Hour))
+	if got := read(); got.StoppedAt != nil {
+		t.Fatalf("reopened: StoppedAt = %v, want nil", got.StoppedAt)
+	}
+	seedStateTransition(t, s, ticketID, domain.StateInProgress, domain.StateCancelled, testClock.Add(5*time.Hour))
+	if got := read(); got.StoppedAt == nil || !got.StoppedAt.Equal(testClock.Add(5*time.Hour)) {
+		t.Fatalf("cancelled again: StoppedAt = %v, want the latest cancellation at +5h", got.StoppedAt)
 	}
 }
 
@@ -354,8 +405,8 @@ func TestSLAMilestonesNoneYet(t *testing.T) {
 	if got.FirstResponseAt != nil {
 		t.Errorf("FirstResponseAt = %v, want nil", got.FirstResponseAt)
 	}
-	if got.FirstResolvedAt != nil {
-		t.Errorf("FirstResolvedAt = %v, want nil", got.FirstResolvedAt)
+	if got.ResolvedAt != nil {
+		t.Errorf("ResolvedAt = %v, want nil", got.ResolvedAt)
 	}
 }
 
@@ -589,7 +640,9 @@ func milestoneInstantEqual(a, b *time.Time) bool {
 // milestonesEqual compares two observed-milestone sets field by field.
 func milestonesEqual(a, b domain.SLAMilestones) bool {
 	return milestoneInstantEqual(a.FirstResponseAt, b.FirstResponseAt) &&
-		milestoneInstantEqual(a.FirstResolvedAt, b.FirstResolvedAt)
+		milestoneInstantEqual(a.ResolvedAt, b.ResolvedAt) &&
+		milestoneInstantEqual(a.ResolvePausedAt, b.ResolvePausedAt) &&
+		milestoneInstantEqual(a.StoppedAt, b.StoppedAt)
 }
 
 // seedBatchTickets seeds n tickets into ONE category (categories are
@@ -771,11 +824,15 @@ func TestSLATicketSLAsLegacyZeroInstantsMatchSingleRead(t *testing.T) {
 func TestSLABatchReadsAgreeWithSingleReads(t *testing.T) {
 	s := newTestDB(t)
 	ctx := context.Background()
-	ids := seedFrozenTickets(t, s, 2)
+	ids := seedFrozenTickets(t, s, 4)
 
 	seedStaffComment(t, s, ids[0], "public", "agent", "first staff reply", testClock.Add(10*time.Minute))
 	seedResolvedTransition(t, s, ids[0], testClock.Add(2*time.Hour))
 	seedStaffComment(t, s, ids[1], "public", "admin", "later reply", testClock.Add(90*time.Minute))
+	// Issue #542: a reopened resolution and a cancellation read alike in both.
+	seedResolvedTransition(t, s, ids[2], testClock.Add(time.Hour))
+	seedStateTransition(t, s, ids[2], domain.StateResolved, domain.StateInProgress, testClock.Add(2*time.Hour))
+	seedStateTransition(t, s, ids[3], domain.StateNew, domain.StateCancelled, testClock.Add(3*time.Hour))
 
 	batchSLAs, err := s.SLAStore().TicketSLAs(ctx, ids)
 	if err != nil {
@@ -801,6 +858,12 @@ func TestSLABatchReadsAgreeWithSingleReads(t *testing.T) {
 			t.Errorf("ticket %d: batch milestones %+v disagree with single %+v", id, batchMs[id], singleMs)
 		}
 		_ = i
+	}
+	if _, ok := batchMs[ids[2]]; ok {
+		t.Errorf("a reopened ticket with no standing observation must be absent from the batch, got %+v", batchMs[ids[2]])
+	}
+	if m := batchMs[ids[3]]; m.StoppedAt == nil || !m.StoppedAt.Equal(testClock.Add(3*time.Hour)) {
+		t.Errorf("cancelled ticket batch milestones = %+v, want StoppedAt +3h", m)
 	}
 }
 
@@ -843,14 +906,14 @@ func TestSLAMilestonesForMixed(t *testing.T) {
 		t.Errorf("neither-observed ticket present in the map — absence is the state, not a zero-value entry")
 	}
 
-	if m := got[onlyResponse]; m.FirstResponseAt == nil || !m.FirstResponseAt.Equal(testClock.Add(10*time.Minute)) || m.FirstResolvedAt != nil {
-		t.Errorf("only-response ticket = %+v, want FirstResponseAt +10m and FirstResolvedAt nil", m)
+	if m := got[onlyResponse]; m.FirstResponseAt == nil || !m.FirstResponseAt.Equal(testClock.Add(10*time.Minute)) || m.ResolvedAt != nil {
+		t.Errorf("only-response ticket = %+v, want FirstResponseAt +10m and ResolvedAt nil", m)
 	}
-	if m := got[onlyResolved]; m.FirstResolvedAt == nil || !m.FirstResolvedAt.Equal(testClock.Add(2*time.Hour)) || m.FirstResponseAt != nil {
-		t.Errorf("only-resolved ticket = %+v, want FirstResolvedAt +2h and FirstResponseAt nil", m)
+	if m := got[onlyResolved]; m.ResolvedAt == nil || !m.ResolvedAt.Equal(testClock.Add(2*time.Hour)) || m.FirstResponseAt != nil {
+		t.Errorf("only-resolved ticket = %+v, want ResolvedAt +2h and FirstResponseAt nil", m)
 	}
 	if m := got[both]; m.FirstResponseAt == nil || !m.FirstResponseAt.Equal(testClock.Add(11*time.Minute)) ||
-		m.FirstResolvedAt == nil || !m.FirstResolvedAt.Equal(testClock.Add(3*time.Hour)) {
-		t.Errorf("both-observed ticket = %+v, want FirstResponseAt +11m and FirstResolvedAt +3h", m)
+		m.ResolvedAt == nil || !m.ResolvedAt.Equal(testClock.Add(3*time.Hour)) {
+		t.Errorf("both-observed ticket = %+v, want FirstResponseAt +11m and ResolvedAt +3h", m)
 	}
 }

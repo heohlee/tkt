@@ -129,9 +129,9 @@ func seedPinnedResolvedTicket(t *testing.T, h *ticketHarness, requesterID, assig
 // to in_progress; a workflow-pinned ticket is DETACHED (WorkflowVersionID
 // nil-ed) so it continues as a manual ticket, while an already-manual ticket is
 // a plain reopen. Rejection is a manual transition, not a workflow operation:
-// exactly one requester-attributed audit event, never a "workflow" actor. The
-// agent reopen of a resolved ticket keeps the pin (state-machine delta: agent
-// reopen MUST NOT detach).
+// exactly one requester-attributed audit event, never a "workflow" actor.
+// Every staff reopen detaches the pin the same way (issue #542): any reopen
+// voids the workflow, and the staff reopen states its reason.
 func TestRejectResolution(t *testing.T) {
 	t.Run("pinned reject detaches the workflow and reopens manually", func(t *testing.T) {
 		h := newTicketHarness()
@@ -196,24 +196,37 @@ func TestRejectResolution(t *testing.T) {
 		}
 	})
 
-	t.Run("agent reopen keeps the workflow pin", func(t *testing.T) {
-		h := newTicketHarness()
-		requester := h.users.seedRole("Bob", "bob@example.com", domain.RoleUser, true)
-		agent := h.users.seedRole("Ana", "ana@example.com", domain.RoleAgent, true)
-		const versionID int64 = 7
-		ticket := seedPinnedResolvedTicket(t, h, &requester.ID, &agent.ID, versionID)
-		actor := domain.User{ID: agent.ID, Name: agent.Name, Email: agent.Email, Role: domain.RoleAgent}
-		h.clock.Advance(timeMinute)
+	t.Run("agent reopen detaches the workflow pin", func(t *testing.T) {
+		for _, from := range []domain.State{domain.StateResolved, domain.StateClosed, domain.StateCancelled} {
+			t.Run(string(from), func(t *testing.T) {
+				h := newTicketHarness()
+				requester := h.users.seedRole("Bob", "bob@example.com", domain.RoleUser, true)
+				agent := h.users.seedRole("Ana", "ana@example.com", domain.RoleAgent, true)
+				const versionID int64 = 7
+				ticket := seedPinnedResolvedTicket(t, h, &requester.ID, &agent.ID, versionID)
+				ticket.State = from
+				if err := h.tickets.Update(context.Background(), &ticket); err != nil {
+					t.Fatal(err)
+				}
+				actor := domain.User{ID: agent.ID, Name: agent.Name, Email: agent.Email, Role: domain.RoleAgent}
+				h.clock.Advance(timeMinute)
 
-		updated, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateInProgress, "")
-		if err != nil {
-			t.Fatalf("Transition: agent reopen from resolved must succeed without a reason, got %v", err)
-		}
-		if updated.State != domain.StateInProgress {
-			t.Fatalf("Transition: reopened ticket must be in_progress, got %q", updated.State)
-		}
-		if updated.WorkflowVersionID == nil || *updated.WorkflowVersionID != versionID {
-			t.Fatalf("Transition: agent reopen must NOT detach the workflow pin %d, got %v", versionID, updated.WorkflowVersionID)
+				updated, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateInProgress, "Still failing")
+				if err != nil {
+					t.Fatalf("Transition: agent reopen from %s must succeed with a reason, got %v", from, err)
+				}
+				if updated.State != domain.StateInProgress || updated.WorkflowVersionID != nil {
+					t.Fatalf("Transition: agent reopen from %s = state %q pin %v, want in_progress and detached", from, updated.State, updated.WorkflowVersionID)
+				}
+				stored, _ := h.tickets.GetByID(context.Background(), ticket.ID, application.TicketQuery{Scope: application.ScopeAll})
+				if stored.WorkflowVersionID != nil {
+					t.Fatalf("Transition: the stored row must be detached, got pin %v", *stored.WorkflowVersionID)
+				}
+				events, _ := h.audits.ListByTicket(context.Background(), ticket.ID)
+				if len(events) != 1 || events[0].Note == nil || *events[0].Note != "Still failing" {
+					t.Fatalf("Transition: the reopen must be audited once with its reason, got %+v", events)
+				}
+			})
 		}
 	})
 }

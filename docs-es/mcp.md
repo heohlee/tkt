@@ -142,7 +142,7 @@ completas de cada campo y las formas de respuesta.
 | `get_ticket` | `tickets:read` | `GET /api/v1/tickets/{id}` | `ticket_id` |
 | `create_ticket` | `tickets:write` | `POST /api/v1/tickets` | `category_id`, `title`, `priority`; opcional `description` |
 | `complete_workflow_step` | `tickets:write` | `POST /api/v1/tickets/{id}/workflow/steps/{position}/complete` | `ticket_id`, `position`; opcional `answers` |
-| `transition_ticket` | `tickets:write` | `POST /api/v1/tickets/{id}/transition` | `ticket_id`, `state`; opcional `reason` |
+| `transition_ticket` | `tickets:write` | `POST /api/v1/tickets/{id}/transition` | `ticket_id`, `state`; `reason`, obligatorio para cancelar y reabrir |
 | `add_comment` | `comments:write`, o `comments:internal` cuando `internal` es verdadero | `POST /api/v1/tickets/{id}/comments` | `ticket_id`, `body`; opcional `internal` (booleano) |
 | `confirm_resolution` | `tickets:write` | `POST /api/v1/tickets/{id}/confirm` | `ticket_id` |
 | `reject_resolution` | `tickets:write` | `POST /api/v1/tickets/{id}/reject` | `ticket_id` |
@@ -162,6 +162,9 @@ completas de cada campo y las formas de respuesta.
   reclamar. El ticket se lee primero: un ticket que quien llama no puede leer responde `Not
   found` (404) antes de escribir nada, y quien puede leerlo pero no puede tomar el paso recibe
   403 antes de escribir nada.
+- `transition_ticket` necesita un `reason` para cancelar un ticket y para reabrirlo desde
+  `resolved`, `closed` o `cancelled` (issue #542: reabrir desde `resolved` antes no lo pedía); sin
+  él la herramienta responde el 422 `rejected` de la API y no se escribe nada.
 - `add_comment` envía `internal: true` como `visibility: "internal"`; si no, el comentario es público.
 - Una herramienta correcta devuelve la respuesta JSON del endpoint, como texto y como contenido
   estructurado.

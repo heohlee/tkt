@@ -1,14 +1,17 @@
 {{define "workflow_pending"}}{{if or .Pending.Active .Pending.Finished}}
-<section class="timeline-entry workflow-pending {{if .Pending.Finished}}workflow-pending-finished{{else if .Pending.CanAct}}workflow-pending-action{{else}}workflow-pending-info{{end}}" id="workflow-pending" aria-labelledby="workflow-steps-title">
+<section class="timeline-entry workflow-pending {{if .Pending.Ended}}workflow-pending-finished workflow-pending-ended{{else if .Pending.Finished}}workflow-pending-finished{{else if and .Pending.CanAct (not .Pending.Held)}}workflow-pending-action{{else}}workflow-pending-info{{end}}" id="workflow-pending" aria-labelledby="workflow-steps-title">
   <div class="workflow-checklist-head">
     <h3 id="workflow-steps-title">{{t "tickets.pending.steps"}}</h3>
-{{if .Pending.Badge}}    <span class="workflow-checklist-badge">{{.Pending.Badge}}</span>
-{{end}}    <span class="workflow-checklist-count">{{tp "tickets.pending.done_of" .Pending.Done .Pending.Total}}</span>
+{{if .Pending.Held}}    <span class="chip">{{.Pending.Badge}}</span>
+{{else if .Pending.Badge}}    <span class="workflow-checklist-badge">{{.Pending.Badge}}</span>
+{{end}}{{if .Pending.Ended}}    <span class="workflow-checklist-count">{{.Pending.Ended}}</span>
+  </div>
+{{else}}    <span class="workflow-checklist-count">{{tp "tickets.pending.done_of" .Pending.Done .Pending.Total}}</span>
   </div>
   <div class="workflow-checklist-progress" role="progressbar" aria-valuemin="0" aria-valuemax="{{.Pending.Total}}" aria-valuenow="{{.Pending.Done}}" aria-label="{{t "tickets.pending.steps_done"}}">
     <span style="width:{{.Pending.Percent}}%"></span>
   </div>
-  <ul class="workflow-checklist-steps">
+{{end}}{{if .Pending.Rows}}  <ul class="workflow-checklist-steps">
 {{range .Pending.Rows}}    <li class="workflow-checklist-step is-{{.State}}">
       <span class="workflow-checklist-glyph" aria-hidden="true">{{.Glyph}}</span>
       <div class="workflow-checklist-main">
@@ -65,5 +68,5 @@
 {{end}}      </div>
     </li>
 {{end}}  </ul>
-</section>
+{{end}}</section>
 {{end}}{{end}}

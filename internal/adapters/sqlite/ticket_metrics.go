@@ -51,10 +51,11 @@ const responsibilityDeskID = `COALESCE(
 //
 // The same read also carries the SLA attainment inputs (issue #211): the
 // ticket's priority and category name, the frozen commitment from a LEFT JOIN
-// on ticket_sla (NULL when the ticket has none), and the two measured
-// milestones as correlated subqueries. The milestone subqueries reuse the
-// slaFirstResponseWhere / slaFirstResolvedWhere predicates and are deliberately
-// NOT period-limited: a first response or resolution outside the window still
+// on ticket_sla (NULL when the ticket has none), and the measured milestones
+// as correlated subqueries: the first response, the resolution that stands and
+// the cancellation instant of a cancelled ticket (issue #542). They reuse the
+// slaFirstResponseWhere, slaStandingResolutionAt and slaStoppedAt fragments of
+// the SLA reads and are deliberately NOT period-limited: a first response or resolution outside the window still
 // counts for a cohort ticket, unlike the resolved CTE above, which is bounded
 // because it answers the different "resolved in period" metric.
 func ticketMetricsQuery(f application.TicketMetricsFilter) (string, []any) {
@@ -82,8 +83,8 @@ func ticketMetricsQuery(f application.TicketMetricsFilter) (string, []any) {
 		s.ticket_id, ` + ticketSLAColumns + `,
 		(SELECT MIN(cm.created_at) FROM comments cm
 			WHERE cm.ticket_id = t.id AND ` + slaFirstResponseWhere + `),
-		(SELECT MIN(ae.created_at) FROM audit_events ae
-			WHERE ae.ticket_id = t.id AND ` + slaFirstResolvedWhere + `)
+		` + slaStandingResolutionAt + `,
+		` + slaStoppedAt + `
 		FROM tickets t
 		JOIN categories c ON c.id = t.category_id
 		LEFT JOIN pending_steps ps ON ps.ticket_id = t.id
@@ -120,13 +121,13 @@ func (s *ticketMetricsStore) TicketMetrics(ctx context.Context, f application.Ti
 		var deskID, agentID, slaTicketID, firstResponseSeconds, resolveSeconds sql.NullInt64
 		var startedAt, policySnapshotAt sql.NullString
 		var warnFR, dueFR, warnRes, dueRes sql.NullString
-		var firstResponse, firstResolved sql.NullString
+		var firstResponse, resolvedMilestone, stopped sql.NullString
 		if err := rows.Scan(
 			&r.TicketID, &created, &resolved, &state, &deskID, &r.DeskName, &agentID, &r.AgentName,
 			&r.Priority, &r.CategoryName,
 			&slaTicketID, &firstResponseSeconds, &resolveSeconds, &startedAt, &policySnapshotAt,
 			&warnFR, &dueFR, &warnRes, &dueRes,
-			&firstResponse, &firstResolved,
+			&firstResponse, &resolvedMilestone, &stopped,
 		); err != nil {
 			return nil, fmt.Errorf("sqlite: scan ticket metrics: %w", err)
 		}
@@ -167,7 +168,10 @@ func (s *ticketMetricsStore) TicketMetrics(ctx context.Context, f application.Ti
 		if r.Milestones.FirstResponseAt, err = parseSLAMilestone(firstResponse, "metric first response"); err != nil {
 			return nil, err
 		}
-		if r.Milestones.FirstResolvedAt, err = parseSLAMilestone(firstResolved, "metric first resolution"); err != nil {
+		if r.Milestones.ResolvedAt, err = parseSLAMilestone(resolvedMilestone, "metric resolution"); err != nil {
+			return nil, err
+		}
+		if r.Milestones.StoppedAt, err = parseSLAMilestone(stopped, "metric cancellation"); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

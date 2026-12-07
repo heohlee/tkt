@@ -702,6 +702,15 @@ test.describe("Ticket detail", () => {
     );
     await expect(cancelledEntry.locator(".timeline-body")).toHaveText(cancelReason);
     await expectActionCard(cancelledEntry, "red");
+    // Issue #542: the cancelled ticket's Steps panel says the workflow ended
+    // because the ticket was cancelled, with no progress bar and its unrun
+    // step unticked.
+    const cancelledSteps = page.locator("#workflow-pending");
+    await expect(cancelledSteps.locator(".workflow-checklist-count")).toHaveText(
+      "Workflow ended · ticket cancelled",
+    );
+    await expect(cancelledSteps.getByRole("progressbar")).toHaveCount(0);
+    await expect(cancelledSteps.locator(".workflow-checklist-step.is-next")).toHaveCount(1);
     // A cancelled ticket offers Reopen through the existing reason dialog.
     await expect(transitionAction(page, "in_progress")).toHaveText("Reopen");
     await expectReopenRefusedInDialog(page, cancelId, obs.consoleErrors);
@@ -735,6 +744,15 @@ test.describe("Ticket detail", () => {
     );
     await expect(page.locator(".detail-state .badge")).toHaveText("In Progress");
     await expect(transitionAction(page, "cancelled")).toHaveText("Cancel ticket");
+    // Issue #542: any reopen voids the workflow; the ticket is handled by hand
+    // with Resolve and Put on hold in the header.
+    await expect(page.locator("#workflow-pending .workflow-checklist-count")).toHaveText(
+      "Workflow ended · handled manually",
+    );
+    await expect(transitionAction(page, "resolved")).toHaveText("Resolve");
+    await expect(
+      page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Put on hold" }),
+    ).toBeVisible();
 
     await assertCanonicalScreen(page, {
       viewport: 1280,
@@ -780,6 +798,10 @@ test.describe("Ticket detail", () => {
       );
       expect(resp.status()).toBe(200);
     }
+    // Issue #542: the reopen from Resolved needs a reason on the server too.
+    await page.goto(base() + `/tickets/${id}`);
+    await expectReopenRefusedInDialog(page, id);
+    await expect(page.locator(".detail-state .badge")).toHaveText("Resolved");
     await page.goto(base() + `/tickets/${id}`);
     const confirmBtn = page.getByRole("button", { name: /Yes, close ticket/i });
     await expect(confirmBtn).toBeVisible();
@@ -860,10 +882,14 @@ test.describe("Ticket detail", () => {
       page.removeListener("request", navigationHandler);
     }
 
-    // The reopen and its reason survive a reload.
+    // The reopen and its reason survive a reload, and the reopen voided the
+    // workflow (issue #542).
     await page.reload();
     await expect(page.getByText("In Progress").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator("#timeline")).toContainText(reopenReason);
+    await expect(page.locator("#workflow-pending .workflow-checklist-count")).toHaveText(
+      "Workflow ended · handled manually",
+    );
   });
 
   test("priority change via HTMX swap updates #ticket-detail without full navigation", async ({

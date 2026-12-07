@@ -54,12 +54,13 @@ letting you pick the category.
 - When the team marks the ticket **Resolved**, the ticket asks **Is your issue solved?**. Choose
   **Yes, close ticket**, or **No, I still need help** to send it back. Sending it back asks for
   an optional reason, which the assignee reads in the activity and in the notification. A
-  rejected resolution reopens the ticket without a workflow, so a workflow cannot close it behind
-  your back.
+  rejected resolution reopens the ticket without its workflow: the team handles it by hand, so a
+  workflow cannot close it behind your back.
 - Resolved and closed tickets have no reply box.
 
-Your list uses the labels **Received**, **In progress**, **Resolved**, **Closed**, and
-**Cancelled**.
+Everyone, requesters and staff alike, reads the same state names: **New**, **In Progress**,
+**Resolved**, **Closed**, and **Cancelled**, plus the **On hold** label while the ticket waits for
+you. The same names appear in your list, on the ticket, in notifications and in emails.
 
 ## Working on tickets
 
@@ -108,9 +109,18 @@ waits in the claimable list.
 - A ticket with a requester cannot be closed by hand from the resolved state: only the
   requester's confirmation or a workflow step that closes it ends the ticket.
 - **Cancel ticket** ends a ticket nobody will work on. It asks for confirmation and a reason the
-  requester will see; **Keep ticket** leaves it as it was.
-- Reopening a closed or cancelled ticket requires a reason and returns it to **In progress**.
-  A reopened cancelled ticket continues without its workflow, like a rejected resolution.
+  requester will see; **Keep ticket** leaves it as it was. A cancelled ticket is not open work: it
+  leaves the **Unassigned** tab and the pending figures of **Metrics**, and both SLA clocks stop
+  at the cancellation. A milestone still within its target reads **Stopped** and is never
+  reported as breached; one already met stays **Met**, and one whose deadline had already
+  passed stays **Breached**, in the ticket, the queue and **Metrics**: cancelling never erases a
+  missed commitment.
+- **Reopen**, from **Resolved**, **Closed** or **Cancelled**, requires a reason, which the
+  activity shows, and returns the ticket to **In Progress**. Every reopen, and every rejected
+  resolution, ends the ticket's workflow: the people involved handle it by hand with **Resolve**,
+  **Put on hold** and replies, and resolving it asks the requester to confirm as usual. The
+  ticket keeps its desk, and its resolution clock counts again toward the commitment made when it
+  was created.
 
 ### Workflow steps
 
@@ -141,13 +151,22 @@ open tickets.
 
 Everyone else sees who the step waits for: **Waiting on <name>**, **Waiting on the requester**,
 and **Waiting on you** for the person who can act. A step that needs an agent on a ticket nobody
-holds says so instead of leaving the ticket stuck silently.
+holds says so instead of leaving the ticket stuck silently. While the ticket is **On hold**, the
+card reads **Waiting for the requester** for all staff; the assignee can still complete the step.
 
 When the last step is done, the workflow ends as its category was set to: the ticket stays open,
 is marked **Resolved**, or is **Closed**. The **Steps** card stays on the ticket as a short
 read-only record of the run — what each step was, who completed it and when — with no controls;
 the answers themselves stay in the activity. The **Desk** property keeps the desk that last handled
 the ticket.
+
+A workflow that does not reach its end says why on the same card, with the steps that ran ticked
+and no progress bar: **Workflow ended · ticket cancelled** for a cancelled ticket, and **Workflow
+ended · handled manually** once the ticket was reopened or its resolution rejected.
+
+Every entry in the activity names who did it. What a workflow does on its own, such as moving
+the ticket to **in progress** after a claim or to **resolved** when the last step completes, is
+signed **System**.
 
 ## Notifications and preferences
 

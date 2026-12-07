@@ -272,7 +272,7 @@ func assertCompletedInPlace(t *testing.T, body string) {
 	if strings.Contains(body, `/workflow/steps/`) {
 		t.Errorf("the finished summary must carry no completion control, got: %.700s", body)
 	}
-	if !strings.Contains(body, "submitted work details") {
+	if !strings.Contains(body, "completed the step") {
 		t.Errorf("completed response must show the completion entry in place, got: %.500s", body)
 	}
 }

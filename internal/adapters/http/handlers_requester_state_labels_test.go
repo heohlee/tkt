@@ -8,41 +8,45 @@ import (
 	"github.com/heohlee/tkt/internal/i18n"
 )
 
-// TestStateLabelPerAudienceAllStates pins the shared label source for every
-// ticket state and both audiences (issue #334 S2 / S4).
-func TestStateLabelPerAudienceAllStates(t *testing.T) {
-	cases := map[domain.State][2]string{
-		domain.StateNew:        {"Received", "New"},
-		domain.StateInProgress: {"In progress", "In Progress"},
-		domain.StateResolved:   {"Resolved", "Resolved"},
-		domain.StateClosed:     {"Closed", "Closed"},
-		domain.StateCancelled:  {"Cancelled", "Cancelled"},
+// TestStateLabelOneVocabularyAllStates pins the single state vocabulary (issue
+// #542, which supersedes the per-audience labels of #334): every state has one
+// label, the catalogue's label.state.<state>, in English and Spanish, and no
+// catalogue carries a requester-only state label any more.
+func TestStateLabelOneVocabularyAllStates(t *testing.T) {
+	cases := map[string]map[domain.State]string{
+		i18n.Default: {
+			domain.StateNew:        "New",
+			domain.StateInProgress: "In Progress",
+			domain.StateResolved:   "Resolved",
+			domain.StateClosed:     "Closed",
+			domain.StateCancelled:  "Cancelled",
+		},
+		"es": {
+			domain.StateNew:        "Nuevo",
+			domain.StateInProgress: "En curso",
+			domain.StateResolved:   "Resuelto",
+			domain.StateClosed:     "Cerrado",
+			domain.StateCancelled:  "Cancelado",
+		},
 	}
-	tr := i18n.New(i18n.Default)
-	for state, want := range cases {
-		req := newStateBadge(tr, state, true)
-		if req.State != string(state) || req.Label != want[0] {
-			t.Errorf("requester badge for %s = %q/%q, want class %q label %q", state, req.State, req.Label, state, want[0])
-		}
-		staff := newStateBadge(tr, state, false)
-		if staff.State != string(state) || staff.Label != want[1] {
-			t.Errorf("staff badge for %s = %q/%q, want class %q label %q", state, staff.State, staff.Label, state, want[1])
-		}
-		if staff.Label != tr.T("label.state."+string(state)) {
-			t.Errorf("staff label for %s = %q, want the catalogue label %q", state, staff.Label, tr.T("label.state."+string(state)))
+	for locale, labels := range cases {
+		tr := i18n.New(locale)
+		for state, want := range labels {
+			badge := newStateBadge(tr, state)
+			if badge.State != string(state) || badge.Label != want {
+				t.Errorf("%s badge for %s = %q/%q, want class %q label %q", locale, state, badge.State, badge.Label, state, want)
+			}
+			if _, ok := tr.Lookup("label.state.requester." + string(state)); ok {
+				t.Errorf("%s catalogue still carries a requester-only label for %s", locale, state)
+			}
 		}
 	}
 }
 
 // TestRequesterListAndDetailAgreeForEveryState renders the requester's list
-// row and detail state badge for every state the list can place and asserts
-// both use the same single-source label (issue #334 S2, issue #411 S3/S4/S8).
-// A resolved ticket is named by the Needs-your-action section and its own label
-// rather than by a state badge, a closed one carries the badge in the folded
-// section, and cancelled tickets are in no requester section — the list never
-// showed them and #411 only moved resolved and closed — so their agreement is
-// still proven through the shared badge source above, never through a rendered
-// row.
+// rows for every state the list can place and asserts each badge carries the
+// one shared label (issue #542; list placement from #411). Cancelled tickets
+// are in no requester section, so their badge must not render there.
 func TestRequesterListAndDetailAgreeForEveryState(t *testing.T) {
 	list := fixtureListData()
 	list.CurrentUser = domain.User{ID: 2, Role: domain.RoleUser}
@@ -57,24 +61,17 @@ func TestRequesterListAndDetailAgreeForEveryState(t *testing.T) {
 	list.Closed = ticketListData{Tickets: []ticketRow{row(5, domain.StateClosed)}, Total: 1, Page: 1, Pages: 1}
 	list.Tickets = list.Open.Tickets
 	body := renderGolden(t, "tickets_index", "user_ticket_list", list, true)
-	for _, s := range []domain.State{domain.StateNew, domain.StateInProgress, domain.StateClosed} {
-		req := newStateBadge(i18n.New(i18n.Default), s, true)
-		span := `<span class="badge ` + req.State + `">` + req.Label + `</span>`
+	for _, span := range []string{`<span class="badge new">New</span>`, `<span class="badge in_progress">In Progress</span>`, `<span class="badge closed">Closed</span>`} {
 		if !strings.Contains(body, span) {
-			t.Errorf("requester list must render %s for %s: %.600s", span, s, body)
+			t.Errorf("requester list must render %s: %.600s", span, body)
 		}
 	}
-	for _, s := range []domain.State{domain.StateNew, domain.StateInProgress, domain.StateResolved, domain.StateClosed, domain.StateCancelled} {
-		// The detail badge resolves through the same catalogue-backed source the
-		// list uses, so a state is never named twice: pin the pair here for all
-		// five states, including the one no list row can carry.
-		tr := i18n.New(i18n.Default)
-		if got, want := newStateBadge(tr, s, true).Label, newStateBadge(tr, s, false).Label; s == domain.StateCancelled && got != want {
-			t.Errorf("requester and staff labels for %s must agree, got %q and %q", s, got, want)
+	for _, gone := range []string{"Received", "In progress<"} {
+		if strings.Contains(body, gone) {
+			t.Errorf("requester list must not use the retired label %q: %.600s", gone, body)
 		}
 	}
-	cancelled := newStateBadge(i18n.New(i18n.Default), domain.StateCancelled, true)
-	if strings.Contains(body, `">`+cancelled.Label+`</span>`) {
+	if strings.Contains(body, `<span class="badge cancelled">`) {
 		t.Errorf("a cancelled ticket is in no requester section, so its badge must not render: %.600s", body)
 	}
 }

@@ -141,7 +141,7 @@ func TestTicketsIndexUserSplitsNeedsYourActionOpenAndClosed(t *testing.T) {
 		}
 		// S2: the open row is a title, one-line description, number/updated
 		// meta and the requester state badge; the duplicated link is gone.
-		mustContain(t, openSection, open.Title, `class="req"`, `class="req-desc"`, `class="req-meta"`, "Received")
+		mustContain(t, openSection, open.Title, `class="req"`, `class="req-desc"`, `class="req-meta"`, `<span class="badge new">New</span>`)
 		mustContain(t, closedSection, closed.Title, "Closed")
 		if strings.Contains(closedSection, resolved.Title) {
 			t.Errorf("hx=%t a resolved ticket awaiting confirmation must not sit in the closed fold: %s", hx, closedSection)

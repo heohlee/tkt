@@ -186,7 +186,7 @@ func TestTimelineViewerMarkers(t *testing.T) {
 	}
 
 	// Your own events name you as "You"; the card keeps one head line.
-	if !strings.Contains(body, `<strong class="timeline-actor">You</strong> <span class="timeline-action">moved the ticket to in progress</span>`) {
+	if !strings.Contains(body, `<strong class="timeline-actor">You</strong> <span class="timeline-action">moved the ticket to <strong class="timeline-value">in progress</strong></span>`) {
 		t.Errorf("your own event must render the actor as You, got: %s", activity)
 	}
 	// And somebody else's event keeps their name.

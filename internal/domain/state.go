@@ -40,8 +40,9 @@ func ClosedStates() []State {
 }
 
 // transitions is the single source of truth for legal moves. No transition
-// may move back into new. Cancelling asks for a reason, and so does reopening a
-// closed or cancelled ticket (issue #541).
+// may move back into new. Cancelling asks for a reason (issue #541), and so
+// does every reopen (issue #542) except the requester's rejection of a
+// resolution (Ticket.RejectResolution).
 var transitions = map[State]map[State]bool{
 	StateNew: {
 		StateInProgress: true,
@@ -54,7 +55,7 @@ var transitions = map[State]map[State]bool{
 	},
 	StateResolved: {
 		StateClosed:     true,
-		StateInProgress: true, // reopen, no reason required
+		StateInProgress: true, // reopen, reason required (issue #542)
 	},
 	StateClosed: {
 		StateInProgress: true, // reopen, reason required

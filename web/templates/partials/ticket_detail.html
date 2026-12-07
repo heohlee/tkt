@@ -20,7 +20,7 @@
 {{else}}
         <h1 class="command-title">{{.View.Ticket.Title}}</h1>
 {{end}}
-        <span class="detail-state">{{template "state_badge" (audienceStateBadge .View.Ticket.State .RequesterView)}}{{if .View.Ticket.OnHoldSince}} {{if .RequesterView}}<a class="chip chip-link" href="#hold-notice">{{t "label.ticket.on_hold"}}</a>{{else}}{{template "hold_chip" .}}{{end}}{{end}}</span>
+        <span class="detail-state">{{template "state_badge" .View.Ticket.State}}{{if .View.Ticket.OnHoldSince}} {{if .RequesterView}}<a class="chip chip-link" href="#hold-notice">{{t "label.ticket.on_hold"}}</a>{{else}}{{template "hold_chip" .}}{{end}}{{end}}</span>
       </div>
       <p class="detail-meta">{{t "tickets.detail.opened_by"}} <span class="detail-meta-requester">{{.View.Ticket.RequesterName}}</span> · <time datetime="{{formatDatetime .View.Ticket.CreatedAt}}" title="{{formatTime .View.Ticket.CreatedAt}}">{{relativeTime .View.Ticket.CreatedAt .Now}}</time> · <span class="detail-meta-category">{{.View.Category.Name}}</span></p>
     </div>

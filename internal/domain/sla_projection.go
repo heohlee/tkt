@@ -14,20 +14,30 @@ const (
 	SLAAtRisk   SLAState = "at_risk"  // pending, at or past the frozen warning instant
 	SLABreached SLAState = "breached" // overdue and still pending, or achieved late
 	SLAMet      SLAState = "met"      // achieved at or before due
+	// SLAStopped is a milestone still pending when the ticket was cancelled
+	// (issue #542): the clock stopped with the ticket, so it is neither met
+	// nor ever breached later.
+	SLAStopped SLAState = "stopped"
 )
 
 // SLAMilestones are the observed milestone instants for one ticket. A nil
-// pointer means the milestone has not happened. Both instants are FIRSTS:
-// the first public staff response and the first resolution (the SLA
-// measures the commitment made at creation, so a later response or a
-// reopen-and-reresolve never replaces the observed first).
+// pointer means the milestone has not happened. FirstResponseAt is the FIRST
+// public staff response (a later one never replaces it). ResolvedAt is the
+// resolution that stands: the latest one while the ticket is still resolved
+// or closed, and nil once it is reopened, so the resolution clock counts
+// again against the commitment made at creation (issue #542).
 type SLAMilestones struct {
 	FirstResponseAt *time.Time
-	FirstResolvedAt *time.Time
+	ResolvedAt      *time.Time
 	// ResolvePausedAt is the instant the ticket was put on hold while it is
 	// STILL on hold (issue #352); nil when it is not on hold. Only the
 	// resolution milestone pauses: the first-response clock keeps running.
 	ResolvePausedAt *time.Time
+	// StoppedAt is the instant the ticket was cancelled while it is STILL
+	// cancelled (issue #542); nil otherwise. Both clocks stop there: a
+	// milestone still pending is judged at that instant, breached when its
+	// due instant had already passed and SLAStopped otherwise.
+	StoppedAt *time.Time
 }
 
 // SLAMilestoneStatus is one milestone projected against its frozen
@@ -57,6 +67,12 @@ type SLAMilestoneStatus struct {
 	// judged at the pause instant, not at now: the ticket neither drifts
 	// toward at risk nor breaches while it waits on the requester.
 	Paused bool
+	// Stopped reports a pending milestone whose clock stopped because the
+	// ticket was cancelled (issue #542). State and Elapsed are judged at the
+	// cancellation instant: a milestone already past due there reads
+	// breached, one still within its target reads SLAStopped, and neither
+	// moves with a later now.
+	Stopped bool
 }
 
 // SLAProjection is the full projection for one ticket. Overall is the
@@ -103,12 +119,16 @@ func ProjectSLA(frozen *TicketSLA, m SLAMilestones, now time.Time) SLAProjection
 	// (issue #352); a pause instant after now (a skewed clock) never moves
 	// the judgement into the future.
 	resolveNow := now
-	if m.ResolvePausedAt != nil && m.FirstResolvedAt == nil && m.ResolvePausedAt.Before(now) {
+	if m.ResolvePausedAt != nil && m.ResolvedAt == nil && m.ResolvePausedAt.Before(now) {
 		resolveNow = *m.ResolvePausedAt
 	}
 	resolve := projectSLAMilestone(frozen.StartedAt, frozen.WarnResolveAt,
-		frozen.DueResolveAt, frozen.ResolveSeconds, m.FirstResolvedAt, resolveNow)
-	resolve.Paused = m.ResolvePausedAt != nil && m.FirstResolvedAt == nil && !frozen.DueResolveAt.IsZero()
+		frozen.DueResolveAt, frozen.ResolveSeconds, m.ResolvedAt, resolveNow)
+	resolve.Paused = m.ResolvePausedAt != nil && m.ResolvedAt == nil && !frozen.DueResolveAt.IsZero()
+	if m.StoppedAt != nil {
+		firstResponse = stopSLAMilestone(firstResponse, frozen.StartedAt, *m.StoppedAt)
+		resolve = stopSLAMilestone(resolve, frozen.StartedAt, *m.StoppedAt)
+	}
 	return SLAProjection{
 		Frozen:        frozen,
 		FirstResponse: firstResponse,
@@ -116,6 +136,31 @@ func ProjectSLA(frozen *TicketSLA, m SLAMilestones, now time.Time) SLAProjection
 		Overall:       worstSLAState(firstResponse.State, resolve.State),
 		ProjectedAt:   now,
 	}
+}
+
+// stopSLAMilestone judges a milestone still pending when the ticket was
+// cancelled (issue #542) at the cancellation instant: its elapsed time ends
+// there and it never moves with a later now. One whose frozen due instant (a
+// hold already shifted it) had passed by then stays breached, so cancelling
+// never erases a missed commitment, with Remaining the overdue amount at the
+// cancellation; one still within its target reads stopped with no remaining
+// time, so it can never turn at risk or breached. An achieved milestone, and
+// one with no frozen target, keep their verdict.
+func stopSLAMilestone(m SLAMilestoneStatus, startedAt, stoppedAt time.Time) SLAMilestoneStatus {
+	if m.AchievedAt != nil || m.DueAt.IsZero() {
+		return m
+	}
+	m.Stopped = true
+	m.Paused = false
+	m.Elapsed = stoppedAt.Sub(startedAt)
+	if !stoppedAt.Before(m.DueAt) {
+		m.State = SLABreached
+		m.Remaining = m.DueAt.Sub(stoppedAt)
+		return m
+	}
+	m.State = SLAStopped
+	m.Remaining = 0
+	return m
 }
 
 // projectSLAMilestone projects one milestone against its frozen warning
@@ -168,15 +213,19 @@ func projectSLAMilestone(startedAt, warnAt, dueAt time.Time, targetSeconds int, 
 	return st
 }
 
-// slaStateRank orders the states from best (0) to worst (4) for the
-// overall worst-of computation.
+// slaStateRank orders the states from best (0) to worst (5) for the
+// overall worst-of computation. A stopped milestone ranks above met, so a
+// cancelled ticket reads stopped, and below every live state, so a breach that
+// already happened still shows.
 func slaStateRank(s SLAState) int {
 	switch s {
 	case SLABreached:
-		return 4
+		return 5
 	case SLAAtRisk:
-		return 3
+		return 4
 	case SLAOnTrack:
+		return 3
+	case SLAStopped:
 		return 2
 	case SLAMet:
 		return 1

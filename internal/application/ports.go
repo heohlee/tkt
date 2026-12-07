@@ -1278,6 +1278,12 @@ type WorkflowStepContextStore interface {
 // Pending Actions card.
 type WorkflowRunStore interface {
 	GetWorkflowExecution(ctx context.Context, ticketID int64) (*WorkflowExecutionSnapshot, error)
+	// GetDetachedWorkflow reads the run a reopen detached from its ticket
+	// (issue #542) as history: the run and the steps and finish setting of the
+	// version the run walked. It answers nil for a ticket still pinned and for
+	// one that never ran a workflow; a run detached before the run recorded its
+	// version carries no Workflow.
+	GetDetachedWorkflow(ctx context.Context, ticketID int64) (*WorkflowExecutionSnapshot, error)
 }
 
 // InitialAutomaticPlan is the creation-time automatic advancement of a fresh
@@ -1426,13 +1432,13 @@ type SLAStore interface {
 	// a second row for the same ticket is a storage failure.
 	InsertTicketSLA(ctx context.Context, ticketID int64, sla domain.TicketSLA) error
 	// Milestones returns the observed SLA milestone instants for one
-	// ticket: the FIRST public staff response and the FIRST resolution,
-	// each nil when it has not happened. Both are deliberately FIRSTS —
-	// the SLA measures the commitment made at ticket creation, so a later
-	// response or a reopen-and-reresolve never replaces the observed
-	// first. This differs from the administrative metrics read, which
-	// takes the LAST resolution of the requested interval. ResolvePausedAt
-	// carries the ticket's on_hold_since while it is on hold (issue #352).
+	// ticket, each nil when it does not apply: the FIRST public staff
+	// response (a later response never replaces it), the resolution that
+	// stands — the latest one while the ticket is still resolved or closed,
+	// nil once it is reopened, so the clock counts again against the
+	// commitment made at creation (issue #542) — ResolvePausedAt, the
+	// ticket's on_hold_since while it is on hold (issue #352), and
+	// StoppedAt, the cancellation instant while it is cancelled (#542).
 	Milestones(ctx context.Context, ticketID int64) (domain.SLAMilestones, error)
 	// TicketSLAs returns the commitments frozen onto MANY tickets, keyed
 	// by ticket id — the list-rendering read path (issue #211), so a page
@@ -1444,10 +1450,9 @@ type SLAStore interface {
 	// answered in no particular order — the map is keyed by id.
 	TicketSLAs(ctx context.Context, ticketIDs []int64) (map[int64]*domain.TicketSLA, error)
 	// MilestonesFor returns the observed SLA milestone instants for MANY
-	// tickets, keyed by ticket id, using the same FIRST-response and
-	// FIRST-resolution semantics as Milestones, plus ResolvePausedAt. A
-	// ticket with NO observation (no response, no resolution, not on hold)
-	// is ABSENT from the map; a ticket with some observation is PRESENT with
+	// tickets, keyed by ticket id, using the same semantics as Milestones. A
+	// ticket with NO observation (no response, no standing resolution, not
+	// on hold, not cancelled) is ABSENT from the map; a ticket with some observation is PRESENT with
 	// the others nil. An empty
 	// ticketIDs answers an empty map WITHOUT touching the database (an
 	// IN () list is a SQL syntax error) and without an error. Rows are

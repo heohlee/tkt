@@ -152,7 +152,7 @@ func TestProjectSLA(t *testing.T) {
 			frozen: slaProjectionFrozen(),
 			milestones: SLAMilestones{
 				FirstResponseAt: ptrTime(slaProjectionAt(600)),
-				FirstResolvedAt: ptrTime(slaProjectionAt(7200)),
+				ResolvedAt:      ptrTime(slaProjectionAt(7200)),
 			},
 			now:              slaProjectionAt(8000),
 			wantFirstState:   SLAMet,
@@ -354,3 +354,177 @@ func TestProjectSLAProjectedAt(t *testing.T) {
 
 // ptrTime returns a pointer to v (test helper for milestone instants).
 func ptrTime(v time.Time) *time.Time { return &v }
+
+// TestProjectSLAStoppedWhenCancelled pins issue #542: a cancelled ticket is not
+// open work, so both clocks stop at the cancellation. A milestone still pending
+// then reads stopped — no remaining time, judged at the stop instant, never
+// breached later — while a milestone achieved before the cancellation keeps its
+// verdict. Overall ranks stopped below every live state and above met, so a
+// late first response still reads breached.
+func TestProjectSLAStoppedWhenCancelled(t *testing.T) {
+	stoppedAt := slaProjectionAt(600)
+	later := slaProjectionAt(999999)
+	if string(SLAStopped) != "stopped" {
+		t.Fatalf("SLAStopped = %q, want %q", SLAStopped, "stopped")
+	}
+
+	p := ProjectSLA(slaProjectionFrozen(), SLAMilestones{StoppedAt: &stoppedAt}, later)
+	for name, m := range map[string]SLAMilestoneStatus{"first response": p.FirstResponse, "resolve": p.Resolve} {
+		if m.State != SLAStopped || m.Remaining != 0 || m.Elapsed != 600*time.Second || m.Paused {
+			t.Errorf("%s = %+v, want stopped at the cancellation with no remaining time", name, m)
+		}
+	}
+	if p.Overall != SLAStopped {
+		t.Errorf("overall = %s, want stopped", p.Overall)
+	}
+	if kinds := SLAAlertKinds(p); len(kinds) != 0 {
+		t.Errorf("a stopped ticket must never alert, got %v", kinds)
+	}
+
+	onTime := slaProjectionAt(300)
+	p = ProjectSLA(slaProjectionFrozen(), SLAMilestones{FirstResponseAt: &onTime, StoppedAt: &stoppedAt}, later)
+	if p.FirstResponse.State != SLAMet || p.Resolve.State != SLAStopped || p.Overall != SLAStopped {
+		t.Errorf("met response + stopped resolve = %s/%s overall %s", p.FirstResponse.State, p.Resolve.State, p.Overall)
+	}
+
+	late := slaProjectionAt(2000)
+	stoppedLate := slaProjectionAt(3000)
+	p = ProjectSLA(slaProjectionFrozen(), SLAMilestones{FirstResponseAt: &late, StoppedAt: &stoppedLate}, later)
+	if p.FirstResponse.State != SLABreached || p.Resolve.State != SLAStopped || p.Overall != SLABreached {
+		t.Errorf("late response + stopped resolve = %s/%s overall %s", p.FirstResponse.State, p.Resolve.State, p.Overall)
+	}
+
+	paused := slaProjectionAt(100)
+	p = ProjectSLA(slaProjectionFrozen(), SLAMilestones{ResolvePausedAt: &paused, StoppedAt: &stoppedAt}, later)
+	if p.Resolve.State != SLAStopped || p.Resolve.Paused {
+		t.Errorf("a stop wins over a pause: %+v", p.Resolve)
+	}
+}
+
+// TestProjectSLAJudgedAtCancellation pins the cancellation verdict (issue
+// #542): each milestone is judged at the cancellation instant against its
+// frozen due instant — which already carries the working calendar and any
+// hold pause — so cancelling never erases a missed commitment. A milestone met
+// stays met, one already past due stays breached, and only one still within
+// its target reads stopped. None of them moves with a later now, and none ticks.
+func TestProjectSLAJudgedAtCancellation(t *testing.T) {
+	cal := DefaultSLACalendar()                          // Monday-Friday, 09:00-18:00 UTC
+	start := time.Date(2026, 8, 3, 9, 0, 0, 0, time.UTC) // a Monday
+	frozenAt := func(firstSeconds, resolveSeconds int) *TicketSLA {
+		return &TicketSLA{
+			FirstResponseSeconds: firstSeconds,
+			ResolveSeconds:       resolveSeconds,
+			StartedAt:            start,
+			WarnFirstResponseAt:  cal.AddWorkingSeconds(start, firstSeconds*8/10),
+			DueFirstResponseAt:   cal.AddWorkingSeconds(start, firstSeconds),
+			WarnResolveAt:        cal.AddWorkingSeconds(start, resolveSeconds*8/10),
+			DueResolveAt:         cal.AddWorkingSeconds(start, resolveSeconds),
+		}
+	}
+	// First response due Monday 11:00, resolution due Tuesday 16:00.
+	base := frozenAt(2*3600, 16*3600)
+	if want := time.Date(2026, 8, 4, 16, 0, 0, 0, time.UTC); !base.DueResolveAt.Equal(want) {
+		t.Fatalf("resolution due = %v, want %v", base.DueResolveAt, want)
+	}
+	later := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	at := func(month time.Month, day, hour int) time.Time {
+		return time.Date(2026, month, day, hour, 0, 0, 0, time.UTC)
+	}
+
+	tests := []struct {
+		name                  string
+		frozen                *TicketSLA
+		milestones            SLAMilestones
+		wantFirst, wantResolv SLAState
+		wantOverall           SLAState
+	}{
+		{
+			name:       "both met before the cancellation stay met",
+			frozen:     base,
+			milestones: SLAMilestones{FirstResponseAt: ptrTime(at(8, 3, 10)), ResolvedAt: ptrTime(at(8, 4, 10)), StoppedAt: ptrTime(at(8, 5, 10))},
+			wantFirst:  SLAMet, wantResolv: SLAMet, wantOverall: SLAMet,
+		},
+		{
+			name:       "both pending and within target read stopped",
+			frozen:     base,
+			milestones: SLAMilestones{StoppedAt: ptrTime(at(8, 3, 10))},
+			wantFirst:  SLAStopped, wantResolv: SLAStopped, wantOverall: SLAStopped,
+		},
+		{
+			name:       "both past due when cancelled stay breached",
+			frozen:     base,
+			milestones: SLAMilestones{StoppedAt: ptrTime(at(8, 4, 19))},
+			wantFirst:  SLABreached, wantResolv: SLABreached, wantOverall: SLABreached,
+		},
+		{
+			name:       "cancelled exactly at the resolution due instant is breached",
+			frozen:     base,
+			milestones: SLAMilestones{FirstResponseAt: ptrTime(at(8, 3, 10)), StoppedAt: ptrTime(at(8, 4, 16))},
+			wantFirst:  SLAMet, wantResolv: SLABreached, wantOverall: SLABreached,
+		},
+		{
+			// Monday 20:00 is outside working hours: the first response
+			// (due Monday 11:00) was already missed, the resolution (due
+			// Tuesday 16:00) was not.
+			name:       "cancelled outside working hours judges each milestone on its own due",
+			frozen:     base,
+			milestones: SLAMilestones{StoppedAt: ptrTime(at(8, 3, 20))},
+			wantFirst:  SLABreached, wantResolv: SLAStopped, wantOverall: SLABreached,
+		},
+		{
+			// Saturday: after every deadline, though no working time passed
+			// since Friday.
+			name:       "cancelled on a weekend after both deadlines stays breached",
+			frozen:     base,
+			milestones: SLAMilestones{FirstResponseAt: ptrTime(at(8, 3, 12)), StoppedAt: ptrTime(at(8, 8, 10))},
+			wantFirst:  SLABreached, wantResolv: SLABreached, wantOverall: SLABreached,
+		},
+		{
+			// On hold from Monday 10:00 and cancelled from hold on Wednesday
+			// 10:00: the cancellation ends the hold and shifts the resolution
+			// due to Thursday 16:00, so the resolution was still within target.
+			name:       "a hold pause before the cancellation keeps the resolution within target",
+			frozen:     ptrSLA(base.ShiftResolveForHold(at(8, 3, 10), at(8, 5, 10), cal)),
+			milestones: SLAMilestones{StoppedAt: ptrTime(at(8, 5, 10))},
+			wantFirst:  SLABreached, wantResolv: SLAStopped, wantOverall: SLABreached,
+		},
+		{
+			// On hold only after the resolution was already missed (Tuesday
+			// 17:00): the pause never undoes the breach.
+			name:       "a hold that began after the deadline does not erase the breach",
+			frozen:     ptrSLA(base.ShiftResolveForHold(at(8, 4, 17), at(8, 5, 10), cal)),
+			milestones: SLAMilestones{FirstResponseAt: ptrTime(at(8, 3, 10)), StoppedAt: ptrTime(at(8, 5, 10))},
+			wantFirst:  SLAMet, wantResolv: SLABreached, wantOverall: SLABreached,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := ProjectSLA(tt.frozen, tt.milestones, later)
+			if p.FirstResponse.State != tt.wantFirst || p.Resolve.State != tt.wantResolv || p.Overall != tt.wantOverall {
+				t.Fatalf("states = %s/%s overall %s, want %s/%s overall %s",
+					p.FirstResponse.State, p.Resolve.State, p.Overall, tt.wantFirst, tt.wantResolv, tt.wantOverall)
+			}
+			stopped := *tt.milestones.StoppedAt
+			for name, m := range map[string]SLAMilestoneStatus{"first response": p.FirstResponse, "resolve": p.Resolve} {
+				if m.AchievedAt != nil {
+					if m.Stopped {
+						t.Errorf("%s: an achieved milestone is not a stopped clock", name)
+					}
+					continue
+				}
+				if !m.Stopped || m.Paused {
+					t.Errorf("%s = %+v, want a stopped, unpaused clock", name, m)
+				}
+				if m.Elapsed != stopped.Sub(start) {
+					t.Errorf("%s elapsed = %v, want %v (ends at the cancellation)", name, m.Elapsed, stopped.Sub(start))
+				}
+			}
+			if kinds := SLAAlertKinds(p); p.Overall == SLAStopped && len(kinds) != 0 {
+				t.Errorf("a stopped ticket must never alert, got %v", kinds)
+			}
+		})
+	}
+}
+
+// ptrSLA returns a pointer to v (test helper for a shifted commitment).
+func ptrSLA(v TicketSLA) *TicketSLA { return &v }

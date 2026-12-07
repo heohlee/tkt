@@ -104,6 +104,27 @@ same composition. Preserve each screen's domain and interaction contract.
   (`ActionTone`, `ActionText`); the same action without text stays a one-line
   `.timeline-event`. A new action that records typed text joins this rule with an
   existing state token; it never gets a quote block or a reason inside its sentence.
+- Every Activity entry names its actor in `.timeline-actor`: the person, "You" for the
+  reader, or "System" (`tickets.timeline.system`) for what a workflow or the automatic hold
+  close did; no entry starts with its verb. A value inside a sentence — a person, a state —
+  is a `.timeline-value` strong at weight 600 (`msgForStrong`), and the notification sentence
+  uses the same emphasis.
+- Ticket states have one vocabulary for every role: the state pill (`state_badge`), the
+  lists, the filters, notifications and exports all read `label.state.<state>`; there is no
+  requester-only label.
+- The Steps card (`web/templates/partials/workflow_pending.html`) reads four ways. Active:
+  the count, the progress bar and the current step, with the `.workflow-pending-action`
+  accent border only for the reader who can act. Held: the neutral `.chip` "Waiting for the
+  requester" beside the heading and on the current step, no accent border, Complete still
+  offered to the assignee. Finished: the read-only summary with its count. Ended
+  (`.workflow-pending-ended`): "Workflow ended · handled manually" after any reopen or
+  rejected resolution, "Workflow ended · ticket cancelled" for a cancelled ticket — the text
+  replaces the count, there is no progress bar, the names are muted and only the steps that
+  ran are ticked.
+- A stopped SLA milestone (a cancelled ticket still within its target) reads the word
+  "Stopped" alone: `.sla-dot.stopped` draws no dot and there is no countdown. A milestone
+  already past due when the ticket was cancelled keeps its "Breached" dot and word, also
+  without a countdown.
 - Under 640px every comment-shaped card drops its action phrase onto its own line under
   the name and keeps the time at the top right.
 - Secondary actions (Put on hold, Resume) are visible header buttons. An overflow menu is

@@ -143,9 +143,16 @@ func runRow(t *testing.T, s *Store, ticketID int64) (int, string, *string) {
 	return cur, status, comp
 }
 
-// seedRun inserts a run row through a real immediate transaction (arrange).
+// seedRun inserts a run row through a real immediate transaction (arrange). A
+// migration test that migrates through a version before 0051 arranges its run
+// on that older shape, without the run's recorded version.
 func seedRun(t *testing.T, s *Store, ticketID int64, cursor int, status string, started time.Time) {
 	t.Helper()
+	if !columnExists(t, s, "ticket_workflow_runs", "workflow_version_id") {
+		mustExec(t, s, `INSERT INTO ticket_workflow_runs (ticket_id, current_step_index, status, started_at, completed_at) VALUES (?, ?, ?, ?, NULL)`,
+			ticketID, cursor, status, formatTime(started))
+		return
+	}
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		t.Fatalf("begin seed run: %v", err)

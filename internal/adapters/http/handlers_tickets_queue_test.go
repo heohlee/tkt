@@ -26,7 +26,8 @@ func TestParseFiltersView(t *testing.T) {
 		{query: "", wantView: viewAll},
 		{query: "?view=all", wantView: viewAll},
 		{query: "?view=mine", wantView: viewMine},
-		{query: "?view=unassigned", wantView: viewUnassigned, wantUnassigned: true},
+		// Unassigned lists open work only (issue #542): new and in progress.
+		{query: "?view=unassigned", wantView: viewUnassigned, wantUnassigned: true, wantStates: 2},
 		{query: "?view=on_hold", wantView: viewOnHold, wantOnHold: true},
 		{query: "?view=resolved", wantView: viewResolved, wantStates: 2},
 		{query: "?view=bogus", wantView: viewAll},
@@ -84,7 +85,8 @@ func TestRelativeTime(t *testing.T) {
 
 // TestQueueTabsCountTheirViews seeds one unassigned, one assigned, one on hold
 // and one resolved ticket and proves each tab says how many rows it opens,
-// under the other active filters (issue #382, S1).
+// under the other active filters (issue #382, S1). The resolved ticket has no
+// assignee, but it is not open work, so Unassigned does not count it (#542).
 func TestQueueTabsCountTheirViews(t *testing.T) {
 	h := newHarness(t)
 	h.seedTicket(t, "Unassigned one", nil)
@@ -109,7 +111,7 @@ func TestQueueTabsCountTheirViews(t *testing.T) {
 			t.Errorf("queue tabs missing %q", want)
 		}
 	}
-	counts := map[string]string{"mine": "1", "unassigned": "3", "on_hold": "1", "resolved": "1"}
+	counts := map[string]string{"mine": "1", "unassigned": "2", "on_hold": "1", "resolved": "1"}
 	for view, count := range counts {
 		if !strings.Contains(body, `data-view="`+view+`"`) || !strings.Contains(body, `href="/tickets?view=`+view+`"`) {
 			t.Errorf("tab %s not rendered", view)

@@ -361,10 +361,11 @@ func (s *TicketService) Assign(ctx context.Context, actor domain.User, ticketID 
 // change: role user never transitions (ticket-state-machine spec), and the
 // scoped read restricts agents to their own assigned tickets — an
 // out-of-scope ticket is ErrNotFound (ticket-access spec). Note: the
-// requester's exit from resolved is the separate RejectResolution path —
-// this generic method never detaches the workflow pin (state-machine delta:
-// an agent reopen MUST NOT detach). A ticket on hold that reaches a terminal
-// state ends its hold in the same atomic write (issue #352 S5).
+// requester's exit from resolved is the separate RejectResolution path. Every
+// reopen through here — from resolved, closed or cancelled — states its reason
+// and detaches the workflow pin (issue #542), exactly as a rejected resolution
+// does. A ticket on hold that reaches a terminal state ends its hold in the
+// same atomic write (issue #352 S5).
 func (s *TicketService) Transition(ctx context.Context, actor domain.User, ticketID int64, to domain.State, reason string) (*domain.Ticket, error) {
 	if !NewPolicy().Capabilities(actor.Role).Require(CapEditTicket) {
 		return nil, domain.NewForbiddenError(domain.ErrMsgUserCannotTransition)
@@ -407,11 +408,11 @@ func (s *TicketService) Transition(ctx context.Context, actor domain.User, ticke
 	if err != nil {
 		return nil, err
 	}
-	// Reopening a cancelled ticket detaches its workflow (issue #541), exactly
-	// as a rejected resolution does: the cancellation closed the run with steps
-	// that never ran, so the ticket continues as a manual ticket and the Steps
-	// panel cannot read those steps as done. The nil pin rides this one write.
-	if from == domain.StateCancelled && to == domain.StateInProgress {
+	// Any reopen voids the workflow (issue #542), exactly as a rejected
+	// resolution does: the run already ended with the terminal state, so the
+	// ticket continues as a manual ticket handled by the people involved, and
+	// no workflow step can target it again. The nil pin rides this one write.
+	if to == domain.StateInProgress && domain.IsClosed(from) {
 		t.WorkflowVersionID = nil
 	}
 	event.Actor = actor.Name
@@ -605,9 +606,10 @@ func (s *TicketService) ConfirmResolution(ctx context.Context, actor domain.User
 // is a plain resolved -> in_progress reopen; resolved_at is cleared by the
 // domain transition (ticket-management delta). Any state other than resolved
 // is refused as an invalid transition with no write (issue #494). The
-// requester's optional reason (issue #541) is stored trimmed as the
-// transition's audit note and on the resolution_rejected rows, so Activity, the
-// bell and the email quote it; a blank reason stores neither.
+// requester's optional reason (issue #541) — the one reopen whose reason stays
+// optional (issue #542) — is stored trimmed as the transition's audit note and
+// on the resolution_rejected rows, so Activity, the bell and the email quote
+// it; a blank reason stores neither.
 func (s *TicketService) RejectResolution(ctx context.Context, actor domain.User, ticketID int64, reason string) (*domain.Ticket, error) {
 	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
 	if err != nil {
@@ -616,24 +618,16 @@ func (s *TicketService) RejectResolution(ctx context.Context, actor domain.User,
 	if !isTicketRequester(actor, t) {
 		return nil, domain.NewForbiddenError(ErrMsgNotTicketRequester)
 	}
-	// Only a resolution can be rejected (issue #494). The state machine alone
-	// is not enough: it also admits new -> in_progress and the closed reopen,
-	// and either would reopen the ticket and detach its workflow below.
-	if t.State != domain.StateResolved {
-		return nil, domain.NewInvalidTransitionError(t.State, domain.StateInProgress)
-	}
-	event, err := t.Transition(domain.StateInProgress, "", s.clock.Now())
+	// Only a resolution can be rejected (issue #494): the domain move refuses
+	// every other state before anything changes.
+	event, err := t.RejectResolution(reason, s.clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	t.WorkflowVersionID = nil
 	event.Actor = actor.Name
 	event.ActorUserID = &actor.ID
-	var note *string
-	if trimmed := strings.TrimSpace(reason); trimmed != "" {
-		note = &trimmed
-		event.Note = note
-	}
+	note := event.Note
 	r, err := ticketChangeRecipients(ctx, s.users, s.followers, t)
 	if err != nil {
 		return nil, err

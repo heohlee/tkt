@@ -40,10 +40,20 @@ const ticketSLAColumns = `first_response_seconds, resolve_seconds, started_at, p
 // a NULL author_role legacy comment never counts as a staff response.
 const slaFirstResponseWhere = `visibility = 'public' AND author_role IN ('agent','admin','root')`
 
-// slaFirstResolvedWhere is the first-resolution predicate shared by the
-// single and batch milestone reads — one source of truth so the two
-// reads cannot drift.
-const slaFirstResolvedWhere = `action = 'transition' AND field = 'state' AND to_value = 'resolved'`
+// slaStandingResolutionAt is the resolution milestone of ticket alias t,
+// shared by the single, batch and metrics reads — one source of truth so they
+// cannot drift (issue #542): the latest transition to resolved while the
+// ticket still stands resolved or closed, and NULL once it is reopened, so the
+// resolution clock counts again.
+const slaStandingResolutionAt = `CASE WHEN t.state IN ('resolved','closed') THEN
+	(SELECT MAX(ae.created_at) FROM audit_events ae
+	 WHERE ae.ticket_id = t.id AND ae.action = 'transition' AND ae.field = 'state' AND ae.to_value = 'resolved') END`
+
+// slaStoppedAt is the instant ticket alias t was cancelled while it is still
+// cancelled (issue #542), NULL otherwise: both SLA clocks stop there.
+const slaStoppedAt = `CASE WHEN t.state = 'cancelled' THEN
+	(SELECT MAX(ae.created_at) FROM audit_events ae
+	 WHERE ae.ticket_id = t.id AND ae.action = 'transition' AND ae.field = 'state' AND ae.to_value = 'cancelled') END`
 
 // slaBatchChunkSize bounds the id list of ONE batch SLA read query (issue
 // #211): SQLite refuses an IN (...) list with more bound parameters than
@@ -436,30 +446,34 @@ func parseSLAInstant(value string) (time.Time, error) {
 	return time.Parse(timeLayout, value)
 }
 
-// Milestones returns the FIRST public staff response, the FIRST resolution,
-// and the pause instant of a resolution clock that is still paused, each nil
-// when it does not apply (issue #352).
+// Milestones returns the FIRST public staff response, the resolution that
+// stands, the pause instant of a resolution clock that is still paused, and
+// the cancellation instant of a ticket that is still cancelled, each nil when
+// it does not apply (issues #352, #542).
 //
-// The two observations are FIRSTS on purpose: the SLA measures the
-// commitment made at ticket creation, so it takes the first — this
-// deliberately differs from ticket_metrics.go, which takes the LAST
-// resolution (ROW_NUMBER() ... ORDER BY created_at DESC) because a report
-// counts each closure, not the creation-time promise. The predicates live in
-// the shared slaFirstResponseWhere / slaFirstResolvedWhere consts so the
-// single and batch reads cannot drift. ResolvePausedAt is the ticket's
+// The first response is a FIRST on purpose: the SLA measures the commitment
+// made at ticket creation. The resolution is the one that stands
+// (slaStandingResolutionAt): a reopen voids it and the clock counts again,
+// while the metrics period still reports the LAST resolution of its window
+// because a report counts each closure. The shared fragments keep the single,
+// batch and metrics reads from drifting. ResolvePausedAt is the ticket's
 // on_hold_since (migration 0022): the hold lives on the ticket, not on the
 // frozen commitment, because a hold is an attribute of an open ticket and
-// ends with it.
+// ends with it. A missing ticket answers no milestones.
 func (ss *slaStore) Milestones(ctx context.Context, ticketID int64) (domain.SLAMilestones, error) {
-	var firstResponse, firstResolved, paused sql.NullString
+	var firstResponse, resolved, paused, stopped sql.NullString
 	err := ss.db.QueryRowContext(ctx, `
 		SELECT
 		  (SELECT MIN(created_at) FROM comments
-		    WHERE ticket_id = ? AND `+slaFirstResponseWhere+`),
-		  (SELECT MIN(created_at) FROM audit_events
-		    WHERE ticket_id = ? AND `+slaFirstResolvedWhere+`),
-		  (SELECT on_hold_since FROM tickets WHERE id = ?)`,
-		ticketID, ticketID, ticketID).Scan(&firstResponse, &firstResolved, &paused)
+		    WHERE ticket_id = t.id AND `+slaFirstResponseWhere+`),
+		  `+slaStandingResolutionAt+`,
+		  t.on_hold_since,
+		  `+slaStoppedAt+`
+		FROM tickets t WHERE t.id = ?`,
+		ticketID).Scan(&firstResponse, &resolved, &paused, &stopped)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.SLAMilestones{}, nil
+	}
 	if err != nil {
 		return domain.SLAMilestones{}, fmt.Errorf("sqlite: sla milestones: %w", err)
 	}
@@ -468,10 +482,13 @@ func (ss *slaStore) Milestones(ctx context.Context, ticketID int64) (domain.SLAM
 	if m.FirstResponseAt, err2 = parseSLAMilestone(firstResponse, "first response"); err2 != nil {
 		return domain.SLAMilestones{}, err2
 	}
-	if m.FirstResolvedAt, err2 = parseSLAMilestone(firstResolved, "first resolution"); err2 != nil {
+	if m.ResolvedAt, err2 = parseSLAMilestone(resolved, "resolution"); err2 != nil {
 		return domain.SLAMilestones{}, err2
 	}
 	if m.ResolvePausedAt, err2 = parseSLAMilestone(paused, "resolution pause"); err2 != nil {
+		return domain.SLAMilestones{}, err2
+	}
+	if m.StoppedAt, err2 = parseSLAMilestone(stopped, "cancellation"); err2 != nil {
 		return domain.SLAMilestones{}, err2
 	}
 	return m, nil
@@ -491,10 +508,10 @@ func parseSLAMilestone(value sql.NullString, label string) (*time.Time, error) {
 	return &t, nil
 }
 
-// MilestonesFor returns the FIRST public staff response, the FIRST
-// resolution and the resolution pause instant for many tickets, keyed by
-// ticket id, using the SAME predicates as Milestones. A ticket with NONE of
-// the three observations is ABSENT from the map; a ticket with only some of
+// MilestonesFor returns the FIRST public staff response, the resolution that
+// stands, the resolution pause instant and the cancellation instant for many
+// tickets, keyed by ticket id, using the SAME predicates as Milestones. A
+// ticket with NONE of the observations is ABSENT from the map; a ticket with only some of
 // them is PRESENT with the other fields nil. An empty ticketIDs answers an
 // empty map WITHOUT querying (an IN () list is a SQL syntax error) and
 // without an error. The id list is chunked (slaBatchChunkSize) to stay well
@@ -520,10 +537,10 @@ func (ss *slaStore) MilestonesFor(ctx context.Context, ticketIDs []int64) (map[i
 // milestonesForChunk runs the milestone predicates over ONE chunk of ids —
 // one query each, so the bound parameters of a single statement stay inside
 // SQLite's limit — and merges the observations into out, one result per
-// ticket. The third query reads the hold columns of migration 0022 (issue
-// #352): a ticket on hold is PRESENT in the map even when neither milestone
-// has happened yet, because the paused resolution clock is itself an
-// observation the projection needs.
+// ticket. The hold query reads the columns of migration 0022 (issue #352): a
+// ticket on hold is PRESENT in the map even when neither milestone has
+// happened yet, because the paused resolution clock is itself an observation
+// the projection needs; a cancelled ticket is present the same way (#542).
 func (ss *slaStore) milestonesForChunk(ctx context.Context, ids []int64, out map[int64]domain.SLAMilestones) error {
 	placeholders, args := slaChunkArgs(ids)
 	if err := ss.mergeMilestonesForChunk(ctx, `
@@ -534,16 +551,21 @@ func (ss *slaStore) milestonesForChunk(ctx context.Context, ids []int64, out map
 		return err
 	}
 	if err := ss.mergeMilestonesForChunk(ctx, `
-		SELECT ticket_id, MIN(created_at) FROM audit_events
-		WHERE ticket_id IN (`+placeholders+`) AND `+slaFirstResolvedWhere+`
-		GROUP BY ticket_id`, args, "first resolution",
-		func(m *domain.SLAMilestones, at *time.Time) { m.FirstResolvedAt = at }, out); err != nil {
+		SELECT id, at FROM (SELECT t.id AS id, `+slaStandingResolutionAt+` AS at
+		FROM tickets t WHERE t.id IN (`+placeholders+`)) WHERE at IS NOT NULL`, args, "resolution",
+		func(m *domain.SLAMilestones, at *time.Time) { m.ResolvedAt = at }, out); err != nil {
+		return err
+	}
+	if err := ss.mergeMilestonesForChunk(ctx, `
+		SELECT id, on_hold_since FROM tickets
+		WHERE id IN (`+placeholders+`) AND on_hold_since IS NOT NULL`, args, "resolution pause",
+		func(m *domain.SLAMilestones, at *time.Time) { m.ResolvePausedAt = at }, out); err != nil {
 		return err
 	}
 	return ss.mergeMilestonesForChunk(ctx, `
-		SELECT id, on_hold_since FROM tickets
-		WHERE id IN (`+placeholders+`) AND on_hold_since IS NOT NULL`, args, "resolution pause",
-		func(m *domain.SLAMilestones, at *time.Time) { m.ResolvePausedAt = at }, out)
+		SELECT id, at FROM (SELECT t.id AS id, `+slaStoppedAt+` AS at
+		FROM tickets t WHERE t.id IN (`+placeholders+`)) WHERE at IS NOT NULL`, args, "cancellation",
+		func(m *domain.SLAMilestones, at *time.Time) { m.StoppedAt = at }, out)
 }
 
 // mergeMilestonesForChunk runs ONE grouped milestone query (ticket_id,
