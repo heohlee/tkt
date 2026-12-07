@@ -127,6 +127,23 @@ same composition. Preserve each screen's domain and interaction contract.
   without a countdown.
 - Under 640px every comment-shaped card drops its action phrase onto its own line under
   the name and keeps the time at the top right.
+- At 640px and below the header actions are a two-column grid in DOM order: equal widths,
+  centred labels, 44px tall; an odd count leaves the last button at half width, and no button
+  sits alone on a full-width row. The editable title is a `textarea` with one-line semantics
+  (Enter saves, a line break becomes a space in the browser and on the server, the Save button
+  shows without scripting) that grows to its content through field-sizing, so a long title
+  wraps above the actions at every width instead of clipping.
+- The composer's Internal checkbox switches the composer's state without script: the card and
+  its field take `--internal-comment-bg` with a `--line-strong` edge, and the submit swaps
+  its visible label from Reply to Add internal note (two spans, one hidden by the stylesheet
+  reading the checkbox), so the accessible name follows. The post is the same form either way.
+- In-page anchors (`#resolution`, `#reply`, `#hold-notice`) and focused controls land clear
+  of the chrome through the root's `scroll-padding`: the top bar plus 16px at the top, and on
+  a phone the tab bar plus 16px and the safe area at the bottom. Do not add a per-element
+  `scroll-margin-top` for the bar; it would count twice.
+- The assignee picker in Properties fits the room the label leaves: the name ends in an
+  ellipsis, the full name is in the button's `title` and in the open list, whose option
+  labels wrap instead of truncating.
 - Secondary actions (Put on hold, Resume) are visible header buttons. An overflow menu is
   used only when it would hold two or more secondary actions, never for a single one.
   Actions needing a reason or confirmation open a dialog; Escape and the dialog's own
@@ -140,9 +157,25 @@ same composition. Preserve each screen's domain and interaction contract.
   `web/templates/partials/agent_ticket_list.html`). `web/templates/static/queue.js` makes
   the whole row open its ticket while leaving links, controls, selections and modified
   clicks to the browser, and folds the filters behind a disclosure under 640px.
-- Under 640px the queue stacks (`web/templates/static/users.css`): each row becomes a 12px
-  card and each cell a label and value grid whose label comes from the cell's data-label.
-  A new column needs its data-label and must read in that stacked form.
+- Below 1000px every ticket queue table stacks (`web/templates/static/users.css`, the agent
+  sections' extras in `web/templates/partials/styles.html`): each row becomes a 12px card and
+  each cell a label and value grid whose label comes from the cell's data-label; the agent's
+  Claim fills the card's width. A new column needs its data-label and must read in that stacked
+  form. The breakpoint is the table's, not the phone's (issue #544): between 641 and 999px the
+  fixed columns left the Ticket column at zero width. From 1000 to 1279px the columns are
+  tighter (8px cell padding) and the table keeps a floor for the Ticket column, panning inside
+  its shell where even that cannot fit; from 1280px the original widths apply. A new section
+  of the agent's queue reuses the `agent-table` class and inherits all three ranges.
+- The queue header (title, search, Default sorting) wraps below 1000px: the title takes its
+  own line and the search flexes beside the sorting control. The section headings carry the
+  counts; no summary line repeats them.
+
+## Shell on a phone
+
+- At 640px and below the sidebar is an off-canvas drawer. Closed, it is `visibility:hidden`
+  once its slide ends, which takes it out of the tab order and the accessibility tree without
+  script; opening it makes it visible at once, and the shell script keeps moving focus into it
+  and back to the opener. Reduced motion drops the slide.
 
 ## Polling and overlays
 

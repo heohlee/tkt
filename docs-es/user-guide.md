@@ -72,7 +72,7 @@ Los mismos nombres aparecen en tu lista, en el ticket, en las notificaciones y e
 
 - **Asignados a mí**
 - **Disponibles para tomar**: tickets que esperan en una mesa tuya, cuando el flujo usa
-  **Autoasignación**. Elegí **Tomar ticket** para tomar uno.
+  **Autoasignación**. Elegí **Tomar** en la fila de un ticket para tomarlo.
 - **Resueltos y cerrados**
 
 En Tickets, el equipo puede elegir **Orden predeterminado**: más recientes, prioridad o urgencia.
@@ -91,8 +91,10 @@ espera en la lista de disponibles.
 
 - **Estado** avanza por **Empezar**, **Resolver**, **Cancelar ticket** y **Reabrir**, y ofrece
   solo las acciones válidas para ese ticket.
-- **Responder** es público: el solicitante lo lee y recibe una notificación. **Nota interna** es
-  solo para el personal y nunca se muestra al solicitante, tampoco sus adjuntos.
+- **Responder** es público: el solicitante lo lee y recibe una notificación. Marcá **Interno**
+  para escribir una nota interna: la caja de respuesta toma el color de los comentarios internos y
+  su botón dice **Agregar nota interna**. Una nota interna es solo para el personal y nunca se
+  muestra al solicitante, tampoco sus adjuntos.
 - **Archivos adjuntos** siguen la regla del comentario al que pertenecen: un archivo de una nota
   interna es solo para el personal y cualquier otro archivo lo ve quien pueda abrir el ticket.
 - **Propiedades** cambia la prioridad y permite reasignar cuando hay permiso. Elegir a otra

@@ -73,6 +73,8 @@ as high.
 
 `--internal-comment-bg` is an administrator's instance setting rather than chrome. It
 renders a timeline affordance and must retain the configured distinction, including the existing dark-theme mapping.
+The composer wears the same token while its Internal checkbox is checked, so a note reads as
+internal before it is posted.
 
 The Activity action cards reuse the same state pairs as their activity colour (red, green,
 amber, and `--accent` with `--accent-soft`): the token paints the border and the rail dot,
@@ -135,6 +137,9 @@ Existing deviations, scoped to where they live; new buttons follow the contract:
   instead of a hover token.
 - `.btn[disabled]` fades with opacity .5 rather than with ink alpha.
 - Auth form buttons are full width and 50px tall at 14px (`.auth-entry__form-panel .btn`).
+- The ticket detail header actions at 640px and below are 44px tall (min-height), full width
+  of their grid cell and centre their label (`.detail-actions .btn`, issue #544); the touch
+  target outranks the 36px contract there. Other phone buttons keep the contract.
 - Row overflow-menu items (categories, catalog folders, desks) are full-width, left-aligned
   and borderless with 8px 9px padding, outside every button family
   (`.category-overflow-menu a`, `.category-overflow-menu button`). The ticket detail header
