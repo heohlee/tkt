@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"bytes"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strconv"
 	"strings"
@@ -663,5 +664,27 @@ func TestTicketMetricsHTTPAttainmentChart(t *testing.T) {
 	empty := sectionBody(t, h.get(t, "/tickets/metrics?metrics_start=2020-01-06&metrics_end=2020-01-13", false).Body.String(), "SLA attainment")
 	if strings.Contains(empty, "ticket-metrics-chart ticket-metrics-attainment") || strings.Contains(empty, "metrics-att-track") || !strings.Contains(empty, "No tickets created in the selected period carry a frozen commitment.") {
 		t.Fatalf("an empty cohort must render the empty state, not a chart: %s", empty)
+	}
+}
+
+// An Apply that would push the URL the page already shows adds no history
+// entry (issue #545): three identical Applies must not need three Backs.
+func TestTicketMetricsApplyOfTheCurrentURLPushesNothing(t *testing.T) {
+	h := newHarness(t)
+	applied := "/tickets/metrics?metrics_end=2026-03-10&metrics_start=2026-03-01"
+	apply := func(current string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/tickets/metrics?return=%2Ftickets&metrics_start=2026-03-01&metrics_end=2026-03-10&metrics_desk_id=&metrics_agent_id=&metrics_group=agent&metrics_attainment_group=total", nil)
+		req.Header.Set("Cookie", sessionCookie+"="+h.adminSession.ID)
+		req.Header.Set("HX-Request", "true")
+		req.Header.Set("HX-Current-URL", current)
+		rec := httptest.NewRecorder()
+		h.mw.Wrap(h.mux).ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := apply("http://example.test" + applied); rec.Code != http.StatusOK || rec.Header().Get("HX-Push-Url") != "" {
+		t.Fatalf("re-applying the current URL must push nothing, got %d %q", rec.Code, rec.Header().Get("HX-Push-Url"))
+	}
+	if got := apply("http://example.test/tickets/metrics").Header().Get("HX-Push-Url"); got != applied {
+		t.Fatalf("a changed view must still be pushed, got %q", got)
 	}
 }

@@ -206,14 +206,22 @@ test.describe("Ticket metrics dashboard", () => {
     await expect(page.locator(".ticket-metrics-error")).toHaveCount(0);
     // Issue #545: Apply without touching the dates leaves them as they were;
     // the re-rendered fragment is identical, so the swap helper's mutation
-    // check does not apply and the response is awaited directly.
-    const reapplied = page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === "/tickets/metrics" &&
-        r.request().headers()["hx-request"] === "true",
-    );
-    await detail.getByRole("button", { name: "Apply" }).click();
-    expect((await reapplied).status()).toBe(200);
+    // check does not apply and the response is awaited directly. Re-applying
+    // the URL the page shows adds no history entry: after three identical
+    // Applies one Back leaves the applied view.
+    for (let i = 0; i < 3; i++) {
+      const reapplied = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === "/tickets/metrics" &&
+          r.request().headers()["hx-request"] === "true",
+      );
+      await detail.getByRole("button", { name: "Apply" }).click();
+      expect((await reapplied).status()).toBe(200);
+      await expect(page).toHaveURL(appliedURL);
+    }
+    await page.goBack();
+    await expect(page).toHaveURL(/\/tickets\/metrics$/);
+    await page.goForward();
     await expect(page).toHaveURL(appliedURL);
     await expect(fromInput).toHaveValue(fromDefault);
     await expect(toInput).toHaveValue(toDefault);

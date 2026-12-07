@@ -333,9 +333,10 @@ func (h *TicketHandlers) renderMetricsDetail(w http.ResponseWriter, r *http.Requ
 	if data.Error == "" {
 		// An applied filter becomes the page URL, so a reload, Back and a
 		// shared link show the same period (issue #545). A refused filter is
-		// not pushed.
-		if r.Header.Get("HX-Request") != "" {
-			w.Header().Set("HX-Push-Url", metricsPageHref(data.Metrics, backHref))
+		// not pushed, nor is the URL the page already shows: an unchanged
+		// Apply adds no history entry.
+		if href := metricsPageHref(data.Metrics, backHref); r.Header.Get("HX-Request") != "" && !isCurrentURL(r, href) {
+			w.Header().Set("HX-Push-Url", href)
 		}
 		// The service's End is the exclusive next midnight; the form speaks
 		// the inclusive last day, so echoing End verbatim moved "To" one day
@@ -345,6 +346,16 @@ func (h *TicketHandlers) renderMetricsDetail(w http.ResponseWriter, r *http.Requ
 	}
 	detail := ticketMetricsDetailData{pageData: page, ticketMetricsData: data, BackHref: backHref}
 	h.renderer.Render(w, r, "ticket_metrics_detail", "ticket_metrics_detail_content", detail, status)
+}
+
+// isCurrentURL reports whether href (path + query) is the page's current URL
+// per HX-Current-URL, whatever its host.
+func isCurrentURL(r *http.Request, href string) bool {
+	current, err := url.Parse(r.Header.Get("HX-Current-URL"))
+	if err != nil {
+		return false
+	}
+	return current.RequestURI() == href
 }
 
 // metricsPageHref is the /tickets/metrics URL of an applied view: the period,

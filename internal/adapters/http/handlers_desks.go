@@ -2,6 +2,7 @@ package httpadapter
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -389,18 +390,18 @@ func (h *DeskHandlers) renderDeskDrawer(w http.ResponseWriter, r *http.Request, 
 	d.Error, d.HasServerError = message, message != ""
 	if message == "" && h.catalog != nil {
 		// Issue #545, S1: the change is saved, so the table behind the drawer
-		// is refreshed in the same response.
+		// is refreshed in the same response. A failed re-read does not undo the
+		// saved change: the drawer answers alone and the table stays as it was.
 		data, err := h.pageData(r, "")
-		if err != nil {
-			http.Error(w, mapErrorMsg(r, err), statusFor(err))
+		if err == nil {
+			data.Drawer, data.SwapOOB = d, true
+			setCategoriesVary(w)
+			w.Header().Set("HX-Retarget", "#category-drawer-host")
+			w.Header().Set("HX-Reswap", "outerHTML")
+			h.renderer.Render(w, r, "desks_index", "desk_member_change", data, status)
 			return true
 		}
-		data.Drawer, data.SwapOOB = d, true
-		setCategoriesVary(w)
-		w.Header().Set("HX-Retarget", "#category-drawer-host")
-		w.Header().Set("HX-Reswap", "outerHTML")
-		h.renderer.Render(w, r, "desks_index", "desk_member_change", data, status)
-		return true
+		log.Printf("httpadapter: desks table after a member change: %v (answering the drawer alone)", err)
 	}
 	h.renderDrawer(w, r, d, status)
 	return true

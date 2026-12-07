@@ -864,8 +864,11 @@ test.describe("Ticket Lifecycle", () => {
     // Create a uniquely titled ticket for search, plus a distractor ticket
     // so the full list (2+ tickets) is visibly different from the filtered result (1).
     // Without the distractor the filtered HTML is identical to the full list.
-    const uniqueTitle = "FilterProbe " + Date.now().toString(36).slice(2, 10);
-    const distractorTitle = "Distractor " + Date.now().toString(36).slice(2, 10);
+    // No digits: the search also matches bare numbers as ticket ids, so a
+    // digit in the term could list the distractor by its id.
+    const stamp = Date.now().toString(36).replace(/[0-9]/g, "x");
+    const uniqueTitle = "FilterProbe p" + stamp;
+    const distractorTitle = "Distractor d" + stamp;
     await createTicketViaUi(page, {
       title: uniqueTitle,
       description: "filter probe",

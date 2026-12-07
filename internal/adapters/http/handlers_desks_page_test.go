@@ -2,12 +2,14 @@ package httpadapter
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
 )
 
@@ -249,3 +251,40 @@ func TestDesksPageRefusesAgents(t *testing.T) {
 		t.Errorf("an agent request wrote a desk")
 	}
 }
+
+// Issue #545: once a member change is saved, a failing re-read of the Desks
+// table must not turn the saved change into a 500; the drawer answers alone
+// and the table stays as it was.
+func TestDesksPageMemberChangeSurvivesAFailingTableRead(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(context.Background(), *h.admin, "Service desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := seedUserRole(t, h.store, "Ana Gómez", "ana@tkt.test", domain.RoleAgent)
+	mux := http.NewServeMux()
+	catalog := application.NewCatalogService(failingDeskTable{h.store.CatalogStore()}, h.store.CategoryStore(), h.clock)
+	NewDeskHandlers(h.desks, h.renderer).WithCatalog(catalog).Register(mux)
+	req := httptest.NewRequest(http.MethodPost, "/desks/"+itoa(desk.ID)+"/members", strings.NewReader(url.Values{"user_id": {itoa(agent.ID)}, "context": {"desks"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", sessionCookie+"="+h.adminSession.ID)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	h.mw.Wrap(mux).ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "hx-swap-oob") || !strings.Contains(body, "Ana Gómez") {
+		t.Fatalf("saved member change with a failing table read = %d: %s", rec.Code, body)
+	}
+	if n := scanOneInt(t, h.rawDB(t), `SELECT COUNT(*) FROM desk_members WHERE desk_id = ? AND user_id = ?`, desk.ID, agent.ID); n != 1 {
+		t.Fatalf("the member change must stay saved, got %d rows", n)
+	}
+}
+
+// failingDeskTable is the failure seam of the Desks table read.
+type failingDeskTable struct{ application.CatalogStore }
+
+func (failingDeskTable) ListTreeDesks(context.Context) ([]domain.CatalogDesk, error) {
+	return nil, errors.New("desk table read failed")
+}
+
+func (failingDeskTable) ListDefaultSLACategories(context.Context) ([]int64, error) { return nil, nil }
