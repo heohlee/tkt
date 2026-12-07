@@ -454,7 +454,14 @@ func TestGoldenTicketsIndexAgent(t *testing.T) {
 		Context: application.AgentTicketRowContext{DeskName: "Service desk", CurrentStepKind: application.AgentStepClaim, Position: intPtr(1)},
 		SLA:     &slaRow{State: domain.SLAOnTrack},
 	}}, Total: 1, Page: 1, Pages: 1, Now: goldenT1.Add(2 * time.Hour)}
-	data.Total = 4
+	// "Assigned to teammates" (issue #543): a teammate's open ticket, with its
+	// holder in the Assignee column and the step they are on.
+	data.Teammates = ticketListData{Tickets: []ticketRow{{
+		Ticket:  domain.Ticket{ID: 5, Number: 5, Title: "Printer offline", RequesterName: "Ana Torres", State: domain.StateInProgress, Priority: domain.PriorityCritical, CreatedAt: goldenT0, UpdatedAt: goldenT1},
+		Context: application.AgentTicketRowContext{DeskName: "Service desk", CurrentStepKind: application.AgentStepPerson, CurrentTask: "Handle the ticket", AssigneeName: "Bruno Agent"},
+		SLA:     &slaRow{State: domain.SLAOnTrack},
+	}}, Total: 1, Page: 1, Pages: 1, Now: goldenT1.Add(2 * time.Hour)}
+	data.Total = 5
 	goldenFullPage(t, "tickets_index_agent", renderGolden(t, "tickets_index", "", data, false))
 }
 
@@ -2152,9 +2159,9 @@ func TestGoldenCommentFormMentionsEmpty(t *testing.T) {
 	body := renderGolden(t, "tickets_show", "comment_form", fixtureDetailMentionsEmptyData(), true)
 	for _, want := range []string{
 		`data-mentions-open`,
-		`class="comment-mentions-empty">Nobody who can open this ticket matches.`,
-		`Only staff who can open this ticket`,
-		`Type @ to mention someone who can open this ticket.`,
+		`class="comment-mentions-empty">Nobody who can view this ticket matches.`,
+		`Only staff who can view this ticket`,
+		`Type @ to mention someone who can view this ticket.`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the empty candidate list must render %q, got: %s", want, body)

@@ -98,7 +98,7 @@ func TestSpanishTicketDetail(t *testing.T) {
 // requester meets on the follow routes (issue #418).
 func TestSpanishFollowingAndMentioning(t *testing.T) {
 	body := renderLocalized(t, "es", "tickets_show", "ticket_detail", fixtureDetailFollowDataIn(i18n.Spanish))
-	for _, want := range []string{"Siguiendo", "Seguidores", "Tú", "Mencionar", "Solo el personal que puede abrir este ticket"} {
+	for _, want := range []string{"Siguiendo", "Seguidores", "Tú", "Mencionar", "Solo el personal que puede ver este ticket"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish follow surfaces must render %q, got: %.1200s", want, body)
 		}
@@ -111,8 +111,8 @@ func TestSpanishFollowingAndMentioning(t *testing.T) {
 
 	empty := renderLocalized(t, "es", "tickets_show", "comment_form", fixtureDetailMentionsEmptyData())
 	for _, want := range []string{
-		"Nadie que pueda abrir este ticket coincide.",
-		"Escribe @ para mencionar a alguien que puede abrir este ticket.",
+		"Nadie que pueda ver este ticket coincide.",
+		"Escribe @ para mencionar a alguien que puede ver este ticket.",
 	} {
 		if !strings.Contains(empty, want) {
 			t.Errorf("Spanish empty candidate list must render %q, got: %.1200s", want, empty)

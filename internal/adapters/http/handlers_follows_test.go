@@ -241,8 +241,8 @@ func TestMentionCandidatesOfferOnlyEligibleStaff(t *testing.T) {
 		`data-mentions-open`,
 		`data-mentions`,
 		`data-mention-name="` + h.admin.Name + `"`,
-		`Type @ to mention someone who can open this ticket.`,
-		`Only staff who can open this ticket`,
+		`Type @ to mention someone who can view this ticket.`,
+		`Only staff who can view this ticket`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the composer must offer %q, got: %.2000s", want, body)
@@ -275,8 +275,8 @@ func TestMentionCandidateListEmptyState(t *testing.T) {
 	body := h.get(t, "/tickets/"+id(ticket.ID), false).Body.String()
 	for _, want := range []string{
 		`data-mentions`,
-		`Nobody who can open this ticket matches.`,
-		`Only staff who can open this ticket`,
+		`Nobody who can view this ticket matches.`,
+		`Only staff who can view this ticket`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the empty list must render %q, got: %.2000s", want, body)
