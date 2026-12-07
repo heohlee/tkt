@@ -2938,19 +2938,15 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
       "Type @ to mention someone who can view this ticket.",
     );
 
-    // Eva, the teammate: Follow is the header's only action, the notice names
-    // Bruno, and nothing that changes the ticket is rendered.
+    // Eva, the teammate: "Reassign to me" and Follow are the header's only
+    // actions, Properties names Bruno, and nothing that changes the ticket is
+    // rendered.
     await loginAsDeskAgent(page, "eva");
     await page.goto(base() + `/tickets/${id}`);
     const detail = page.locator("#ticket-detail");
     const actions = detail.locator(".detail-actions");
-    await expect(actions.getByRole("button")).toHaveText(["Follow"]);
-    const note = detail.locator(".teammate-note");
-    await expect(note).toHaveRole("note");
-    await expect(note.locator(".teammate-note-text")).toHaveText(
-      `Assigned to ${deskFixture.bruno.name}. You can comment and follow.`,
-    );
-    await expect(note.locator(".teammate-note-text strong")).toHaveText(deskFixture.bruno.name);
+    await expect(actions.getByRole("button")).toHaveText(["Reassign to me", "Follow"]);
+    await expect(detail.getByText("You can comment and follow")).toHaveCount(0);
     await expect(detail.locator("#ticket-title")).toHaveCount(0);
     await expect(detail.locator("#ticket-priority-value")).toHaveText("Critical");
     await expect(detail.locator("#assign-user-value")).toHaveText(deskFixture.bruno.name);
@@ -2982,7 +2978,7 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
 
     // "Reassign to me" opens Reassign ticket with Eva in To; Escape returns the
     // focus to the button, and the reason posts the reassignment in place.
-    const reassign = note.getByRole("button", { name: "Reassign to me" });
+    const reassign = actions.getByRole("button", { name: "Reassign to me" });
     const dialog = page.locator("#ticket-reassign-dialog");
     await reassign.click();
     await expect(dialog).toBeVisible();
@@ -3007,16 +3003,21 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
         hxTarget: "#ticket-detail",
       },
     );
-    await expect(detail.locator(".teammate-note")).toHaveCount(0);
+    await expect(actions.getByRole("button", { name: "Reassign to me" })).toHaveCount(0);
     await expect(actions.getByRole("button", { name: "Resolve" })).toBeVisible();
     await expect(page.locator("#timeline")).toContainText(reason);
 
     // Bruno handed nothing over himself, yet he keeps viewing the ticket as a
     // teammate of its new holder.
     await bruno.reload();
-    await expect(bruno.locator("#ticket-detail .teammate-note-text")).toHaveText(
-      `Assigned to ${deskFixture.eva.name}. You can comment and follow.`,
+    await expect(bruno.locator("#ticket-detail #assign-user-value")).toHaveText(
+      deskFixture.eva.name,
     );
+    await expect(
+      bruno
+        .locator("#ticket-detail .detail-actions")
+        .getByRole("button", { name: "Reassign to me" }),
+    ).toBeVisible();
     await brunoContext.close();
 
     // Hugo, of another desk, meets a ticket that does not exist.

@@ -2160,12 +2160,14 @@ func TestGoldenCommentFormMentionsEmpty(t *testing.T) {
 	for _, want := range []string{
 		`data-mentions-open`,
 		`class="comment-mentions-empty">Nobody who can view this ticket matches.`,
-		`Only staff who can view this ticket`,
 		`Type @ to mention someone who can view this ticket.`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the empty candidate list must render %q, got: %s", want, body)
 		}
+	}
+	if strings.Contains(body, "comment-mentions-foot") {
+		t.Error("the candidate list has no permanent footer")
 	}
 	goldenFile(t, "comment_form_mentions_empty", body)
 }

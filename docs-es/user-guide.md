@@ -115,11 +115,12 @@ los archivos. La mesa de un ticket es la que nombra su propiedad **Mesa**: la me
 envía su flujo, que conserva cuando se reabre o se cancela. Un ticket que ningún flujo envió a una
 mesa no tiene mesa, y solo lo ve quien lo tiene asignado (además de los administradores).
 
-En un ticket que tiene un compañero, la cabecera solo ofrece **Seguir**, y una línea dice quién lo
-tiene: "Asignado a **Bruno**. Puedes comentar y seguirlo." Puedes:
+En un ticket que tiene un compañero, **Responsable** en **Propiedades** dice quién es, y la
+cabecera ofrece **Reasignármelo** y **Seguir**. Puedes:
 
 - responder y escribir notas internas, con adjuntos;
-- seguir el ticket y ser mencionado: apareces en la lista de menciones;
+- seguir el ticket y ser mencionado: la lista de menciones solo ofrece al personal que puede ver
+  el ticket, tú incluido;
 - quedártelo con **Reasignármelo**, que abre **Reasignar ticket** contigo como nueva persona
   asignada y pide un motivo.
 

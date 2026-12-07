@@ -2178,11 +2178,10 @@ type detailData struct {
 	// script fills the same row when a pick opens the dialog.
 	ReassignFrom *dialogPerson
 	ReassignTo   *dialogPerson
-	// TeammateOf is the holder of a desk teammate's ticket (issue #543): set
-	// when an agent reads an open ticket somebody else holds. The header then
-	// offers Follow only, plus the ownership notice naming this person and its
-	// "Reassign to me", which opens the Reassign dialog with the reader in To.
-	TeammateOf *dialogPerson
+	// CanReassignToMe marks a desk teammate's open ticket (issue #543) that the
+	// reader may take over: the header offers "Reassign to me" beside Follow,
+	// which opens the Reassign dialog with the reader in To.
+	CanReassignToMe bool
 	// Attachments are the files attached at ticket creation (issue #366),
 	// listed under the description. Each comment's files travel on its own
 	// Timeline entry, so both lists are already filtered by the visibility the
@@ -2672,7 +2671,8 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	// The Reassign dialog (issue #541) names the person the ticket leaves; it
 	// exists exactly where the picker can move an assigned ticket to someone else.
 	caps := application.NewPolicy().Capabilities(actor.Role)
-	var reassignFrom, reassignTo, teammateOf *dialogPerson
+	var reassignFrom, reassignTo *dialogPerson
+	canReassignToMe := false
 	canAssign := caps.Require(application.CapAssignTicket) && !closed
 	// An agent changes only the tickets they hold (issue #543): the header,
 	// the title, the priority and the hold control mirror the change scope the
@@ -2680,15 +2680,14 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	holder := actor.Role != domain.RoleAgent || (view.Ticket.UserID != nil && *view.Ticket.UserID == actor.ID)
 	// A desk teammate's ticket (somebody else holds it): no picker, because the
 	// only assignment a teammate may make is taking it over with a reason, which
-	// the notice's "Reassign to me" opens with the reader already in To.
+	// the header's "Reassign to me" opens with the reader already in To.
 	teammate := actor.Role == domain.RoleAgent && view.AssignedUser != nil && !holder
 	if teammate {
 		canAssign = false
-		if !closed {
-			teammateOf = newDialogPerson(*view.AssignedUser)
-			if !claim.CanAct {
-				reassignFrom, reassignTo = teammateOf, newDialogPerson(actor)
-			}
+		// A claim the reader can act on already offers "Assign to me" in the header.
+		if !closed && !claim.CanAct {
+			canReassignToMe = true
+			reassignFrom, reassignTo = newDialogPerson(*view.AssignedUser), newDialogPerson(actor)
 		}
 	}
 	if canAssign && !claim.Active && view.AssignedUser != nil {
@@ -2700,7 +2699,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 		Next:               next,
 		ReassignFrom:       reassignFrom,
 		ReassignTo:         reassignTo,
-		TeammateOf:         teammateOf,
+		CanReassignToMe:    canReassignToMe,
 		Options:            opts,
 		Values:             values,
 		Now:                now,

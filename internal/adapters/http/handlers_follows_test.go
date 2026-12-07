@@ -242,7 +242,6 @@ func TestMentionCandidatesOfferOnlyEligibleStaff(t *testing.T) {
 		`data-mentions`,
 		`data-mention-name="` + h.admin.Name + `"`,
 		`Type @ to mention someone who can view this ticket.`,
-		`Only staff who can view this ticket`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the composer must offer %q, got: %.2000s", want, body)
@@ -260,8 +259,7 @@ func TestMentionCandidatesOfferOnlyEligibleStaff(t *testing.T) {
 }
 
 // TestMentionCandidateListEmptyState proves the empty candidate list reads as
-// the honest empty state instead of an empty box, and the footer always says
-// who may be mentioned.
+// the honest empty state instead of an empty box.
 func TestMentionCandidateListEmptyState(t *testing.T) {
 	h := newHarness(t)
 	requester := seedUserRole(t, h.store, "Carol Requester", "carol@tkt.test", domain.RoleUser)
@@ -276,7 +274,6 @@ func TestMentionCandidateListEmptyState(t *testing.T) {
 	for _, want := range []string{
 		`data-mentions`,
 		`Nobody who can view this ticket matches.`,
-		`Only staff who can view this ticket`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the empty list must render %q, got: %.2000s", want, body)

@@ -634,7 +634,7 @@ test.describe("Role — desk teammates (issue #543)", () => {
     await row.locator("a.queue-title").click();
     await expect(page).toHaveURL(new RegExp(`/tickets/${id}$`));
     await expect(page.locator("#ticket-detail h1")).toHaveText(deskFixture.claimed);
-    await expect(page.locator("#ticket-detail .teammate-note")).toContainText(
+    await expect(page.locator("#ticket-detail #assign-user-value")).toHaveText(
       deskFixture.bruno.name,
     );
 

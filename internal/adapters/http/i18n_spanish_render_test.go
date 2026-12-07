@@ -98,7 +98,7 @@ func TestSpanishTicketDetail(t *testing.T) {
 // requester meets on the follow routes (issue #418).
 func TestSpanishFollowingAndMentioning(t *testing.T) {
 	body := renderLocalized(t, "es", "tickets_show", "ticket_detail", fixtureDetailFollowDataIn(i18n.Spanish))
-	for _, want := range []string{"Siguiendo", "Seguidores", "Tú", "Mencionar", "Solo el personal que puede ver este ticket"} {
+	for _, want := range []string{"Siguiendo", "Seguidores", "Tú", "Mencionar"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Spanish follow surfaces must render %q, got: %.1200s", want, body)
 		}

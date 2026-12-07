@@ -320,13 +320,13 @@ func TestDeskVisibilityHTTPTable(t *testing.T) {
 	}
 }
 
-// TestTeammateTierRendersFollowOnlyAndTheOwnershipNotice: a teammate's ticket
-// header offers Follow only, the notice names the holder in bold with "Reassign
-// to me", whose dialog already says the reader in To; the title, the priority,
+// TestTeammateTierRendersReassignToMeAndFollow: a teammate's ticket header
+// offers "Reassign to me" then Follow, and no ownership notice: the dialog
+// "Reassign to me" opens already says the reader in To; the title, the priority,
 // the assignee picker, the state actions, the hold and the step's Complete are
 // not offered. The composer keeps its internal option, and the mention hint says
 // "view". The holder's own page has none of the teammate tier.
-func TestTeammateTierRendersFollowOnlyAndTheOwnershipNotice(t *testing.T) {
+func TestTeammateTierRendersReassignToMeAndFollow(t *testing.T) {
 	d := newDeskHTTP(t)
 	rec := d.get(t, "teammate", d.path(""))
 	if rec.Code != http.StatusOK {
@@ -334,8 +334,8 @@ func TestTeammateTierRendersFollowOnlyAndTheOwnershipNotice(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`<div class="teammate-note" role="note"><span class="person-mark" aria-hidden="true">BH</span><span class="teammate-note-text">Assigned to <strong>Bruno Holder</strong>. You can comment and follow.</span>`,
-		`<input type="hidden" name="user_id" value="` + strconv.FormatInt(d.people["teammate"].ID, 10) + `"><button class="btn small" type="submit" data-dialog-open="ticket-reassign-dialog" aria-haspopup="dialog" aria-controls="ticket-reassign-dialog">Reassign to me</button>`,
+		`<input type="hidden" name="user_id" value="` + strconv.FormatInt(d.people["teammate"].ID, 10) + `"><button class="btn" type="submit" data-dialog-open="ticket-reassign-dialog" aria-haspopup="dialog" aria-controls="ticket-reassign-dialog">Reassign to me</button></form>
+      <form class="detail-action detail-follow"`,
 		`<p id="ticket-reassign-dialog-copy">Everyone who can view the ticket will see the reason in Activity.</p>`,
 		`<span class="reassign-name" title="Bruno Holder">Bruno Holder</span>`,
 		`<span class="reassign-name" data-reassign-name title="Eva Teammate">Eva Teammate</span>`,
@@ -351,10 +351,16 @@ func TestTeammateTierRendersFollowOnlyAndTheOwnershipNotice(t *testing.T) {
 		}
 	}
 	header := between(t, body, `<div class="command-actions detail-actions">`, `<div class="cards">`)
+	if !strings.Contains(header, "Reassign to me") {
+		t.Error("teammate header must offer Reassign to me")
+	}
 	for _, absent := range []string{`/transition`, `data-hold-open`, `/resume`, `Put on hold`, `Resolve`, `Cancel ticket`} {
 		if strings.Contains(header, absent) {
 			t.Errorf("teammate header must not offer %q", absent)
 		}
+	}
+	if strings.Contains(body, "You can comment and follow") || strings.Contains(body, "teammate-note") {
+		t.Error("teammate page must not render the ownership notice")
 	}
 	for _, absent := range []string{`action="` + d.path("/edit") + `"`, `data-reassign-from=`, `/workflow/steps/2/complete`, `id="ticket-hold-dialog"`, `id="ticket-cancel-dialog"`} {
 		if strings.Contains(body, absent) {
@@ -363,7 +369,7 @@ func TestTeammateTierRendersFollowOnlyAndTheOwnershipNotice(t *testing.T) {
 	}
 
 	holder := d.get(t, "assignee", d.path("")).Body.String()
-	if strings.Contains(holder, `class="teammate-note"`) || strings.Contains(holder, "Reassign to me") {
+	if strings.Contains(holder, "Reassign to me") {
 		t.Error("the holder's page must not render the teammate tier")
 	}
 	for _, want := range []string{`/workflow/steps/2/complete`, `data-hold-open`, `action="` + d.path("/edit") + `"`, `data-reassign-from=`} {
@@ -399,7 +405,7 @@ func TestReassignToMeWithoutScriptAsksForTheReason(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "" {
 		t.Fatalf("Reassign to me = %d %q, want the detail in place", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
-	if strings.Contains(rec.Body.String(), `class="teammate-note"`) || !strings.Contains(rec.Body.String(), "data-hold-open") {
+	if strings.Contains(rec.Body.String(), "Reassign to me") || !strings.Contains(rec.Body.String(), "data-hold-open") {
 		t.Error("the new holder must get the full header")
 	}
 }
@@ -415,7 +421,7 @@ func TestReassigningToATeammateKeepsTheActorOnTheTicket(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "" {
 		t.Fatalf("hand over = %d %q, want the detail in place", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
-	if !strings.Contains(rec.Body.String(), `Assigned to <strong>Eva Teammate</strong>. You can comment and follow.`) {
+	if body := rec.Body.String(); !strings.Contains(body, `<span id="assign-user-value" class="prop-value">Eva Teammate</span>`) || !strings.Contains(body, "Reassign to me") {
 		t.Error("the former holder must read the teammate tier naming the new holder")
 	}
 
@@ -466,8 +472,8 @@ func TestCommentOnAnUnclaimedTicketOfTheDesk(t *testing.T) {
 	if !strings.Contains(header, "Claim ticket") && !strings.Contains(header, "Assign to me") {
 		t.Error("the claim must stay offered")
 	}
-	if strings.Contains(header, "/transition") || strings.Contains(page, `class="teammate-note"`) {
-		t.Error("an unclaimed ticket offers no state change and no ownership notice")
+	if strings.Contains(header, "/transition") || strings.Contains(header, "Reassign to me") {
+		t.Error("an unclaimed ticket offers no state change and no Reassign to me")
 	}
 	if got := d.post(t, "teammate", path+"/transition", url.Values{"to": {"in_progress"}}).Code; got != http.StatusForbidden {
 		t.Fatalf("a desk member starting an unclaimed ticket = %d, want 403", got)
@@ -612,7 +618,7 @@ func TestOutsideDeskAssigneeDoesNotOpenTheTicketToTheirDesk(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "" {
 		t.Fatalf("hand over to Hugo = %d %q, want the detail in place", rec.Code, rec.Header().Get("HX-Redirect"))
 	}
-	if !strings.Contains(rec.Body.String(), `Assigned to <strong>Hugo Networks</strong>. You can comment and follow.`) {
+	if body := rec.Body.String(); !strings.Contains(body, `<span id="assign-user-value" class="prop-value">Hugo Networks</span>`) || !strings.Contains(body, "Reassign to me") {
 		t.Error("Bruno keeps viewing the Front desk's ticket in the teammate tier")
 	}
 

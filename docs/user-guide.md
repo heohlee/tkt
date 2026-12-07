@@ -114,11 +114,12 @@ desk is the one its **Desk** property names: the desk its workflow sends it to, 
 after it is reopened or cancelled. A ticket no workflow sent to a desk has no desk, and only its
 assignee (besides administrators) can view it.
 
-On a ticket a teammate holds, the header offers **Follow** only, and a line says who holds it:
-"Assigned to **Bruno**. You can comment and follow." You can:
+On a ticket a teammate holds, **Assignee** in **Properties** names them, and the header offers
+**Reassign to me** and **Follow**. You can:
 
 - reply and write internal notes, with attachments;
-- follow the ticket, and be mentioned: you appear in the mention list;
+- follow the ticket, and be mentioned: the mention list offers only staff who can view the
+  ticket, you included;
 - take it over with **Reassign to me**, which opens **Reassign ticket** with you as the new
   assignee and asks for a reason.
 

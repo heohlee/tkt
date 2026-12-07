@@ -1263,7 +1263,6 @@
   "tickets.mentions.hint": "Type @ to mention someone who can view this ticket.",
   "tickets.mentions.label": "Mention someone",
   "tickets.mentions.no_match": "Nobody who can view this ticket matches.",
-  "tickets.mentions.only_staff": "Only staff who can view this ticket",
   "tickets.mentions.search": "Search people",
   "tickets.list.col_actions": "Actions",
   "tickets.list.col_assignee": "Assignee",
@@ -1550,7 +1549,6 @@
   "tickets.agent.teammates_count_one": "%d with teammates",
   "tickets.agent.none_teammates": "No tickets assigned to teammates.",
   "tickets.agent.task.step": "Step: %s",
-  "tickets.teammate.notice": "Assigned to %s. You can comment and follow.",
   "tickets.teammate.reassign_to_me": "Reassign to me",
   "error.ticket_view_only": "only the assignee can change this ticket",
   "error.teammate_reassign_self": "you can only reassign a teammate's ticket to yourself"

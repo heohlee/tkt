@@ -19,7 +19,6 @@
   </button>
   <div class="comment-mentions-popover" role="dialog" aria-label="Mention someone" hidden>
     <p class="comment-mentions-empty">Nobody who can view this ticket matches.</p>
-    <div class="comment-mentions-foot"><span>Only staff who can view this ticket</span></div>
   </div>
 </div>
 

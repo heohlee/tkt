@@ -651,7 +651,7 @@ test.describe("Structural — desk teammate screens (issue #543)", () => {
           path: `/tickets/${id}`,
           ready: () =>
             expect(
-              page.locator(".teammate-note").getByRole("button", { name: "Reassign to me" }),
+              page.locator(".detail-actions").getByRole("button", { name: "Reassign to me" }),
             ).toBeVisible(),
         },
       ];

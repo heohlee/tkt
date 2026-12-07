@@ -135,11 +135,11 @@ same composition. Preserve each screen's domain and interaction contract.
   confirm and reject choices in one ordinary form.
 - The header has three tiers for staff (issue #543), decided by the change scope, not by
   hiding: the holder and admin/root get every action; an agent on a desk teammate's open ticket
-  gets **Follow** only plus the `.teammate-note` line under the header ("Assigned to
-  **<name>**. You can comment and follow.", the name a `strong`, the holder's `.person-mark`)
-  with **Reassign to me**, a `data-dialog-open` submit button that opens the existing Reassign
-  dialog with the reader already in To (without scripts it posts and the 422 answer renders the
-  dialog open); an agent on an unassigned ticket of their desk gets the claim and **Follow**,
+  gets **Reassign to me** then **Follow**, both plain `.btn` header actions and no ownership
+  notice (Properties already names the assignee); **Reassign to me** is a `data-dialog-open`
+  submit button that opens the existing Reassign dialog with the reader already in To (without
+  scripts it posts and the 422 answer renders the dialog open), absent while the reader can act
+  on a pending claim; an agent on an unassigned ticket of their desk gets the claim and **Follow**,
   no state actions. Title, priority and the assignee picker render as plain values whenever the
   reader cannot change them. The composer stays the same in every staff tier.
 
