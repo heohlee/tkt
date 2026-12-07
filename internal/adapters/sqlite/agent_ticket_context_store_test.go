@@ -347,11 +347,11 @@ func TestAgentQueueContextEmptyInputReturnsEmptyWithoutQuery(t *testing.T) {
 }
 
 // TestAgentQueueContextRejectsOversizedBatch proves the batch bound fails
-// closed: more than the bounded 20 ids is a caller bug, never a silently
-// truncated answer.
+// closed: more than the bounded four pages of ids (one per My work section,
+// issue #543) is a caller bug, never a silently truncated answer.
 func TestAgentQueueContextRejectsOversizedBatch(t *testing.T) {
 	s := newTestDB(t)
-	ids := make([]int64, 21)
+	ids := make([]int64, application.MaxAgentQueueContextBatch+1)
 	for i := range ids {
 		ids[i] = int64(i + 1)
 	}

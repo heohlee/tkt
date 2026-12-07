@@ -100,8 +100,9 @@ func claimPendingTicketFor(t *testing.T, s *Store, number int, requesterID, desk
 
 // TestFollowerScopeIsTheTicketDetailReadScope: an agent on the claim desk may
 // follow a claim-pending ticket and be mentioned; an agent off that desk and
-// the requester may do neither; once the claim moves the ticket elsewhere, the
-// former desk member keeps the subscription row but hears nothing.
+// the requester may do neither; once somebody else holds the ticket the desk
+// member still reads it as a teammate and keeps hearing about it (issue #543),
+// and once they leave the desk they keep the subscription row but hear nothing.
 func TestFollowerScopeIsTheTicketDetailReadScope(t *testing.T) {
 	s := newTestDB(t)
 	ctx := context.Background()
@@ -110,7 +111,8 @@ func TestFollowerScopeIsTheTicketDetailReadScope(t *testing.T) {
 	member := seedUserRole(t, s, "Manu M", "manu@example.com", true, domain.RoleAgent)
 	offDesk := seedUserRole(t, s, "Olga O", "olga@example.com", true, domain.RoleAgent)
 	admin := seedUserRole(t, s, "Adela A", "adela@example.com", true, domain.RoleAdmin)
-	tk := claimPendingTicketFor(t, s, 900, requester, seedDeskWithMember(t, s, member))
+	desk := seedDeskWithMember(t, s, member)
+	tk := claimPendingTicketFor(t, s, 900, requester, desk)
 	svc := followServiceOver(s, clock)
 
 	if err := svc.Follow(ctx, domain.User{ID: member, Role: domain.RoleAgent, Active: true}, tk.ID); err != nil {
@@ -146,8 +148,18 @@ func TestFollowerScopeIsTheTicketDetailReadScope(t *testing.T) {
 	if _, err := ticketServiceWithFollowers(s, clock).Transition(ctx, domain.User{ID: admin, Role: domain.RoleAdmin, Active: true}, tk.ID, domain.StateInProgress, ""); err != nil {
 		t.Fatalf("Transition: %v", err)
 	}
-	if rows := notificationRowsOf(t, s, member); len(rows) != 0 {
-		t.Fatalf("lost-access follower rows = %v, want none", rows)
+	if rows := notificationRowsOf(t, s, member); len(rows) != 1 {
+		t.Fatalf("desk teammate follower rows = %v, want the state change", rows)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM desk_members WHERE desk_id = ? AND user_id = ?`, desk, member); err != nil {
+		t.Fatalf("leave desk: %v", err)
+	}
+	high := domain.PriorityHigh
+	if _, err := ticketServiceWithFollowers(s, clock).Update(ctx, domain.User{ID: admin, Role: domain.RoleAdmin, Active: true}, tk.ID, domain.TicketUpdate{Priority: &high}); err != nil {
+		t.Fatalf("Update priority: %v", err)
+	}
+	if rows := notificationRowsOf(t, s, member); len(rows) != 1 {
+		t.Fatalf("lost-access follower rows = %v, want nothing after leaving the desk", rows)
 	}
 	if got := followerRowCount(t, s, tk.ID, member); got != 1 {
 		t.Fatalf("follower rows = %d, want the subscription kept", got)
