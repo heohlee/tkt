@@ -156,6 +156,15 @@ The API reference holds the full field rules and the response shapes.
   `closed` or `cancelled` (issue #542: the reopen from `resolved` used to accept none); without
   it the tool answers the API's 422 `rejected` and nothing is written.
 - `add_comment` sends `internal: true` as `visibility: "internal"`; otherwise the comment is public.
+
+**Visibility change (issue #543).** A client reads what its person reads in the web interface.
+An agent now views every ticket of the desks they belong to, whoever holds it and in any state,
+so `search_tickets` and `get_ticket` return those tickets too, with their internal comments, and
+`add_comment` can comment on them. Changing such a ticket stays with its assignee:
+`transition_ticket` answers 403 `forbidden` ("only the assignee can change this ticket"), and
+`complete_workflow_step` answers 403 for a step that names the assignee. A ticket of a desk the
+agent is not in still answers 404. Removing the agent from the desk, or deactivating them, ends
+that access at once.
 - A successful tool returns the endpoint's JSON response, both as text and as structured content.
 
 ## Errors

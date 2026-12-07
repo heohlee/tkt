@@ -32,6 +32,13 @@ admitido recibe 415.
   de rol o identidad devuelve 403 `forbidden`. Los alcances no anulan las reglas de autorización.
 - Un ticket fuera del acceso permitido devuelve el mismo 404 que un identificador inexistente
   o mal formado. La respuesta no revela si el ticket existe.
+- El acceso de un agente a los tickets es el de la interfaz web: los tickets que tiene
+  asignados, los que esperan que una de sus mesas los tome y, desde el issue #543, todos los
+  tickets de las mesas a las que pertenece. Un ticket que puede leer pero no cambiar responde a un
+  cambio con 403 `forbidden` ("only the assignee can change this ticket"). Los usuarios de
+  servicio no pertenecen a ninguna mesa, así que para las claves de API este cambio de
+  visibilidad no agrega nada; alcanza a los clientes MCP, que actúan como una persona (ver
+  [MCP](mcp.md)).
 - Cada clave tiene un límite de **60 solicitudes por minuto**, con una reserva de 60 que
   se repone a una solicitud por segundo. Agotarla devuelve 429 con `Retry-After` en segundos.
   El límite es local al proceso y se reinicia al reiniciar el servidor; no se comparte entre procesos.

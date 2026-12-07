@@ -73,7 +73,13 @@ Los mismos nombres aparecen en tu lista, en el ticket, en las notificaciones y e
 - **Asignados a mí**
 - **Disponibles para tomar**: tickets que esperan en una mesa tuya, cuando el flujo usa
   **Autoasignación**. Elegí **Tomar ticket** para tomar uno.
-- **Resueltos y cerrados**
+- **Asignados a compañeros**: los tickets abiertos de tus mesas que tiene otra persona, con quién
+  lo tiene y en qué paso está. Si estás en varias mesas, lista todas.
+- **Resueltos y cerrados**: tus propios tickets terminados. El ticket terminado de un compañero no
+  aparece aquí, pero puedes abrirlo desde su enlace.
+
+La cabecera cuenta cada sección: "2 abiertos · 5 disponibles · 1 con compañeros". La búsqueda y el
+orden se aplican a todas las secciones.
 
 En Tickets, el equipo puede elegir **Orden predeterminado**: más recientes, prioridad o urgencia.
 Con JavaScript la elección se guarda al cambiarla; sin JavaScript, elegí **Guardar preferencias**. En la cola del equipo, **Ordenar por** cambia el orden para la URL actual
@@ -94,12 +100,39 @@ espera en la lista de disponibles.
 - **Responder** es público: el solicitante lo lee y recibe una notificación. **Nota interna** es
   solo para el personal y nunca se muestra al solicitante, tampoco sus adjuntos.
 - **Archivos adjuntos** siguen la regla del comentario al que pertenecen: un archivo de una nota
-  interna es solo para el personal y cualquier otro archivo lo ve quien pueda abrir el ticket.
+  interna es solo para el personal y cualquier otro archivo lo ve quien pueda ver el ticket.
 - **Propiedades** cambia la prioridad y permite reasignar cuando hay permiso. Elegir a otra
   persona en un ticket asignado abre **Reasignar ticket**, que pide un motivo; la actividad lo
   muestra debajo del cambio. Asignar un ticket sin responsable se guarda enseguida.
-  Si como agente pasas tu propio ticket a otra persona, ya no puedes abrirlo: el cambio te lleva
-  a tu lista de tickets.
+  Si como agente pasas tu propio ticket a un compañero de la misma mesa, sigues en él y puedes
+  seguir viéndolo. Si al pasarlo pierdes el acceso, el cambio te lleva a tu lista de tickets.
+
+### Los tickets de tu mesa
+
+Como agente, puedes ver todos los tickets de las mesas de las que formas parte, los tenga quien
+los tenga y en cualquier estado: la descripción, los pasos, la actividad con las notas internas y
+los archivos. La mesa de un ticket es la que nombra su propiedad **Mesa**: la mesa a la que lo
+envía su flujo, que conserva cuando se reabre o se cancela. Un ticket que ningún flujo envió a una
+mesa no tiene mesa, y solo lo ve quien lo tiene asignado (además de los administradores).
+
+En un ticket que tiene un compañero, la cabecera solo ofrece **Seguir**, y una línea dice quién lo
+tiene: "Asignado a **Bruno**. Puedes comentar y seguirlo." Puedes:
+
+- responder y escribir notas internas, con adjuntos;
+- seguir el ticket y ser mencionado: apareces en la lista de menciones;
+- quedártelo con **Reasignármelo**, que abre **Reasignar ticket** contigo como nueva persona
+  asignada y pide un motivo.
+
+Cambiar el ticket sigue siendo cosa de quien lo tiene: no puedes resolverlo, ponerlo en espera,
+reanudarlo, cancelarlo, reabrirlo, completar sus pasos, cambiar su prioridad o su título, ni
+asignarlo a otra persona. Estar en una mesa no te envía sus notificaciones: te enteras del ticket
+de un compañero solo si lo sigues o te mencionan en él.
+
+Un agente de otra mesa no puede ver el ticket. Salir de una mesa, o ser desactivado, quita ese
+acceso en el momento.
+
+En un ticket que todavía espera que su mesa lo tome, cualquier miembro de la mesa puede responder
+antes de tomarlo; **Tomar ticket** sigue disponible.
 
 ### Poner en espera, resolver y cerrar
 
@@ -148,8 +181,8 @@ etiqueta **Es tu turno**, o **Tu mesa** cuando es una toma, y completa el paso e
   resolver** y pide una **Nota de cierre** opcional. La nota es una respuesta pública, que la
   actividad muestra como la resolución, para que el solicitante la lea antes de confirmar.
 - Las respuestas quedan en el ticket, debajo del paso que las pidió.
-- Si el paso siguiente manda el ticket a alguien de una mesa de la que no formás parte, ya no
-  podés abrirlo: al completar volvés a tu lista de tickets.
+- Si el paso siguiente manda el ticket a una mesa de la que no formás parte, ya no podés verlo:
+  al completar volvés a tu lista de tickets.
 
 El resto ve a quién espera el paso: **Pendiente de <nombre>**, **Pendiente de quien reportó** y
 **Pendiente de ti** para quien puede actuar. Un paso que necesita un agente en un ticket que nadie
