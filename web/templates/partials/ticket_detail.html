@@ -52,7 +52,8 @@
             <button class="btn small" type="submit" aria-label="{{tf "tickets.timeline.order.switch" (t .TimelineOrderLabelKey) (t .TimelineNextOrderLabelKey)}}">{{t .TimelineOrderLabelKey}}</button>
           </form>
 {{end}}        </div>
-{{template "timeline" .}}
+{{with .ActivityMark}}        <div id="activity-notice" role="status" data-activity-ticket="{{$.View.Ticket.ID}}" data-activity-audit="{{.AuditID}}" data-activity-comment="{{.CommentID}}"></div>
+{{end}}{{template "timeline" .}}
       </div>
 {{if .TimelineOldestFirst}}{{template "detail_replies" .}}
 {{end}}    </div>

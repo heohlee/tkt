@@ -2648,6 +2648,106 @@ test.describe("Ticket detail", () => {
     );
   });
 
+  // Issue #545, S5: the bell's own poll carries the page's activity mark, and the
+  // answer shows "New activity · Refresh" at the top of Activity; Refresh swaps
+  // the detail in place and keeps the composer's draft, Internal and files.
+  test("an open ticket says New activity when someone else changes it and Refresh keeps the draft", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+    const unique = Date.now().toString(36).slice(2, 8);
+    const other = await createAccount(page, `Olga Other ${unique}`, "admin");
+    const ticketID = await createTicketViaUi(page, {
+      title: `Activity probe ${unique}`,
+      description: "activity probe",
+      category: "General",
+      priority: "medium",
+    });
+    const path = `/tickets/${ticketID}`;
+    await page.goto(base() + path);
+    const slot = page.locator("#ticket-detail #activity-notice");
+    await expect(slot).toHaveAttribute("role", "status");
+    await expect(slot).toBeEmpty();
+
+    // One bell poll, triggered by the event the bell already listens to.
+    const poll = async () => {
+      const answer = page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === "/notifications/count" && r.request().method() === "GET",
+      );
+      await page.evaluate(() =>
+        document.body.dispatchEvent(new CustomEvent("notifications:changed")),
+      );
+      const response = await answer;
+      expect(response.status()).toBe(200);
+      expect(await response.request().headerValue("HX-Request")).toBe("true");
+      return new URL(response.url()).searchParams;
+    };
+
+    const draft = `Half a reply ${unique}`;
+    await page.locator("#comment-body").fill(draft);
+    await page.locator("#comment-internal").check();
+    await page.locator("#comment-attachments").setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("kept"),
+    });
+
+    // The viewer's own change swaps a fresh mark in and raises nothing.
+    await pickPriority(page, "high");
+    expect((await poll()).get("activity_ticket")).toBe(ticketID);
+    await expect(slot).toBeEmpty();
+
+    const otherContext = await browser.newContext();
+    try {
+      const otherPage = await otherContext.newPage();
+      await loginAs(otherPage, other.email, other.password);
+      await otherPage.goto(base() + path);
+      await otherPage.locator("#comment-body").fill(`Olga answers ${unique}`);
+      await otherPage.locator("#ticket-detail .comment-submit").click();
+      await expect(otherPage.locator("#timeline")).toContainText(`Olga answers ${unique}`);
+    } finally {
+      await otherContext.close();
+    }
+
+    const sent = await poll();
+    expect(sent.get("activity_ticket")).toBe(ticketID);
+    expect(Number(sent.get("activity_audit"))).toBeGreaterThan(0);
+    const notice = slot.locator(".activity-notice");
+    await expect(notice).toHaveText("New activity·Refresh");
+    await expect(notice).toHaveCSS("border-top-width", "0px");
+    await expect(notice).toHaveCSS("box-shadow", "none");
+    // A plain row at the top of Activity, never the floating toast.
+    await expect(page.locator(".detail-activity > #activity-notice + #timeline")).toHaveCount(1);
+    await expect(page.locator("#save-feedback")).not.toContainText("New activity");
+    // The page never refreshes by itself, and a shown notice stops the mark.
+    await expect(page.locator("#timeline")).not.toContainText(`Olga answers ${unique}`);
+    expect((await poll()).has("activity_ticket")).toBe(false);
+
+    await assertHtmxSwap(
+      page,
+      async () => {
+        await slot.getByRole("button", { name: "Refresh" }).click();
+      },
+      { endpoint: path, method: "GET", expectedStatus: 200, hxTarget: "#ticket-detail" },
+    );
+    await expect(page.locator("#timeline")).toContainText(`Olga answers ${unique}`);
+    await expect(slot).toBeEmpty();
+    await expect(page.locator("#ticket-detail .detail-activity h2")).toBeFocused();
+    await expect(page.locator("#comment-body")).toHaveValue(draft);
+    await expect(page.locator("#comment-internal")).toBeChecked();
+    expect(
+      await page
+        .locator("#comment-attachments")
+        .evaluate((el) => (el as HTMLInputElement).files?.[0]?.name),
+    ).toBe("notes.txt");
+    expect((await poll()).get("activity_ticket")).toBe(ticketID);
+    await expect(slot).toBeEmpty();
+  });
+
   test("a requester's ticket offers no saved replies, mentions or following", async ({ page }) => {
     test.setTimeout(180_000);
     await page.setViewportSize({ width: 1280, height: 800 });

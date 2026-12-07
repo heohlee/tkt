@@ -140,6 +140,9 @@ Existing deviations, scoped to where they live; new buttons follow the contract:
 - The ticket detail header actions at 640px and below are 44px tall (min-height), full width
   of their grid cell and centre their label (`.detail-actions .btn`, issue #544); the touch
   target outranks the 36px contract there. Other phone buttons keep the contract.
+- The Refresh control of the ticket's New activity notice is an underlined accent-ink text
+  button at 13px weight 600 inside the 32px row, outside every button family
+  (`.activity-notice-refresh`).
 - Row overflow-menu items (categories, catalog folders, desks) are full-width, left-aligned
   and borderless with 8px 9px padding, outside every button family
   (`.category-overflow-menu a`, `.category-overflow-menu button`). The ticket detail header

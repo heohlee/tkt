@@ -2106,6 +2106,11 @@ type detailData struct {
 	// error re-render (e.g. a blank reopen reason, 422) keeps the reason dialog
 	// armed for the same move instead of resetting the header.
 	SelectedTo string
+	// ActivityMark is how much history this render shows (issue #545, S5): the
+	// visit mark's audit id and the newest comment the reader may see, never a
+	// hidden comment's id. The detail script adds it to the bell's poll, which
+	// answers the "New activity" notice. Nil when visits are not wired.
+	ActivityMark *application.VisitMark
 	// Now is the render's clock snapshot (issue #386, S3). The header and the
 	// timeline phrase their instants relatively against it; a zero snapshot
 	// (every golden fixture) renders the absolute instant so fixtures stay
@@ -2720,6 +2725,13 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	if canAssign && !claim.Active && view.AssignedUser != nil {
 		reassignFrom = newDialogPerson(*view.AssignedUser)
 	}
+	var activity *application.VisitMark
+	if h.visits != nil {
+		activity = &application.VisitMark{AuditID: mark.AuditID}
+		for _, c := range view.Comments {
+			activity.CommentID = max(activity.CommentID, c.ID)
+		}
+	}
 	return detailData{
 		pageData:           page,
 		View:               view,
@@ -2756,6 +2768,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 		// The reader's own feed order (issue #438, S1), never a ticket fact.
 		TimelineOldestFirst: timelineOldestFirst,
 		CanOrderTimeline:    h.preferences != nil,
+		ActivityMark:        activity,
 	}, 0, nil
 }
 

@@ -1,7 +1,7 @@
 {{define "notification_bell"}}<a class="bell-link" id="notification-bell-link" href="/notifications" hx-get="/notifications" hx-target="#notification-panel-host" hx-swap="innerHTML" title="{{t "base.nav.notifications"}}" aria-label="{{if .Unread}}{{tf "base.nav.notifications_unread" .Unread}}{{else}}{{t "base.nav.notifications"}}{{end}}">
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2.5 6.5-2.5 6.5h17S18 14 18 9z"/><path d="M10.4 19.5a2 2 0 0 0 3.2 0"/></svg>
 {{if .Unread}}  <span class="bell-badge" aria-hidden="true">{{.Unread}}</span>
-{{end}}</a>{{end}}
+{{end}}</a>{{with .ActivityTicket}}<div id="activity-notice" hx-swap-oob="innerHTML"><div class="activity-notice"><b>{{t "tickets.timeline.new_activity"}}</b><span class="activity-notice-sep" aria-hidden="true">·</span><button class="activity-notice-refresh" type="button" hx-get="/tickets/{{.}}" hx-target="#ticket-detail" hx-swap="outerHTML" data-activity-refresh>{{t "tickets.timeline.refresh"}}</button></div></div>{{end}}{{end}}
 {{define "notification_panel"}}<div class="notifications-overlay">
   <div class="notifications-backdrop" data-notifications-close aria-hidden="true"></div>
   <section class="notifications-panel" role="dialog" aria-modal="true" aria-labelledby="notifications-panel-title" tabindex="-1">

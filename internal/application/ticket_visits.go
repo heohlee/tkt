@@ -52,3 +52,17 @@ func (s *TicketVisitService) Changed(ctx context.Context, actor domain.User, tic
 	includeInternal := NewPolicy().Capabilities(actor.Role).Require(CapCommentInternal)
 	return s.visits.Changed(ctx, actor.ID, ticketIDs, includeInternal)
 }
+
+// TicketActivitySince reports whether the ticket changed for the actor after
+// the page that carried since was rendered (issue #545, S5): the detail's own
+// read scope and the timeline's comment visibility, so nobody is told about a
+// ticket they can no longer open or a comment they cannot read, and the
+// actor's own actions never count.
+func TicketActivitySince(ctx context.Context, tickets TicketStore, actor domain.User, ticketID int64, since VisitMark) (bool, error) {
+	store, ok := tickets.(TicketActivityStore)
+	if !ok {
+		return false, nil
+	}
+	includeInternal := NewPolicy().Capabilities(actor.Role).Require(CapCommentInternal)
+	return store.ActivitySince(ctx, ticketID, readQuery(ctx, actor, TicketQuery{}), since, actor.ID, includeInternal)
+}

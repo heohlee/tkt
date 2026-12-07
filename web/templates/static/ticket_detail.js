@@ -1211,6 +1211,30 @@
     fitTitle(document.getElementById("ticket-title")),
   );
 
+  // The "New activity" notice (issue #545, S5) rides the bell's own poll: the
+  // mark this render shows is added to that request, and the answer fills the
+  // empty #activity-notice slot out of band. Once the notice shows, the mark
+  // is no longer sent, so the reader is told once and nothing is re-announced;
+  // Refresh re-renders the detail, whose fresh slot carries the new mark.
+  document.addEventListener("htmx:configRequest", (event) => {
+    const slot = document.getElementById("activity-notice");
+    if (!slot || slot.firstElementChild || event.detail.elt.id !== "notification-bell") return;
+    event.detail.parameters.activity_ticket = slot.dataset.activityTicket;
+    event.detail.parameters.activity_audit = slot.dataset.activityAudit;
+    event.detail.parameters.activity_comment = slot.dataset.activityComment;
+  });
+
+  // Refresh removes its own button with the swap, so the focus moves to the
+  // Activity heading instead of falling back to the page.
+  document.addEventListener("htmx:afterSettle", (event) => {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!(source instanceof Element) || !source.hasAttribute("data-activity-refresh")) return;
+    const heading = document.querySelector("#ticket-detail .detail-activity h2");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  });
+
   const initialize = () => {
     syncAfterSwap();
     foldProperties();

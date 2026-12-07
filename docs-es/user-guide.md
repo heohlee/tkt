@@ -206,6 +206,13 @@ terminado · se atiende a mano** cuando el ticket se reabrió o se rechazó su r
 Cada entrada de la actividad nombra quién la hizo. Lo que un flujo hace por su cuenta, como pasar
 el ticket a **en curso** después de una toma o a **resuelto** cuando se completa el último paso,
 va firmado por **Sistema**.
+va firmado por **Sistema**.
+
+Mientras un ticket está abierto, un cambio que otra persona hace y que podés ver (un comentario,
+un cambio de estado o de espera, una asignación, un paso) muestra **Actividad nueva · Actualizar**
+arriba de la actividad, en la próxima consulta de la campana. La página nunca se recarga sola;
+**Actualizar** pone el ticket al día y conserva la respuesta que estás escribiendo, su casilla
+**Interno** y los archivos que elegiste.
 
 ## Notificaciones y preferencias
 
