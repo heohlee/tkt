@@ -84,7 +84,13 @@ func TestAgentQueueContextBatchesPageIDsAndResolvesFacts(t *testing.T) {
 	if a.Position != nil {
 		t.Fatalf("assigned row must carry no claim position, got %d", *a.Position)
 	}
+	if a.AssigneeName != "Ava" {
+		t.Fatalf("assigned row assignee = %q, want %q", a.AssigneeName, "Ava")
+	}
 	c := got[claim]
+	if c.AssigneeName != "" {
+		t.Fatalf("unassigned row assignee = %q, want empty", c.AssigneeName)
+	}
 	if c.DeskName != "Desk A" {
 		t.Fatalf("claim desk = %q, want current pinned claim desk %q", c.DeskName, "Desk A")
 	}
@@ -348,12 +354,16 @@ func TestAgentQueueContextEmptyInputReturnsEmptyWithoutQuery(t *testing.T) {
 
 // TestAgentQueueContextRejectsOversizedBatch proves the batch bound fails
 // closed: more than the bounded four pages of ids (one per My work section,
-// issue #543) is a caller bug, never a silently truncated answer.
+// issue #543) is a caller bug, never a silently truncated answer, while a batch
+// of exactly the bound is answered.
 func TestAgentQueueContextRejectsOversizedBatch(t *testing.T) {
 	s := newTestDB(t)
 	ids := make([]int64, application.MaxAgentQueueContextBatch+1)
 	for i := range ids {
 		ids[i] = int64(i + 1)
+	}
+	if got, err := newTicketStore(s.db).AgentQueueContext(context.Background(), ids[:application.MaxAgentQueueContextBatch]); err != nil || got == nil {
+		t.Fatalf("a batch of exactly the bound must be answered, got rows=%v err=%v", got, err)
 	}
 	got, err := newTicketStore(s.db).AgentQueueContext(context.Background(), ids)
 	if err == nil || got != nil {

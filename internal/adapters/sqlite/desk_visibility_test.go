@@ -239,51 +239,96 @@ func TestTeammatesSectionListsTheOpenTicketsTeammatesHold(t *testing.T) {
 	}
 }
 
-// TestTeammatesQueryPlanUsesIndexes reads the plan of the section's list query:
-// the open tickets are found through the state index, and the desk arm's
-// correlated lookups are keyed reads (the run by its ticket, the version by its
-// id, the audit trail by its ticket index, the membership by its primary key and
-// the user by id). The section is one statement with no per-row scan of another
-// table, whatever the page. (The one full read of desk_members is the claim
-// arm's list of the actor's desks, computed once per statement.)
+// TestAssignableScopeAdmitsOnlyActiveDeskTeammates proves the WRITE-side desk
+// arm through ScopeAssignable, the read the assignment service runs before its
+// own target rules: an active member of the ticket's desk reaches a teammate's
+// ticket; an agent of another desk, a member removed from the desk, a
+// deactivated member and the desk-mates of an assignee from outside the desk do
+// not.
+func TestAssignableScopeAdmitsOnlyActiveDeskTeammates(t *testing.T) {
+	f := newTeammateFixture(t)
+	reaches := func(title string, userID int64) bool {
+		t.Helper()
+		_, err := f.s.TicketStore().GetByID(context.Background(), f.ids[title],
+			application.TicketQuery{Scope: application.ScopeAssignable, ActorID: userID})
+		if err == nil {
+			return true
+		}
+		if !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("assignable read of %q as %d: %v", title, userID, err)
+		}
+		return false
+	}
+	// Nina is in Networking only; the General ticket below is held by Hugo, who
+	// is outside General, so Nina is a desk-mate of the assignee, not of the
+	// ticket's desk.
+	nina := seedUserRole(t, f.s, "Nina", "nina@example.com", true, domain.RoleAgent)
+	addDeskMember(t, f.s, f.networking, nina)
+	seedRoutedTicket(t, f, 8, "General held outside", f.general, &f.hugo, domain.StateInProgress, domain.PriorityMedium, testClock.Add(7*time.Minute))
+
+	if !reaches("General low old", f.eva) {
+		t.Error("an active desk member must reach a teammate's ticket")
+	}
+	if !reaches("General held outside", f.eva) || !reaches("General held outside", f.hugo) {
+		t.Error("the desk member and the outside assignee must reach the ticket")
+	}
+	if reaches("General low old", f.hugo) {
+		t.Error("an agent of another desk reaches the ticket")
+	}
+	if reaches("General held outside", nina) {
+		t.Error("a desk-mate of an assignee from outside the desk reaches the ticket")
+	}
+
+	mustExec(t, f.s, `UPDATE users SET active = 0 WHERE id = ?`, f.bruno)
+	if reaches("Own ticket", f.bruno) {
+		t.Error("a deactivated member reaches a teammate's ticket")
+	}
+	mustExec(t, f.s, `DELETE FROM desk_members WHERE desk_id = ? AND user_id = ?`, f.general, f.eva)
+	if reaches("General low old", f.eva) {
+		t.Error("a member removed from the desk reaches its ticket")
+	}
+}
+
+// TestTeammatesQueryPlanUsesIndexes reads the plan of the section's list query,
+// newest first and by priority: the tickets are read through an index and every
+// correlated lookup of the desk arm (the run, the version, the audit trail, the
+// membership and the user) is a keyed SEARCH, never a per-ticket SCAN. Index
+// names are not asserted: SQLite may rename its automatic indexes or pick
+// another one without any change in behaviour.
 func TestTeammatesQueryPlanUsesIndexes(t *testing.T) {
 	f := newTeammateFixture(t)
-	where, args := buildTicketWhere(teammatesQuery(f.eva))
-	rows, err := f.s.db.QueryContext(context.Background(), `EXPLAIN QUERY PLAN SELECT t.id FROM tickets t `+where+` `+orderByCreatedDesc+` LIMIT 10`, args...)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-	defer rows.Close()
-	var plan []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
+	for _, sortByPriority := range []bool{false, true} {
+		q := teammatesQuery(f.eva)
+		q.SortByPriority = sortByPriority
+		where, args := buildTicketWhere(q)
+		rows, err := f.s.db.QueryContext(context.Background(), `EXPLAIN QUERY PLAN SELECT t.id FROM tickets t `+where+` `+orderBy(q)+` LIMIT 10`, args...)
+		if err != nil {
+			t.Fatalf("explain: %v", err)
 		}
-		plan = append(plan, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("plan rows: %v", err)
-	}
-	joined := strings.Join(plan, "\n")
-	t.Logf("query plan:\n%s", joined)
-	for _, want := range []string{
-		"SEARCH t USING INDEX idx_tickets_state_created",
-		"SEARCH da USING INDEX idx_audit_ticket (ticket_id=?)",
-		"SEARCH tm USING COVERING INDEX sqlite_autoindex_desk_members_1 (desk_id=? AND user_id=?)",
-		"SEARCH tu USING INTEGER PRIMARY KEY",
-		"SEARCH dr USING INTEGER PRIMARY KEY",
-		"SEARCH dv USING INTEGER PRIMARY KEY",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("plan must contain %q", want)
+		var plan []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("scan plan: %v", err)
+			}
+			plan = append(plan, detail)
 		}
-	}
-	for _, line := range plan {
-		for _, alias := range []string{"SCAN da", "SCAN tm", "SCAN tu", "SCAN dr", "SCAN dv"} {
-			if strings.HasPrefix(line, alias) {
-				t.Errorf("the desk arm scans a table per ticket: %q", line)
+		if err := rows.Err(); err != nil {
+			t.Fatalf("plan rows: %v", err)
+		}
+		rows.Close()
+		t.Logf("query plan (by priority: %v):\n%s", sortByPriority, strings.Join(plan, "\n"))
+		for _, alias := range []string{"t", "da", "tm", "tu", "dr", "dv"} {
+			searched := false
+			for _, line := range plan {
+				searched = searched || strings.HasPrefix(line, "SEARCH "+alias+" ")
+				if strings.HasPrefix(line, "SCAN "+alias+" ") || line == "SCAN "+alias {
+					t.Errorf("by priority %v: the plan scans %s: %q", sortByPriority, alias, line)
+				}
+			}
+			if !searched {
+				t.Errorf("by priority %v: the plan has no keyed SEARCH of %s", sortByPriority, alias)
 			}
 		}
 	}

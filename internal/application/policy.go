@@ -161,7 +161,7 @@ const (
 	ScopeOwned                         // requester = self
 	ScopeAssigned                      // user_id = self
 	ScopeAll                           // full queue
-	ScopeAssignable                    // agent assignment scope: self or unassigned
+	ScopeAssignable                    // agent assignment scope: self, unassigned, or a ticket of a desk the actor belongs to
 	// ScopeAssignedOrClaimable is the agent READ scope (design S6, issue #543):
 	// assigned to the actor, OR an active workflow run whose pinned immutable step
 	// at the current cursor is assign_to_desk[claim] whose desk contains the actor,
@@ -268,14 +268,20 @@ func (p *Policy) ReadScope(role domain.Role) TicketScope {
 // ticket or one waiting for a claim (issue #543) — is refused as forbidden,
 // the project's answer to an action the reader is not allowed; a ticket the
 // actor cannot view at all stays NotFound, so the refusal never reveals a
-// ticket's existence to somebody outside its desk.
+// ticket's existence to somebody outside its desk. A second read that fails
+// for any other reason (a cancelled context, a store error) reports that
+// failure, never a missing ticket.
 func mutableTicket(ctx context.Context, tickets TicketStore, actor domain.User, ticketID int64) (*domain.Ticket, error) {
 	t, err := tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
 	if err == nil || !errors.Is(err, domain.ErrNotFound) {
 		return t, err
 	}
-	if _, readErr := tickets.GetByID(ctx, ticketID, readQuery(ctx, actor, TicketQuery{})); readErr == nil {
+	_, readErr := tickets.GetByID(ctx, ticketID, readQuery(ctx, actor, TicketQuery{}))
+	switch {
+	case readErr == nil:
 		return nil, domain.NewForbiddenError(ErrMsgTicketViewOnly)
+	case !errors.Is(readErr, domain.ErrNotFound):
+		return nil, readErr
 	}
 	return nil, err
 }

@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -233,7 +234,29 @@ func TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys(t *testing.T) {
 		}
 		return u
 	}
-	eva, hugo := user("eva-desk@example.com"), user("hugo-networks@example.com")
+	bruno, eva, hugo := user("bruno-desk@example.com"), user("eva-desk@example.com"), user("hugo-networks@example.com")
+	all, err := store.TicketStore().List(ctx, application.TicketQuery{Scope: application.ScopeAll}, application.Page{Limit: 10})
+	if err != nil {
+		t.Fatalf("list every ticket: %v", err)
+	}
+	assignees := map[string]*int64{}
+	for _, tk := range all {
+		assignees[tk.Title] = tk.UserID
+	}
+	for title, want := range map[string]*domain.User{"Production server down": bruno, "Design licence request": nil, "Switch offline": hugo} {
+		got, ok := assignees[title]
+		switch {
+		case !ok:
+			t.Errorf("the fixture has no ticket %q", title)
+		case want == nil && got != nil:
+			t.Errorf("%q assignee = %d, want it waiting for a claim", title, *got)
+		case want != nil && (got == nil || *got != want.ID):
+			t.Errorf("%q assignee = %v, want %s (%d)", title, got, want.Email, want.ID)
+		}
+	}
+	if len(all) != 3 {
+		t.Errorf("the fixture holds %d tickets, want 3", len(all))
+	}
 	titles := func(actor *domain.User) string {
 		tickets, err := store.TicketStore().List(ctx, application.TicketQuery{Scope: application.ScopeAssignedOrClaimable, ActorID: actor.ID}, application.Page{Limit: 10})
 		if err != nil {
@@ -243,6 +266,7 @@ func TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys(t *testing.T) {
 		for _, tk := range tickets {
 			out = append(out, tk.Title)
 		}
+		sort.Strings(out)
 		return strings.Join(out, ", ")
 	}
 	if got := titles(eva); got != "Design licence request, Production server down" {
@@ -250,5 +274,23 @@ func TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys(t *testing.T) {
 	}
 	if got := titles(hugo); got != "Switch offline" {
 		t.Fatalf("Hugo reads %q, want only his own Networks ticket", got)
+	}
+}
+
+// TestFixtureFlagsRefuseTheCombination: the two opt-in fixtures are separate
+// runs, so asking for both is refused with a message naming both flags instead
+// of silently running only the first.
+func TestFixtureFlagsRefuseTheCombination(t *testing.T) {
+	err := checkFixtureFlags("Wanda:wanda@example.com:google", true)
+	if err == nil || !strings.Contains(err.Error(), "--pending-fixture") || !strings.Contains(err.Error(), "--desk-fixture") {
+		t.Fatalf("both fixtures = %v, want a refusal naming both flags", err)
+	}
+	for _, tc := range []struct {
+		pending string
+		desk    bool
+	}{{"", false}, {"Wanda:wanda@example.com:google", false}, {"", true}} {
+		if err := checkFixtureFlags(tc.pending, tc.desk); err != nil {
+			t.Errorf("checkFixtureFlags(%q, %v) = %v, want accepted", tc.pending, tc.desk, err)
+		}
 	}
 }

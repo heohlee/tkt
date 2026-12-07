@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/heohlee/tkt/internal/application"
@@ -197,12 +198,20 @@ var deskVisibilityActions = []struct {
 		return &domain.NotFoundError{Kind: "candidate", ID: actor.ID}
 	}},
 	{"reassign to self", func(h *deskVisibilityHarness, actor domain.User) error {
+		// The holder hands it on instead: "self" is already theirs.
+		target, reason := actor.ID, "Covering the absence"
 		if actor.ID == h.assigneeID {
-			// The holder hands it on instead: "self" is already theirs.
-			_, err := h.svc.Assign(context.Background(), actor, h.ticket.ID, ptr(h.actors["teammate"].ID), "Going on leave")
-			return err
+			target, reason = h.actors["teammate"].ID, "Going on leave"
 		}
-		_, err := h.svc.Assign(context.Background(), actor, h.ticket.ID, &actor.ID, "Covering the absence")
+		_, err := h.svc.Assign(context.Background(), actor, h.ticket.ID, &target, reason)
+		// An allowed cell stores the new holder; a refused one keeps the old.
+		want := target
+		if err != nil {
+			want = h.assigneeID
+		}
+		if got := h.tickets.tickets[h.ticket.ID].UserID; got == nil || *got != want {
+			return fmt.Errorf("stored assignee = %v, want %d (Assign: %v)", got, want, err)
+		}
 		return err
 	}},
 	{"reassign to other", func(h *deskVisibilityHarness, actor domain.User) error {
@@ -366,5 +375,33 @@ func TestDeskTeammateIsNotNotifiedForBeingInTheDesk(t *testing.T) {
 	}
 	if !told {
 		t.Fatal("a following teammate must hear the priority change")
+	}
+}
+
+// readScopeFailingStore misses every strict-scope read and fails the read-scope
+// lookup that follows with err, the shape of a cancelled context or a store
+// failure during a change's second read.
+type readScopeFailingStore struct {
+	*fakeTicketStore
+	err error
+}
+
+func (s readScopeFailingStore) GetByID(ctx context.Context, id int64, q application.TicketQuery) (*domain.Ticket, error) {
+	if q.Scope == application.ScopeAssignedOrClaimable {
+		return nil, s.err
+	}
+	return nil, &domain.NotFoundError{Kind: "ticket", ID: id}
+}
+
+// TestChangeSurfacesTheReadScopeLookupFailure: when a change misses the strict
+// scope and the read-scope lookup then fails with anything but not-found, the
+// change reports that failure instead of a ticket that does not exist.
+func TestChangeSurfacesTheReadScopeLookupFailure(t *testing.T) {
+	h := newDeskVisibilityHarness(t)
+	store := readScopeFailingStore{fakeTicketStore: h.tickets, err: context.Canceled}
+	svc := application.NewTicketService(store, h.users, h.categories, h.tx, nil, h.clock)
+	_, err := svc.Transition(context.Background(), h.actors["teammate"], h.ticket.ID, domain.StateResolved, "")
+	if !errors.Is(err, context.Canceled) || errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("Transition = %v, want the read failure, not a missing ticket", err)
 	}
 }

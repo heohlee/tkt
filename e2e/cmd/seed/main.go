@@ -44,7 +44,11 @@ func main() {
 		"add the desk-visibility fixture (issue #543) to a database the default run already seeded")
 	flag.Parse()
 	if *dbPath == "" {
-		fmt.Fprintln(os.Stderr, `usage: go run ./e2e/cmd/seed/main.go --db=<path> [--pending-fixture="<name>:<email>:<google|microsoft>"]`)
+		fmt.Fprintln(os.Stderr, `usage: go run ./e2e/cmd/seed/main.go --db=<path> [--pending-fixture="<name>:<email>:<google|microsoft>" | --desk-fixture]`)
+		os.Exit(1)
+	}
+	if err := checkFixtureFlags(*pendingFixture, *deskFixture); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 
@@ -241,6 +245,16 @@ func seedPendingFixture(ctx context.Context, store *sqlite.Store, spec string, a
 		return pendingFixture{}, fmt.Errorf("create the waiting account %q: %w", email, err)
 	}
 	return pendingFixture{User: user, Identity: identity}, nil
+}
+
+// checkFixtureFlags refuses both opt-in fixtures in one run: each is its own run
+// that returns before anything else, so a combined request would silently seed
+// only the first.
+func checkFixtureFlags(pendingFixture string, deskFixture bool) error {
+	if pendingFixture != "" && deskFixture {
+		return errors.New("--pending-fixture and --desk-fixture are separate runs: pass one of them per run")
+	}
+	return nil
 }
 
 // The desk fixture (issue #543): who and what the desk-visibility journeys read.
