@@ -163,8 +163,11 @@ type recipients struct {
 // notification kind), so none of them can widen ticket access: following a
 // ticket, being mentioned in it, or being named by somebody else never grants
 // scope, because this is a read of the same scope the ticket detail route
-// applies (policy.go ReadScope: an agent widens to assigned OR claim-pending on
-// their desk, a requester to their own tickets, admin/root to the whole queue).
+// applies (policy.go ReadScope: an agent widens to assigned, claim-pending on
+// their desk, or any ticket of their desks (issue #543), a requester to their
+// own tickets, admin/root to the whole queue). A desk teammate is therefore a
+// follower and a mention candidate, yet hears about a ticket only as one of
+// those: nothing here fans a change out to a whole desk.
 //
 // The role must also hold CapCommentInternal, which is what makes the candidate
 // STAFF: a requester is never a follower and never a mention. An inactive
@@ -403,7 +406,8 @@ func alertNotifications(t *domain.Ticket, kind domain.NotificationKind, at time.
 // NotificationTicketQuery is the ticket READ scope the notification panel uses
 // to load the facts it shows for one row (the ticket number and its title). It
 // is exactly the scope the ticket DETAIL route applies — an agent widens to
-// their assigned and claimable tickets, a requester to their own, staff to the
+// their assigned and claimable tickets and their desks' tickets (issue #543),
+// a requester to their own, staff to the
 // whole queue — so a row can never display facts about a ticket the reader
 // cannot open, and opening the row re-checks the same scope on the detail route
 // (issue #344, S16).

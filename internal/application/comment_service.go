@@ -87,7 +87,11 @@ func (s *CommentService) AddWithAttachments(ctx context.Context, actor domain.Us
 	if vis == domain.CommentInternal && !NewPolicy().Capabilities(actor.Role).Require(CapCommentInternal) {
 		return nil, domain.NewForbiddenError(domain.ErrMsgUserCannotCommentInternal)
 	}
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	// Whoever can view the ticket may comment on it (issue #543): its assignee,
+	// a member of its desk — a teammate, or anybody the desk is asked to claim
+	// it — its requester and admin/root. The READ scope is the gate, so the
+	// composer the detail renders and the write it posts can never disagree.
+	t, err := s.tickets.GetByID(ctx, ticketID, readQuery(ctx, actor, TicketQuery{}))
 	if err != nil {
 		return nil, err
 	}

@@ -276,20 +276,25 @@ func (s *FollowService) followerRecipients(ctx context.Context, ticketID int64) 
 // it exists because a claim is exactly what makes that stored proof stale: the
 // completion assigns the ticket to the acting agent and moves the run past the
 // claim step in the same transaction that notifies the followers, so every other
-// member of that desk loses the ticket in the instant they would hear about it.
+// member of that desk loses the claim in the instant they would hear about it.
 //
-// Eligibility is therefore a property of the resulting facts — assignee, state
-// and the workflow position the plan is about to persist — and the desk arm of it
-// is decided by REAL membership of the desk the run still waits on. Nothing here
-// infers access from a follower row, from the desk the ticket is leaving, or from
-// two claim steps naming the same desk.
+// Eligibility is therefore a property of the resulting facts — assignee, state,
+// the workflow position and the desk the plan is about to persist — and the
+// desk arms of it are decided by REAL membership of that desk. Nothing here
+// infers access from a follower row or from the desk the ticket is leaving.
+//
+// The resulting desk (issue #543) is the desk of the routing step the run will
+// rest on, else the desk of the plan's last routing operation, exactly the two
+// facts the ticket store's desk expression reads once the plan is persisted.
+// A plan that routes nowhere leaves both the desk and the assignee as stored, so
+// the stored-row proof (canStaffOpenTicket) answers for the result unchanged.
 //
 // The plan is the same-transaction input of the unit of work, which rechecks the
 // snapshot's facts and fails a stale submission with zero writes, so these facts
 // are the ones the transaction persists. One window stays open and is documented
 // on canStaffOpenResultingTicket: a membership change between this read and the
 // apply is not rechecked by the adapter, which inserts the rows it is given.
-func (s *FollowService) followerRecipientsForResulting(ctx context.Context, after domain.Ticket, def domain.WorkflowDefinition, cursor int, runStatus string) ([]verifiedRecipient, error) {
+func (s *FollowService) followerRecipientsForResulting(ctx context.Context, after domain.Ticket, def domain.WorkflowDefinition, cursor int, ops []WorkflowOperation) ([]verifiedRecipient, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -297,9 +302,9 @@ func (s *FollowService) followerRecipientsForResulting(ctx context.Context, afte
 	if err != nil {
 		return nil, err
 	}
-	deskID, claimPending := resultingClaimDesk(def, cursor, runStatus, after.State)
+	deskID, routed := resultingDesk(def, cursor, ops)
 	var members map[int64]bool
-	if claimPending {
+	if routed {
 		members, err = s.deskMemberIDs(ctx, deskID)
 		if err != nil {
 			return nil, err
@@ -307,7 +312,16 @@ func (s *FollowService) followerRecipientsForResulting(ctx context.Context, afte
 	}
 	var out []verifiedRecipient
 	for _, u := range followersOf {
-		if !canStaffOpenResultingTicket(u, after, claimPending, members) {
+		var can bool
+		if routed {
+			can = canStaffOpenResultingTicket(u, after, members)
+		} else {
+			can, err = canStaffOpenTicket(ctx, s.tickets, u, after.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if !can {
 			continue
 		}
 		out = append(out, verifiedRecipient{recipient: *recipientOf(&u)})
@@ -318,18 +332,19 @@ func (s *FollowService) followerRecipientsForResulting(ctx context.Context, afte
 // canStaffOpenResultingTicket reports whether u may open the ticket a plan leaves
 // behind, as the staff member their follower row says they are. It is the
 // plan-time twin of canStaffOpenTicket: the same role gate and the same
-// policy.ReadScope arms, applied to the resulting assignee instead of to the
-// stored row. The claim arm needs the resulting desk's member set, which
-// deskMemberIDs reads from the desk store; a service without that collaborator
-// passes a nil set and admits nobody through it.
+// policy.ReadScope arms, applied to the resulting assignee and the resulting
+// desk instead of to the stored row. members is the resulting desk's member
+// set, which deskMemberIDs reads from the desk store; a service without that
+// collaborator passes a nil set and admits nobody through the desk arms.
 //
 // Applying the same arms is what keeps following from ever granting access: an
-// agent reads the result as its assignee or as a member of the desk a claim still
-// waits on, a requester as their own ticket, and admin/root as the whole queue.
-// A least_loaded plan selects its assignee inside the transaction, so the assignee
-// this predicate sees there is the snapshot holder whose rows the plan already
-// defers; the selected member is addressed by the routing step itself.
-func canStaffOpenResultingTicket(u domain.User, after domain.Ticket, claimPending bool, members map[int64]bool) bool {
+// agent reads the result as its assignee or as an active member of the desk the
+// ticket ends up on (the claim pending there is one case of it), a requester as
+// their own ticket, and admin/root as the whole queue. A least_loaded plan
+// selects its assignee inside the transaction, so the assignee this predicate
+// sees there is the snapshot holder whose rows the plan already defers; the
+// selected member is addressed by the routing step itself.
+func canStaffOpenResultingTicket(u domain.User, after domain.Ticket, members map[int64]bool) bool {
 	if !u.Role.Valid() || !u.Active {
 		return false
 	}
@@ -345,26 +360,36 @@ func canStaffOpenResultingTicket(u domain.User, after domain.Ticket, claimPendin
 		if after.UserID != nil && *after.UserID == u.ID {
 			return true
 		}
-		return claimPending && members[u.ID]
+		// A claim pending on the resulting desk and a teammate's ticket on it are
+		// both membership of that one desk.
+		return members[u.ID]
 	default:
 		return false
 	}
 }
 
-// resultingClaimDesk returns the desk a claim step still waits on once the plan
-// has run, and false when the plan leaves no claim pending. It mirrors the claim
-// half of the agent read scope (the ticket store's claimable predicate): the run
-// stays active, the ticket is not terminal, and the cursor points at an
-// assign_to_desk step whose strategy is claim.
-func resultingClaimDesk(def domain.WorkflowDefinition, cursor int, runStatus string, state domain.State) (int64, bool) {
-	if runStatus != "active" || domain.IsClosed(state) || cursor < 0 || cursor >= len(def) {
-		return 0, false
+// resultingDesk returns the desk the ticket's desk expression will read once the
+// plan is persisted, and false when the plan does not route the ticket: the desk
+// of the assign_to_desk step the run rests on, else the desk of the plan's last
+// routing operation (a claim or a least_loaded assignment both write the
+// workflow_assignment row that carries a desk).
+func resultingDesk(def domain.WorkflowDefinition, cursor int, ops []WorkflowOperation) (int64, bool) {
+	if cursor >= 0 && cursor < len(def) {
+		if step := def[cursor]; step.Type == domain.StepAssignToDesk && step.AssignToDesk != nil {
+			return step.AssignToDesk.DeskID, true
+		}
 	}
-	step := def[cursor]
-	if step.Type != domain.StepAssignToDesk || step.AssignToDesk == nil || step.AssignToDesk.Strategy != domain.StrategyClaim {
-		return 0, false
+	var deskID int64
+	routed := false
+	for _, op := range ops {
+		switch o := op.(type) {
+		case ClaimAssignmentOperation:
+			deskID, routed = o.DeskID, true
+		case LeastLoadedAssignmentOperation:
+			deskID, routed = o.DeskID, true
+		}
 	}
-	return step.AssignToDesk.DeskID, true
+	return deskID, routed
 }
 
 // deskMemberIDs reads the desk's members as the set the eligibility test needs.

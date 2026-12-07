@@ -369,13 +369,20 @@ type AgentTicketRowContext struct {
 	// strategy AND the ticket is currently unassigned (claimable context).
 	// Every other state leaves it nil.
 	Position *int
+	// AssigneeName is the current assignee's display name, read in the same
+	// batched query, for the "Assigned to teammates" rows (issue #543). An
+	// unassigned ticket, or an assignee row that no longer exists, yields "".
+	AssigneeName string
 }
 
 // MaxAgentQueueContextBatch bounds the agent queue row-context read (issue
 // #122): one page of tickets is answered by ONE bounded batched query, and a
 // caller requesting more than this many ids in a single call is a bug that
-// implementations must refuse (fail closed, never silently truncate).
-const MaxAgentQueueContextBatch = 20
+// implementations must refuse (fail closed, never silently truncate). My work
+// batches one page of each of its four sections (assigned, resolved and closed,
+// available to claim, assigned to teammates — issue #543), so the bound is
+// four pages.
+const MaxAgentQueueContextBatch = 4 * PageSize
 
 // AgentQueueContextStore is the OPTIONAL batched read-model capability behind
 // the agent queue rows. SearchService discovers it by type assertion on its
@@ -1853,6 +1860,10 @@ const (
 	// The export handler chooses it for a requester; nothing a caller sends can
 	// select, widen or narrow it.
 	TicketSectionRequesterExport
+	// TicketSectionTeammates is the agent's "Assigned to teammates" section
+	// (issue #543): the tickets of the agent's desks that somebody else holds.
+	// Like the other agent sections it narrows the read scope, never widens it.
+	TicketSectionTeammates
 )
 
 // TicketQuery is the filter set shared by list, count, and search queries
@@ -1916,7 +1927,9 @@ type TicketQuery struct {
 	Section TicketSection
 	// Scope restricts the query to the actor's ticket access scope
 	// (ticket-access spec): ScopeOwned → requester = self, ScopeAssigned →
-	// assignee = self, ScopeAll → full queue. ScopeNone (zero) denies all.
+	// assignee = self, ScopeAssignedOrClaimable → assignee = self, a claim
+	// pending on the actor's desk, or a ticket of the actor's desk (issue #543),
+	// ScopeAll → full queue. ScopeNone (zero) denies all.
 	Scope TicketScope
 	// ActorID is the session user whose scope applies (the requester for
 	// ScopeOwned, the assignee for ScopeAssigned).
