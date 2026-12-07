@@ -33,6 +33,8 @@ An issue is optional; when one exists, it governs the change: it is the intent a
 
 `.github/ISSUE_TEMPLATE/` has a bug report form (title `[Bug] `, applies `type:bug`) and a feature request form (title `[Feature] `, applies `type:feature`). Docs and chore issues, and anything outside the forms, are created with `gh issue create` and labeled by hand.
 
+The forms apply only on the web; `gh issue create` and the API accept any body. A bug or feature issue created that way uses its form's headings anyway, in the form's order: Observed behavior, Expected behavior, Reproduction steps and Additional context for a bug; Problem or use case, Proposed outcome and Additional context for a feature.
+
 ### Label Taxonomy
 
 | Group | Rule | Values |
@@ -111,6 +113,12 @@ These are the prefixes this repository uses; do not invent others. The issue num
 ## Pull Requests
 
 - The PR body follows `.github/PULL_REQUEST_TEMPLATE.md`: Summary, Scope, Changes, Verification and Related issue. Describe observed verification, not intended checks; anything not tried is stated as not verified.
+- Write issue and PR bodies short, and say each thing once:
+  - Summary is one sentence with the outcome. The problem lives in the issue; do not restate it.
+  - Scope lists what changes for the person using the product, one line each, without the how. Mark a breaking change there.
+  - Changes holds only what a reviewer cannot infer from Scope: migrations, contract changes, unusual decisions.
+  - Verification states what ran and what did not, not the story of how.
+  - An issue states each problem once and each expected outcome once, as a checklist. Mention what is left out only when a reviewer trying the change would run into it.
 - When an issue exists, link it with a standalone `Closes #<n>` line. No check requires the line; a missing issue or link never blocks a PR.
 - Labels on the PR are optional. Do not add a `type:*` label to satisfy a rule; when an issue exists, its labels carry the classification.
 - Pending or failing required checks block merge. Check definitions live under `.github/workflows/`; point at them rather than duplicating their flags, and do not claim a check that has no workflow. Which checks are merge-blocking is set by repository protection on `main`; the workflow files alone do not establish it.
