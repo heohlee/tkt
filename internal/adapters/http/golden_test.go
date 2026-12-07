@@ -993,7 +993,7 @@ func TestGoldenTicketDetailRequesterResolvedRequesterView(t *testing.T) {
 		`class="card resolution-confirmation"`,
 		`Resolution confirmation`,
 		`Is your issue solved?`,
-		`Support marked this ticket as resolved. Confirm the result or return it to the team if you still need help.`,
+		`Support marked this ticket as resolved.</p>`,
 		`action="/tickets/1/confirmation"`,
 		`hx-post="/tickets/1/confirmation"`,
 		`name="decision" value="confirm"`,
@@ -1128,7 +1128,8 @@ func TestTicketDetailPresentationContract(t *testing.T) {
 		`name="to"`,
 		`id="comment-body"`,
 		`name="internal" value="1"`,
-		`Internal comment`,
+		`hx-preserve="true"> Internal</label>`,
+		`<span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>`,
 		`class="timeline-entry timeline-comment internal"`,
 		`--internal-comment-bg`,
 		// Issue #541: Put on hold is a visible header button, no "•••" menu.
@@ -1155,7 +1156,7 @@ func TestTicketDetailPresentationContract(t *testing.T) {
 	if !strings.Contains(userBody, `name="visibility" value="public"`) {
 		t.Errorf("user comment form must submit public visibility, got: %s", userBody)
 	}
-	if strings.Contains(userBody, `name="internal"`) || strings.Contains(userBody, `Internal comment`) {
+	if strings.Contains(userBody, `name="internal"`) || strings.Contains(userBody, `Add internal note`) || !strings.Contains(userBody, `type="submit">Reply</button>`) {
 		t.Errorf("user comment form must not render internal controls, got: %s", userBody)
 	}
 }

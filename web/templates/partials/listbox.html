@@ -10,7 +10,7 @@
 */}}
 {{define "listbox"}}
         <div class="listbox" data-listbox>
-          <button id="{{.ID}}" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="{{.ID}}-options">
+          <button id="{{.ID}}" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="{{.ID}}-options"{{if eq .Kind "person"}} title="{{.Current}}"{{end}}>
 {{if eq .Kind "priority"}}            <span class="priority-dot {{.Level}}" aria-hidden="true"></span>
 {{else}}            <span class="person-mark{{if not .Initials}} is-empty{{end}}" aria-hidden="true">{{if .Initials}}{{.Initials}}{{else}}–{{end}}</span>
 {{end}}            <span class="listbox-current">{{.Current}}</span>

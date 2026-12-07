@@ -146,6 +146,41 @@
     return titleState;
   };
 
+  // The title is a <textarea> so a long title wraps instead of clipping (issue
+  // #544), but it keeps the one-line contract of the input it replaced: Enter
+  // saves the form the way an input's implicit submission did, and a newline,
+  // typed or pasted, becomes a space before any listener reads the value. A
+  // browser without field-sizing grows the field to its content here.
+  const isTitleField = (target) =>
+    target instanceof HTMLTextAreaElement && target.id === "ticket-title";
+
+  const fitTitle = (field) => {
+    if (!field || (window.CSS && CSS.supports("field-sizing", "content"))) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  };
+
+  document.addEventListener("keydown", (event) => {
+    if (!isTitleField(event.target) || event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    event.target.form.requestSubmit();
+  });
+
+  document.addEventListener(
+    "input",
+    (event) => {
+      const field = event.target;
+      if (!isTitleField(field)) return;
+      if (/[\r\n]/.test(field.value)) {
+        const caret = field.selectionStart;
+        field.value = field.value.replace(/\r\n?|\n/g, " ");
+        field.setSelectionRange(caret, caret);
+      }
+      fitTitle(field);
+    },
+    true,
+  );
+
   const titleDirty = () => {
     const state = titleGuard();
     return state ? state.input.value !== state.initial : false;
@@ -1133,9 +1168,14 @@
     if (toggle) placeMentions(popover, toggle.getBoundingClientRect());
   });
 
+  document.addEventListener("htmx:afterSettle", () =>
+    fitTitle(document.getElementById("ticket-title")),
+  );
+
   const initialize = () => {
     syncAfterSwap();
     foldProperties();
+    fitTitle(document.getElementById("ticket-title"));
   };
   foldProperties();
   narrow.addEventListener("change", foldProperties);

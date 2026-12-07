@@ -12,9 +12,9 @@
       <input type="file" id="comment-attachments" name="attachments" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.txt,.csv,.log,.zip">
     </label>
     <div class="checkbox-field comment-internal">
-      <label for="comment-internal"><input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true"> Internal comment</label>
+      <label for="comment-internal"><input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true"> Internal</label>
     </div>
-    <button class="btn primary comment-submit" type="submit">Reply</button>
+    <button class="btn primary comment-submit" type="submit"><span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>
   </div>
   <p class="help comment-attachment-hint">Up to 5 files, 10 MB each</p>
 </form>

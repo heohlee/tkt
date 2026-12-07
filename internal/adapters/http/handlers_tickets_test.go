@@ -602,7 +602,7 @@ func TestTicketsSearchUserRoleDoesNotLeakMatchingTickets(t *testing.T) {
 	if strings.Contains(body, "Shared printer issue for admin") {
 		t.Errorf("user search must exclude another user's matching ticket, got: %s", body)
 	}
-	if !strings.Contains(body, "1 open ticket") || strings.Contains(body, "2 open tickets") {
+	if !strings.Contains(body, `id="open-tickets-title">Open · 1</h2>`) {
 		t.Errorf("user scoped result count must describe only the visible ticket, got: %s", body)
 	}
 }

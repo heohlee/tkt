@@ -66,8 +66,10 @@ func TestTicketsIndexUserShowsOnlyOwnRequestsInPlainLanguage(t *testing.T) {
 				t.Fatalf("hx=%t page=%d status = %d, want 200", hx, page, rec.Code)
 			}
 			body := rec.Body.String()
-			if !strings.Contains(body, "3 open tickets") {
-				t.Errorf("hx=%t page=%d the header must count the requester's open work (the resolved ticket awaiting confirmation plus the open two): %s", hx, page, body)
+			// Issue #544: the section headings carry the counts, so the header
+			// no longer repeats them in an "N open tickets" line.
+			if strings.Contains(body, "open tickets") {
+				t.Errorf("hx=%t page=%d the header must not repeat the section counts: %s", hx, page, body)
 			}
 			action, openSection, closedSection := requesterSections(t, body)
 			// The resolved ticket awaits the requester's confirmation, so it

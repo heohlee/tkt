@@ -12,8 +12,8 @@
         <h1 class="visually-hidden">Login page down</h1>
         <form class="title-inline title-edit" method="post" action="/tickets/1/edit"
               hx-post="/tickets/1/edit" hx-target="#ticket-detail" hx-swap="outerHTML">
-          <input type="text" id="ticket-title" name="title" value="Login page down" required
-                 title="Login page down" aria-label="Ticket title" class="title-input">
+          <textarea id="ticket-title" name="title" rows="1" required
+                    title="Login page down" aria-label="Ticket title" class="title-input">Login page down</textarea>
           <button class="btn small title-save" type="submit" hidden>Save</button>
         </form>
 
@@ -51,9 +51,9 @@
       <input type="file" id="comment-attachments" name="attachments" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.xlsx,.pptx,.txt,.csv,.log,.zip">
     </label>
     <div class="checkbox-field comment-internal">
-      <label for="comment-internal"><input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true"> Internal comment</label>
+      <label for="comment-internal"><input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true"> Internal</label>
     </div>
-    <button class="btn primary comment-submit" type="submit">Reply</button>
+    <button class="btn primary comment-submit" type="submit"><span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>
   </div>
   <p class="help comment-attachment-hint">Up to 5 files, 10 MB each</p>
 </form>
@@ -127,7 +127,7 @@
               <span class="prop-label">Assignee</span>
               <form class="prop-control listbox-form" method="post" action="/tickets/1/assign" hx-post="/tickets/1/assign" hx-target="#ticket-detail" hx-swap="outerHTML">
         <div class="listbox" data-listbox>
-          <button id="assign-user" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="assign-user-options">
+          <button id="assign-user" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="assign-user-options" title="Ana Torres">
             <span class="person-mark" aria-hidden="true">AT</span>
             <span class="listbox-current">Ana Torres</span>
             <svg class="listbox-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>

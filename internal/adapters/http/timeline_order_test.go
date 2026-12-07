@@ -357,7 +357,7 @@ func TestTicketTimelineOrderPreservesComposerContract(t *testing.T) {
 			`<textarea name="body" id="comment-body" hx-preserve="true"`,
 			`<input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true">`,
 			`<input type="file" id="comment-attachments" name="attachments" multiple`,
-			`>Reply</button>`,
+			`<span class="comment-submit-public">Reply</span>`,
 			`id="detail-properties"`,
 			`class="evidence"`,
 		} {

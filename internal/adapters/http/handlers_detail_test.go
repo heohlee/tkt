@@ -724,11 +724,12 @@ func TestTicketComposer(t *testing.T) {
 		`<form class="card comment-form" method="post" action="/tickets/1/comments" enctype="multipart/form-data">`,
 		`<textarea name="body" id="comment-body" hx-preserve="true"`,
 		`<input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true">`,
-		`Internal comment`,
+		`hx-preserve="true"> Internal</label>`,
 		`<label class="comment-dropzone" id="comment-dropzone" hx-preserve="true" for="comment-attachments">`,
 		`<input type="file" id="comment-attachments" name="attachments" multiple`,
 		`<span class="comment-dropzone-files" data-dropzone-files></span>`,
-		`>Reply</button>`,
+		// Issue #544: checking Internal swaps the label the stylesheet shows.
+		`<button class="btn primary comment-submit" type="submit"><span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("composer must contain %q, got: %s", want, body)
@@ -991,7 +992,7 @@ func TestTicketEditErrorRerenderPreservesUncarriedValues(t *testing.T) {
 	if !strings.Contains(body, domain.ErrMsgInvalidPriority) {
 		t.Errorf("re-render must show %q, got: %s", domain.ErrMsgInvalidPriority, body)
 	}
-	if !strings.Contains(body, `id="ticket-title" name="title" value="Login page down"`) {
+	if !strings.Contains(body, `title="Login page down" aria-label="Ticket title" class="title-input">Login page down</textarea>`) {
 		t.Errorf("error re-render must keep the persisted title, got: %s", body)
 	}
 	selected := `name="user_id" value="` + strconv.FormatInt(beto.ID, 10) + `" aria-selected="true"`
@@ -1129,6 +1130,30 @@ func TestTicketDetailEditControlsRequireExplicitSubmit(t *testing.T) {
 // explicit title Save button (hidden until the title is dirty) and the title
 // guard dialog, and that the title form still exposes exactly its own field so
 // a sibling Apply cannot ship the title by accident (#232).
+// TestTicketTitleEditStoresLineBreaksAsSpaces is issue #544: the detail title
+// is a wrapping textarea with one-line semantics, so a line break that reaches
+// the edit route (a browser without scripts, a forged post) is stored as a
+// space and the re-rendered field shows the one-line title.
+func TestTicketTitleEditStoresLineBreaksAsSpaces(t *testing.T) {
+	h := newHarness(t)
+	h.seedTicket(t, "Login page down", nil)
+
+	rec := h.postForm(t, "/tickets/1/edit", url.Values{"title": {"Login\r\npage\ndown\ragain"}}, true)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
+	if err != nil {
+		t.Fatalf("read ticket: %v", err)
+	}
+	if want := "Login page down again"; view.Ticket.Title != want {
+		t.Errorf("stored title = %q, want %q", view.Ticket.Title, want)
+	}
+	if want := `class="title-input">Login page down again</textarea>`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("the re-rendered title must read %q, got: %s", want, rec.Body.String())
+	}
+}
+
 func TestTicketDetailTitleFormAndGuard(t *testing.T) {
 	h := newHarness(t)
 	h.seedTicket(t, "Login page down", nil)
@@ -1556,7 +1581,7 @@ func TestTicketDetailListboxProperties(t *testing.T) {
 		`<div class="prop-heading">Details</div>`,
 		// The two pickers: a button with the listbox affordances.
 		`<button id="ticket-priority" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="ticket-priority-options">`,
-		`<button id="assign-user" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="assign-user-options">`,
+		`<button id="assign-user" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="assign-user-options" title="` + agent.Name + `">`,
 		// Options are submit buttons of the existing forms.
 		`<button type="submit" role="option" class="listbox-option" name="priority" value="critical" aria-selected="false">`,
 		`<button type="submit" role="option" class="listbox-option" name="priority" value="medium" aria-selected="true">`,

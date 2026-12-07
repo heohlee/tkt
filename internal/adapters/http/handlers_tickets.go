@@ -3534,7 +3534,10 @@ func (h *TicketHandlers) update(w http.ResponseWriter, r *http.Request) {
 	// actually carries them, so each detail control can post its own field
 	// without a sibling edit riding along.
 	if r.Form.Has("title") {
-		title := r.Form.Get("title")
+		// The detail title is a wrapping textarea with one-line semantics
+		// (issue #544): a line break that reaches the server, from a browser
+		// without scripts or a forged post, is stored as a space.
+		title := titleLineBreaks.Replace(r.Form.Get("title"))
 		u.Title = &title
 	}
 	if r.Form.Has("priority") {
@@ -3559,6 +3562,9 @@ func (h *TicketHandlers) update(w http.ResponseWriter, r *http.Request) {
 	}
 	h.afterMutation(w, r, id, "ticket_detail")
 }
+
+// titleLineBreaks turns every line break of an edited title into a space.
+var titleLineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
 
 // renderEditError re-renders the inline detail editor with submitted values.
 func (h *TicketHandlers) renderEditError(w http.ResponseWriter, r *http.Request, id int64, err error) {

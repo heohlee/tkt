@@ -81,7 +81,6 @@
     </div>
   </header>
 </div><section id="tickets-screen" class="page-foundation tickets-screen"><div id="agent-ticket-list" class="agent-ticket-list">
-  <p class="page-subtitle agent-summary">2 open · 1 available</p>
   <section class="agent-queue" aria-labelledby="assigned-tickets-title">
     <h2 id="assigned-tickets-title" class="agent-queue-title">Assigned to me <span class="agent-queue-count">· 2</span></h2>
     <div class="queue-shell">
@@ -149,7 +148,7 @@
             <td data-label="State"><span class="badge new">New</span></td>
             <td data-label="SLA"><span class="sla-state"><span class="sla-dot on_track" aria-hidden="true"></span><span class="sla-state-word">On Track</span></span> </td>
             <td class="cell-muted queue-updated" data-label="Created"><time class="card-timestamp" tabindex="0" datetime="2026-08-06T10:30:00Z" aria-label="10:30 · 06-08-2026" data-full-date="10:30 · 06-08-2026" title="10:30 · 06-08-2026">2 h ago</time></td>
-            <td class="cell-actions"><form class="agent-claim-form" method="post" action="/tickets/3/workflow/steps/1/complete" hx-post="/tickets/3/workflow/steps/1/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit">Claim ticket</button></form></td>
+            <td class="cell-actions"><form class="agent-claim-form" method="post" action="/tickets/3/workflow/steps/1/complete" hx-post="/tickets/3/workflow/steps/1/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit" aria-label="Claim TKT-3: Email bounce">Claim</button></form></td>
           </tr>
         </tbody>
       </table>

@@ -80,7 +80,7 @@
 </form>
     </div>
   </header>
-</div><section id="tickets-screen" class="page-foundation tickets-screen"><p class="page-subtitle">3 open tickets</p><div id="user-ticket-list">
+</div><section id="tickets-screen" class="page-foundation tickets-screen"><div id="user-ticket-list">
   <section class="req-section" aria-labelledby="action-tickets-title">
     <h2 class="req-section-title" id="action-tickets-title">Needs your action · 2</h2>
     <ul class="req-waiting-list">

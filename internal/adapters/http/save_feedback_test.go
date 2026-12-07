@@ -148,7 +148,7 @@ func TestTicketDetailActionsSaveFeedback(t *testing.T) {
 		if got := rec.Header().Get("X-Save-Feedback"); got != "" {
 			t.Errorf("title edit must not carry the save-feedback header, got %q", got)
 		}
-		if !strings.Contains(rec.Body.String(), `value="Edited title"`) {
+		if !strings.Contains(rec.Body.String(), `class="title-input">Edited title</textarea>`) {
 			t.Errorf("title edit body must show the new title in place, got: %.400s", rec.Body.String())
 		}
 	})

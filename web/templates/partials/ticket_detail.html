@@ -13,8 +13,8 @@
         <h1 class="visually-hidden">{{.View.Ticket.Title}}</h1>
         <form class="title-inline title-edit" method="post" action="/tickets/{{.View.Ticket.ID}}/edit"
               hx-post="/tickets/{{.View.Ticket.ID}}/edit" hx-target="#ticket-detail" hx-swap="outerHTML">
-          <input type="text" id="ticket-title" name="title" value="{{.Values.Title}}" required
-                 title="{{.Values.Title}}" aria-label="{{t "tickets.detail.title_label"}}" class="title-input">
+          <textarea id="ticket-title" name="title" rows="1" required
+                    title="{{.Values.Title}}" aria-label="{{t "tickets.detail.title_label"}}" class="title-input">{{.Values.Title}}</textarea>
           <button class="btn small title-save" type="submit" hidden>{{t "common.save"}}</button>
         </form>
 {{else}}

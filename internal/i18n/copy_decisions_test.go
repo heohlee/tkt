@@ -92,16 +92,26 @@ func TestCategoryKeywordsCopy(t *testing.T) {
 
 // TestInternalCommentVocabulary pins the maintainer's rename (issue #438, S6):
 // a staff-only comment is an "internal comment" in English and a "comentario
-// interno" in Spanish, and no catalogue entry still calls it a note.
+// interno" in Spanish, and no catalogue entry still calls it a note. Issue #544
+// shortened the composer's checkbox to "Internal" and made its submit button
+// read "Add internal note" while it is checked: that button is the one entry
+// the approved design words as a note.
 func TestInternalCommentVocabulary(t *testing.T) {
-	if got := New(English).T("tickets.comment.internal"); got != "Internal comment" {
-		t.Errorf("en tickets.comment.internal = %q, want %q", got, "Internal comment")
-	}
-	if got := New(Spanish).T("tickets.comment.internal"); got != "Comentario interno" {
-		t.Errorf("es tickets.comment.internal = %q, want %q", got, "Comentario interno")
+	for _, want := range []struct{ locale, key, text string }{
+		{English, "tickets.comment.internal", "Internal"},
+		{Spanish, "tickets.comment.internal", "Interno"},
+		{English, "tickets.comment.submit_internal", "Add internal note"},
+		{Spanish, "tickets.comment.submit_internal", "Agregar nota interna"},
+	} {
+		if got := New(want.locale).T(want.key); got != want.text {
+			t.Errorf("%s %s = %q, want %q", want.locale, want.key, got, want.text)
+		}
 	}
 	for locale, stale := range map[string]string{English: "internal note", Spanish: "nota interna"} {
 		for key, message := range catalogues[locale] {
+			if key == "tickets.comment.submit_internal" {
+				continue
+			}
 			if strings.Contains(strings.ToLower(message), stale) {
 				t.Errorf("%s %q still says %q: %q", locale, key, stale, message)
 			}

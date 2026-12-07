@@ -36,17 +36,17 @@
 {{range .Tickets}}          <tr class="queue-row" data-href="/tickets/{{.ID}}">
             {{template "agent_row_cells" .}}
             <td class="cell-muted queue-updated" data-label="{{t "tickets.agent.created"}}"><time class="card-timestamp" tabindex="0" datetime="{{formatDatetime .CreatedAt}}" aria-label="{{formatTime .CreatedAt}}" data-full-date="{{formatTime .CreatedAt}}" title="{{formatTime .CreatedAt}}">{{relativeTime .CreatedAt $.Now}}</time></td>
-            <td class="cell-actions">{{if .Context.Position}}<form class="agent-claim-form" method="post" action="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-post="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit">{{t "tickets.agent.claim_ticket"}}</button></form>{{end}}</td>
+            <td class="cell-actions">{{if .Context.Position}}<form class="agent-claim-form" method="post" action="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-post="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit" aria-label="{{tf "tickets.agent.claim_named" (ticketNumber .Number) .Title}}">{{t "tickets.agent.claim"}}</button></form>{{end}}</td>
           </tr>
 {{else}}          <tr><td colspan="8"><div class="empty queue-empty">{{if .HasActiveQuery}}<p>{{t "tickets.agent.no_match"}}</p><a class="agent-clear-search" href="/tickets" hx-get="/tickets" hx-target="#tickets-screen" hx-swap="outerHTML" hx-push-url="true">{{t "tickets.agent.clear_search"}}</a>{{else}}<p>{{t "tickets.agent.none_available"}}</p>{{end}}</div></td></tr>
 {{end}}        </tbody>
       </table>
     </div>{{template "pagination" .}}{{end}}
-{{/* The count summary lives INSIDE the swapped fragment (issue #410, S6): the
-     claim control swaps only #agent-ticket-list, so a summary outside it would
-     keep showing the counts from before the claim. */}}
-{{define "agent_ticket_list"}}<div id="agent-ticket-list" class="agent-ticket-list">
-  <p class="page-subtitle agent-summary">{{tp "tickets.agent.open_count" .Assigned.Total}} · {{tp "tickets.agent.claimable_count" .Claimable.Total}}</p>{{if .ClaimError}}
+{{/* The section headings carry their own counts, so no summary line repeats
+     them (issue #544). They live INSIDE the swapped fragment (issue #410, S6):
+     the claim control swaps only #agent-ticket-list. Each row's Claim reads
+     short on screen and names its ticket to assistive technology. */}}
+{{define "agent_ticket_list"}}<div id="agent-ticket-list" class="agent-ticket-list">{{if .ClaimError}}
   <p class="agent-claim-error" role="alert">{{.ClaimError}}</p>{{end}}
   <section class="agent-queue" aria-labelledby="assigned-tickets-title">
     <h2 id="assigned-tickets-title" class="agent-queue-title">{{t "tickets.agent.assigned"}} <span class="agent-queue-count">· {{.Assigned.Total}}</span></h2>
