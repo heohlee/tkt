@@ -428,6 +428,11 @@
   .detail-meta-requester,.detail-meta-category{color:var(--ink-soft)}
   .detail-meta time{color:var(--muted)}
   .detail-actions{gap:8px}
+  .teammate-note{flex:1 0 100%;display:flex;align-items:center;gap:12px;margin-top:4px;padding:10px 12px 10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--gray-soft);color:var(--ink-soft);font-size:13px;line-height:1.45}
+  .teammate-note .person-mark{width:26px;height:26px;font-size:10px}
+  .teammate-note-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+  .teammate-note-text strong{font-weight:600;color:var(--ink-strong)}
+  .teammate-note-action{margin:0;flex:0 0 auto}
   .detail-action{margin:0;display:flex}
   .detail-actions .btn.danger{color:var(--red);border-color:var(--red-soft)}
   .detail-properties{border:1px solid var(--line);border-radius:12px;background:var(--card);overflow:visible}
@@ -1092,6 +1097,9 @@
     .page-actions,.command-actions{width:100%;flex-wrap:wrap}
     .detail-actions{width:100%}
     .detail-actions .btn,.detail-actions .detail-action{flex:1 1 auto}
+    .teammate-note{flex-wrap:wrap}
+    .teammate-note-text{flex:1 1 0}
+    .teammate-note-action{flex:1 0 100%;padding-left:38px}
     .listbox-popover{right:auto;left:0;width:min(260px,calc(100vw - 60px))}
     .cards > .conversation,.cards > .evidence{grid-column:1;grid-row:auto}
     .timeline-comment .timeline-entry-head{align-items:flex-start}
@@ -1224,6 +1232,11 @@
     .tickets-screen .queue.agent-table th:nth-child(6),.tickets-screen .queue.agent-table td:nth-child(6){width:92px}
     .tickets-screen .queue.agent-table th:nth-child(7),.tickets-screen .queue.agent-table td:nth-child(7){width:100px}
     .tickets-screen .queue.agent-table th:last-child,.tickets-screen .queue.agent-table td:last-child{width:112px}
+    .tickets-screen .queue.agent-table-teammates th:nth-child(3),.tickets-screen .queue.agent-table-teammates td:nth-child(3){width:148px}
+    .tickets-screen .queue.agent-table-teammates th:nth-child(4),.tickets-screen .queue.agent-table-teammates td:nth-child(4){width:124px}
+    .tickets-screen .queue.agent-table-teammates th:nth-child(5),.tickets-screen .queue.agent-table-teammates td:nth-child(5){width:100px}
+    .tickets-screen .queue.agent-table-teammates th:nth-child(6),.tickets-screen .queue.agent-table-teammates td:nth-child(6){width:140px}
+    .tickets-screen .queue.agent-table-teammates th:nth-child(7),.tickets-screen .queue.agent-table-teammates td:nth-child(7){width:92px}
     .tickets-screen .queue.agent-table .agent-desk{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tickets-screen .queue.agent-table .cell-actions{text-align:right;white-space:nowrap}
   }

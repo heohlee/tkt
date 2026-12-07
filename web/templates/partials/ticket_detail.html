@@ -33,7 +33,8 @@
 {{else if .CanAssignToMe}}      <form class="detail-action" method="post" action="/tickets/{{.View.Ticket.ID}}/assign" hx-post="/tickets/{{.View.Ticket.ID}}/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="{{.CurrentUser.ID}}"><button class="btn" type="submit">{{t "tickets.detail.assign_to_me"}}</button></form>
 {{end}}{{if .Follow}}      <form class="detail-action detail-follow" method="post" action="{{.Follow.Action}}" hx-post="{{.Follow.Action}}" hx-target="#ticket-detail" hx-swap="outerHTML"><button class="btn" type="submit" aria-pressed="{{.Follow.Following}}">{{.Follow.Label}}</button></form>
 {{end}}    </div>
-  </div>
+{{with .TeammateOf}}    <div class="teammate-note" role="note"><span class="person-mark" aria-hidden="true">{{.Initials}}</span><span class="teammate-note-text">{{strongf (t "tickets.teammate.notice") .Name}}</span>{{if $.ReassignTo}}<form class="teammate-note-action" method="post" action="/tickets/{{$.View.Ticket.ID}}/assign" hx-post="/tickets/{{$.View.Ticket.ID}}/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="{{$.ReassignTo.ID}}"><button class="btn small" type="submit" data-dialog-open="ticket-reassign-dialog" aria-haspopup="dialog" aria-controls="ticket-reassign-dialog">{{t "tickets.teammate.reassign_to_me"}}</button></form>{{end}}</div>
+{{end}}  </div>
   <div class="cards">
     <div class="conversation">
       <div class="card">

@@ -332,8 +332,12 @@
       dialog.addEventListener(
         "close",
         () => {
-          const picker = document.getElementById("assign-user");
-          if (picker) picker.focus();
+          // A teammate opens it from "Reassign to me" (issue #543), which has
+          // no picker: the focus goes back to that button.
+          const opener =
+            document.getElementById("assign-user") ||
+            document.querySelector('[data-dialog-open="ticket-reassign-dialog"]');
+          if (opener) opener.focus();
         },
         { once: true },
       );

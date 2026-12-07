@@ -81,7 +81,7 @@
     </div>
   </header>
 </div><section id="tickets-screen" class="page-foundation tickets-screen"><div id="agent-ticket-list" class="agent-ticket-list">
-  <p class="page-subtitle agent-summary">2 open · 1 available</p>
+  <p class="page-subtitle agent-summary">2 open · 1 available · 1 with teammates</p>
   <section class="agent-queue" aria-labelledby="assigned-tickets-title">
     <h2 id="assigned-tickets-title" class="agent-queue-title">Assigned to me <span class="agent-queue-count">· 2</span></h2>
     <div class="queue-shell">
@@ -150,6 +150,28 @@
             <td data-label="SLA"><span class="sla-state"><span class="sla-dot on_track" aria-hidden="true"></span><span class="sla-state-word">On Track</span></span> </td>
             <td class="cell-muted queue-updated" data-label="Created"><time class="card-timestamp" tabindex="0" datetime="2026-08-06T10:30:00Z" aria-label="10:30 · 06-08-2026" data-full-date="10:30 · 06-08-2026" title="10:30 · 06-08-2026">2 h ago</time></td>
             <td class="cell-actions"><form class="agent-claim-form" method="post" action="/tickets/3/workflow/steps/1/complete" hx-post="/tickets/3/workflow/steps/1/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit">Claim ticket</button></form></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="agent-queue" aria-labelledby="teammates-tickets-title">
+    <h2 id="teammates-tickets-title" class="agent-queue-title">Assigned to teammates <span class="agent-queue-count">· 1</span></h2>
+    <div class="queue-shell">
+      <table class="queue agent-table agent-table-teammates">
+        <thead>
+          <tr><th>ID</th><th>Ticket</th><th>Assignee</th><th>Desk</th><th>Priority</th><th>State</th><th>SLA</th><th>Updated</th></tr>
+        </thead>
+        <tbody>
+          <tr class="queue-row" data-href="/tickets/5">
+            <td class="num" data-label="ID">TKT-5</td>
+            <td class="cell-title" data-label="Ticket"><a class="queue-title" href="/tickets/5">Printer offline</a><span class="queue-requester">Ana Torres</span><span class="agent-task">Step: Handle the ticket</span></td>
+            <td data-label="Assignee"><span class="queue-assignee"><span class="queue-mark" aria-hidden="true">BA</span>Bruno Agent</span></td>
+            <td class="cell-muted agent-desk" data-label="Desk">Service desk</td>
+            <td class="priority critical" data-label="Priority"><span class="ticket-priority-value">Critical</span></td>
+            <td data-label="State"><span class="badge in_progress">In Progress</span></td>
+            <td data-label="SLA"><span class="sla-state"><span class="sla-dot on_track" aria-hidden="true"></span><span class="sla-state-word">On Track</span></span> </td>
+            <td class="cell-muted queue-updated" data-label="Updated"><time class="card-timestamp" tabindex="0" datetime="2026-08-06T10:30:00Z" aria-label="10:30 · 06-08-2026" data-full-date="10:30 · 06-08-2026" title="10:30 · 06-08-2026">2 h ago</time></td>
           </tr>
         </tbody>
       </table>
