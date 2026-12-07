@@ -140,7 +140,9 @@ test.describe("Agent claim — winner and stale journey", () => {
     const winnerRow = assignedRow(page, ticketTitle);
     await expect(winnerRow).toHaveCount(1);
     await expect(winnerRow.locator(".badge")).toBeVisible();
-    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveText("1 open · 0 available");
+    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveText(
+      "1 open · 0 available · 0 with teammates",
+    );
     await expect(page.locator(".agent-claim-error")).toHaveCount(0);
     await expect(page).toHaveURL(/\/tickets$/);
 

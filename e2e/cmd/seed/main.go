@@ -5,6 +5,7 @@
 //
 //	go run ./e2e/cmd/seed/main.go --db=<path>
 //	go run ./e2e/cmd/seed/main.go --db=<path> --pending-fixture="<name>:<email>:<google|microsoft>"
+//	go run ./e2e/cmd/seed/main.go --db=<path> --desk-fixture
 //
 // The second form is the opt-in Pending-tab fixture (issue #419, S12): it seeds
 // ONLY one account waiting for approval, with the provider identity a real
@@ -12,6 +13,12 @@
 // journeys that assert that tab ask for it by name against their own isolated
 // database; the default run above is unchanged and never creates a waiting
 // account.
+//
+// The third form is the opt-in desk fixture (issue #543): on a database the
+// default run already seeded, it adds two agents of one desk, one agent of
+// another, a requester, a claim workflow per desk and three tickets, two of
+// them claimed through the real workflow path. The desk-visibility journeys ask
+// for it; the default run never creates it.
 package main
 
 import (
@@ -33,6 +40,8 @@ func main() {
 	dbPath := flag.String("db", "", "path to the SQLite database")
 	pendingFixture := flag.String("pending-fixture", "",
 		`seed ONLY one account waiting for approval, as "<name>:<email>:<google|microsoft>" (opt-in Pending-tab fixture)`)
+	deskFixture := flag.Bool("desk-fixture", false,
+		"add the desk-visibility fixture (issue #543) to a database the default run already seeded")
 	flag.Parse()
 	if *dbPath == "" {
 		fmt.Fprintln(os.Stderr, `usage: go run ./e2e/cmd/seed/main.go --db=<path> [--pending-fixture="<name>:<email>:<google|microsoft>"]`)
@@ -60,6 +69,13 @@ func main() {
 		log.Printf("pending fixture: %s <%s> (id=%d, provider=%s)",
 			fixture.User.Name, fixture.User.Email, fixture.User.ID, fixture.Identity.Provider)
 		fmt.Println("pending fixture complete")
+		return
+	}
+	if *deskFixture {
+		if err := seedDeskFixture(context.Background(), store, fakeClock{}); err != nil {
+			log.Fatalf("desk fixture: %v", err)
+		}
+		fmt.Println("desk fixture complete")
 		return
 	}
 
@@ -225,4 +241,121 @@ func seedPendingFixture(ctx context.Context, store *sqlite.Store, spec string, a
 		return pendingFixture{}, fmt.Errorf("create the waiting account %q: %w", email, err)
 	}
 	return pendingFixture{User: user, Identity: identity}, nil
+}
+
+// The desk fixture (issue #543): who and what the desk-visibility journeys read.
+// Every agent's password meets the instance minimum of 12 characters.
+const deskFixturePassword = "Secret123!42"
+
+// deskFixtureAgent is one agent of the fixture and the desk they belong to.
+type deskFixtureAgent struct {
+	Name, Email, Desk string
+}
+
+var deskFixtureAgents = []deskFixtureAgent{
+	{Name: "Bruno Desk", Email: "bruno-desk@example.com", Desk: "Front Desk"},
+	{Name: "Eva Desk", Email: "eva-desk@example.com", Desk: "Front Desk"},
+	{Name: "Hugo Networks", Email: "hugo-networks@example.com", Desk: "Networks"},
+}
+
+// seedDeskFixture adds the desk fixture through the real services: the people
+// (each agent promoted the way an administrator would), the two desks and their
+// members, one category per desk whose workflow asks the desk to claim the
+// ticket and then waits on the assignee's "Handle the ticket" step, and three
+// tickets of the requester. "Production server down" is claimed by Bruno and
+// "Switch offline" by Hugo, through the same runner and unit of work the claim
+// button uses; "Design licence request" waits for the Front Desk to claim it.
+func seedDeskFixture(ctx context.Context, store *sqlite.Store, clock domain.Clock) error {
+	root, err := store.UserStore().GetByEmail(ctx, "alice@example.com")
+	if err != nil {
+		return fmt.Errorf("the desk fixture needs the default seed first: %w", err)
+	}
+	userSvc := application.NewUserService(store.UserStore(), clock)
+	deskSvc := application.NewDeskService(store.DeskStore(), store.UserStore(), clock)
+	catSvc := application.NewCategoryService(store.CategoryStore(), clock)
+	workflowSvc := application.NewWorkflowService(store.WorkflowStore())
+
+	requester, err := userSvc.Create(ctx, *root, application.CreateUserInput{Name: "Dani Requester", Email: "dani-requester@example.com", Password: deskFixturePassword})
+	if err != nil {
+		return fmt.Errorf("create the requester: %w", err)
+	}
+	desks := map[string]int64{}
+	agents := map[string]*domain.User{}
+	for _, a := range deskFixtureAgents {
+		u, err := userSvc.Create(ctx, *root, application.CreateUserInput{Name: a.Name, Email: a.Email, Password: deskFixturePassword})
+		if err != nil {
+			return fmt.Errorf("create %s: %w", a.Email, err)
+		}
+		u.Role = domain.RoleAgent
+		if err := store.UserStore().Update(ctx, u); err != nil {
+			return fmt.Errorf("promote %s: %w", a.Email, err)
+		}
+		agents[a.Email] = u
+		if _, ok := desks[a.Desk]; !ok {
+			desk, err := deskSvc.Create(ctx, *root, a.Desk)
+			if err != nil {
+				return fmt.Errorf("create desk %s: %w", a.Desk, err)
+			}
+			desks[a.Desk] = desk.ID
+		}
+		if err := deskSvc.AddMember(ctx, *root, desks[a.Desk], u.ID); err != nil {
+			return fmt.Errorf("add %s to %s: %w", a.Email, a.Desk, err)
+		}
+	}
+	categories := map[string]int64{}
+	for _, desk := range []string{"Front Desk", "Networks"} {
+		cat, err := catSvc.Create(ctx, desk+" Requests")
+		if err != nil {
+			return fmt.Errorf("create the %s category: %w", desk, err)
+		}
+		def := domain.WorkflowDefinition{
+			{Type: domain.StepAssignToDesk, AssignToDesk: &domain.AssignToDeskStep{DeskID: desks[desk], Strategy: domain.StrategyClaim}},
+			{Type: domain.StepForm, Form: &domain.FormStep{Actor: domain.FormActorAssignee, Instructions: "Handle the ticket"}},
+		}
+		_, issues, err := workflowSvc.SaveVersion(ctx, *root, cat.ID, def, domain.OnFinishLeaveOpen, 0)
+		if err != nil {
+			return fmt.Errorf("save the %s workflow: %w", desk, err)
+		}
+		if len(issues) > 0 {
+			return fmt.Errorf("the %s workflow was refused: %v", desk, issues)
+		}
+		categories[desk] = cat.ID
+	}
+
+	views := application.NewViewBuilder(store.TicketStore(), store.UserStore(), store.CategoryStore(), store.CommentStore(), store.AuditStore(), store.DeskStore())
+	runner := application.NewWorkflowRunner(clock)
+	tickets := application.NewTicketServiceWithWorkflowCreate(store.TicketStore(), store.UserStore(), store.CategoryStore(), store.TicketUnitOfWork(),
+		views, clock, store.WorkflowVersionStore(), runner, store.WorkflowUnitOfWork(), nil)
+	for _, tk := range []struct {
+		title, desk, claimant string
+		priority              domain.Priority
+	}{
+		{"Production server down", "Front Desk", "bruno-desk@example.com", domain.PriorityCritical},
+		{"Design licence request", "Front Desk", "", domain.PriorityMedium},
+		{"Switch offline", "Networks", "hugo-networks@example.com", domain.PriorityHigh},
+	} {
+		created, err := tickets.Create(ctx, *requester, application.CreateTicketInput{Title: tk.title, Description: "Desk fixture ticket", CategoryID: categories[tk.desk], Priority: tk.priority})
+		if err != nil {
+			return fmt.Errorf("create %q: %w", tk.title, err)
+		}
+		if tk.claimant == "" {
+			continue
+		}
+		claimant := agents[tk.claimant]
+		snap, err := store.WorkflowRunStore().GetWorkflowExecution(ctx, created.ID)
+		if err != nil || snap == nil {
+			return fmt.Errorf("read the run of %q: %v", tk.title, err)
+		}
+		plan, err := runner.PlanComplete(ctx, *snap, application.CompleteWorkflowCommand{
+			TicketID: created.ID, ActorUserID: claimant.ID, ActorName: claimant.Name, ActorRole: claimant.Role, ExpectedPosition: 1,
+		})
+		if err != nil {
+			return fmt.Errorf("plan the claim of %q: %w", tk.title, err)
+		}
+		if _, err := store.WorkflowUnitOfWork().ApplyWorkflowPlan(ctx, plan); err != nil {
+			return fmt.Errorf("claim %q: %w", tk.title, err)
+		}
+	}
+	log.Printf("desk fixture: %d agents, desks %v, categories %v", len(agents), desks, categories)
+	return nil
 }

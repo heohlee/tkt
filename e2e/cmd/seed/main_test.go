@@ -205,3 +205,50 @@ func TestSeedPendingFixtureRefusesADuplicateWithoutWriting(t *testing.T) {
 		t.Errorf("identity rows = %d, want the single fixture identity", n)
 	}
 }
+
+// TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys proves the opt-in desk
+// fixture (issue #543) on a database holding the default seed's root: the Front
+// Desk's second agent reads the ticket the first one claimed, the other desk's
+// agent does not, the unclaimed ticket waits for the Front Desk, and the
+// Networks ticket is its agent's own.
+func TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys(t *testing.T) {
+	store, _ := newFixtureStore(t)
+	ctx := context.Background()
+	clock := fakeClock{}
+	if _, err := application.NewUserService(store.UserStore(), clock).BootstrapRoot(ctx, application.CreateUserInput{
+		Name: "Alice Admin", Email: "alice@example.com", Password: "SuperSecret42!",
+	}); err != nil {
+		t.Fatalf("bootstrap root: %v", err)
+	}
+	if err := seedDeskFixture(ctx, store, clock); err != nil {
+		t.Fatalf("seedDeskFixture: %v", err)
+	}
+	user := func(email string) *domain.User {
+		u, err := store.UserStore().GetByEmail(ctx, email)
+		if err != nil {
+			t.Fatalf("read %s: %v", email, err)
+		}
+		if u.Role != domain.RoleAgent && !strings.HasPrefix(email, "dani-") {
+			t.Fatalf("%s role = %s, want agent", email, u.Role)
+		}
+		return u
+	}
+	eva, hugo := user("eva-desk@example.com"), user("hugo-networks@example.com")
+	titles := func(actor *domain.User) string {
+		tickets, err := store.TicketStore().List(ctx, application.TicketQuery{Scope: application.ScopeAssignedOrClaimable, ActorID: actor.ID}, application.Page{Limit: 10})
+		if err != nil {
+			t.Fatalf("list as %s: %v", actor.Email, err)
+		}
+		var out []string
+		for _, tk := range tickets {
+			out = append(out, tk.Title)
+		}
+		return strings.Join(out, ", ")
+	}
+	if got := titles(eva); got != "Design licence request, Production server down" {
+		t.Fatalf("Eva reads %q, want the Front Desk's two tickets", got)
+	}
+	if got := titles(hugo); got != "Switch offline" {
+		t.Fatalf("Hugo reads %q, want only his own Networks ticket", got)
+	}
+}

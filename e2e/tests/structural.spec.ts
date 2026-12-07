@@ -32,6 +32,7 @@ import {
   resolveUserEditHref,
   resolveWorkflowHref,
 } from "./helpers/navigation.js";
+import { deskFixture, fixtureTicketId, loginAsDeskAgent, seedDeskFixture } from "./helpers/desk.js";
 
 const viewports = [
   { width: 390, height: 844, label: "390px" },
@@ -612,6 +613,66 @@ test.describe("Structural — requester list (issue #411)", () => {
             failedRequests: obs.failedRequests,
             failedResponses: obs.failedResponses,
           });
+        }
+      }
+    } finally {
+      await stopServer();
+    }
+  });
+});
+
+test.describe("Structural — desk teammate screens (issue #543)", () => {
+  /**
+   * An agent's My work with its third section, and the teammate tier of the
+   * ticket detail (the ownership notice and its "Reassign to me"), at 390px and
+   * 1280px in both themes: nothing clipped, no horizontal scroll, the tokens,
+   * and zero console or network errors.
+   */
+  test("teammate My work and ticket detail at 390px and 1280px in both themes", async ({
+    page,
+  }) => {
+    await startServer({ seed: true });
+    try {
+      seedDeskFixture();
+      await loginAsSeeded(page);
+      const id = await fixtureTicketId(page, deskFixture.claimed);
+      await page.context().clearCookies();
+      await loginAsDeskAgent(page, "eva");
+      const obs = collectObservability(page);
+      const screens = [
+        {
+          path: "/tickets",
+          ready: () =>
+            expect(page.locator("#teammates-tickets-title")).toHaveText(
+              "Assigned to teammates · 1",
+            ),
+        },
+        {
+          path: `/tickets/${id}`,
+          ready: () =>
+            expect(
+              page.locator(".teammate-note").getByRole("button", { name: "Reassign to me" }),
+            ).toBeVisible(),
+        },
+      ];
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        for (const viewport of [390, 1280] as const) {
+          await page.setViewportSize({ width: viewport, height: viewport === 390 ? 844 : 800 });
+          for (const screen of screens) {
+            await page.goto(base() + screen.path);
+            await screen.ready();
+            await assertCanonicalScreen(page, {
+              viewport,
+              label: `agent teammate ${screen.path} (${theme}) @ ${viewport}px`,
+              url: page.url(),
+              role: "agent",
+              consoleErrors: obs.consoleErrors,
+              pageErrors: obs.pageErrors,
+              failedRequests: obs.failedRequests,
+              failedResponses: obs.failedResponses,
+            });
+          }
         }
       }
     } finally {

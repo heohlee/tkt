@@ -31,6 +31,7 @@ import { assertHtmxSwap } from "./helpers/htmx.js";
 import { isHtmxPost } from "./helpers/save-feedback.js";
 import { createTicketViaUi, resolveUserEditHref } from "./helpers/navigation.js";
 import { waitForExactPost } from "./helpers/network.js";
+import { deskFixture, fixtureTicketId, loginAsDeskAgent, seedDeskFixture } from "./helpers/desk.js";
 import {
   applyAssignee,
   pickAssignee,
@@ -831,7 +832,7 @@ test.describe("Ticket detail", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("heading", { level: 2 })).toHaveText("Reopen ticket");
     await expect(dialog.locator("#ticket-transition-dialog-copy")).toHaveText(
-      "Everyone who can open the ticket will see the reason in Activity.",
+      "Everyone who can view the ticket will see the reason in Activity.",
     );
     const reason = dialog.getByLabel("Reason", { exact: true });
     await expect(reason).toBeFocused();
@@ -1105,7 +1106,7 @@ test.describe("Ticket detail", () => {
     expect(assignPosts, "picking another person must not post yet").toEqual([]);
     await expect(dialog.locator("h2")).toHaveText("Reassign ticket");
     await expect(page.locator("#ticket-reassign-dialog-copy")).toHaveText(
-      "Everyone who can open the ticket will see the reason in Activity.",
+      "Everyone who can view the ticket will see the reason in Activity.",
     );
     const rows = dialog.locator(".reassign-row");
     await expect(rows.nth(0).locator("dt")).toHaveText("From");
@@ -2902,5 +2903,148 @@ test.describe("Ticket detail SLA live countdown (seeded)", () => {
       failedRequests: obs.failedRequests,
       failedResponses: obs.failedResponses,
     });
+  });
+});
+
+test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
+  test.beforeAll(async () => {
+    await startServer({ seed: true });
+    seedDeskFixture();
+  });
+  test.afterAll(async () => {
+    await stopServer();
+  });
+
+  test("a teammate follows, comments and reassigns the ticket to themselves; the former holder stays", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+    const id = await fixtureTicketId(page, deskFixture.claimed);
+    const unclaimedId = await fixtureTicketId(page, deskFixture.unclaimed);
+    await logout(page);
+
+    // Bruno, the holder: his mention list offers Eva (same desk) and never Hugo.
+    const brunoContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const bruno = await brunoContext.newPage();
+    await loginAsDeskAgent(bruno, "bruno");
+    await bruno.goto(base() + `/tickets/${id}`);
+    const mentions = bruno.locator("#ticket-detail [data-mentions]");
+    await expect(mentions.locator(`[data-mention-name="${deskFixture.eva.name}"]`)).toHaveCount(1);
+    await expect(mentions.locator(`[data-mention-name="${deskFixture.hugo.name}"]`)).toHaveCount(0);
+    await expect(bruno.locator("#ticket-detail .comment-mentions-hint")).toHaveText(
+      "Type @ to mention someone who can view this ticket.",
+    );
+
+    // Eva, the teammate: Follow is the header's only action, the notice names
+    // Bruno, and nothing that changes the ticket is rendered.
+    await loginAsDeskAgent(page, "eva");
+    await page.goto(base() + `/tickets/${id}`);
+    const detail = page.locator("#ticket-detail");
+    const actions = detail.locator(".detail-actions");
+    await expect(actions.getByRole("button")).toHaveText(["Follow"]);
+    const note = detail.locator(".teammate-note");
+    await expect(note).toHaveRole("note");
+    await expect(note.locator(".teammate-note-text")).toHaveText(
+      `Assigned to ${deskFixture.bruno.name}. You can comment and follow.`,
+    );
+    await expect(note.locator(".teammate-note-text strong")).toHaveText(deskFixture.bruno.name);
+    await expect(detail.locator("#ticket-title")).toHaveCount(0);
+    await expect(detail.locator("#ticket-priority-value")).toHaveText("Critical");
+    await expect(detail.locator("#assign-user-value")).toHaveText(deskFixture.bruno.name);
+    await expect(
+      detail.locator(".detail-steps").getByRole("button", { name: "Complete" }),
+    ).toHaveCount(0);
+    await expect(detail.getByLabel("Internal comment")).toBeVisible();
+
+    // Follow swaps the detail in place.
+    await assertHtmxSwap(page, () => actions.getByRole("button", { name: "Follow" }).click(), {
+      endpoint: `/tickets/${id}/follow`,
+      method: "POST",
+      expectedStatus: 200,
+      hxTarget: "#ticket-detail",
+    });
+    await expect(actions.getByRole("button", { name: "Following" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // An internal note is an ordinary native submission.
+    const noteText = `db01 /var is full ${Date.now().toString(36).slice(2, 6)}`;
+    await page.locator("#comment-body").fill(noteText);
+    await detail.getByLabel("Internal comment").check();
+    const posted = waitForExactPost(page, `/tickets/${id}/comments`);
+    await detail.getByRole("button", { name: "Reply", exact: true }).click();
+    expect((await posted).status()).toBe(303);
+    await expect(page.locator("#timeline")).toContainText(noteText);
+
+    // "Reassign to me" opens Reassign ticket with Eva in To; Escape returns the
+    // focus to the button, and the reason posts the reassignment in place.
+    const reassign = note.getByRole("button", { name: "Reassign to me" });
+    const dialog = page.locator("#ticket-reassign-dialog");
+    await reassign.click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("#ticket-reassign-dialog-copy")).toHaveText(
+      "Everyone who can view the ticket will see the reason in Activity.",
+    );
+    await expect(dialog.locator("[data-reassign-name]")).toHaveText(deskFixture.eva.name);
+    await expect(dialog.getByLabel("Reason", { exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(reassign).toBeFocused();
+    await reassign.click();
+    const reason = "Bruno is on leave today; taking it to keep the SLA.";
+    await dialog.getByLabel("Reason", { exact: true }).fill(reason);
+    await assertHtmxSwap(
+      page,
+      () => dialog.getByRole("button", { name: "Reassign", exact: true }).click(),
+      {
+        endpoint: `/tickets/${id}/assign`,
+        method: "POST",
+        expectedStatus: 200,
+        hxTarget: "#ticket-detail",
+      },
+    );
+    await expect(detail.locator(".teammate-note")).toHaveCount(0);
+    await expect(actions.getByRole("button", { name: "Resolve" })).toBeVisible();
+    await expect(page.locator("#timeline")).toContainText(reason);
+
+    // Bruno handed nothing over himself, yet he keeps viewing the ticket as a
+    // teammate of its new holder.
+    await bruno.reload();
+    await expect(bruno.locator("#ticket-detail .teammate-note-text")).toHaveText(
+      `Assigned to ${deskFixture.eva.name}. You can comment and follow.`,
+    );
+    await brunoContext.close();
+
+    // Hugo, of another desk, meets a ticket that does not exist.
+    const hugoContext = await browser.newContext();
+    const hugo = await hugoContext.newPage();
+    await loginAsDeskAgent(hugo, "hugo");
+    const missing = await hugo.goto(base() + `/tickets/${id}`);
+    expect(missing?.status()).toBe(404);
+    await expect(hugo.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await hugoContext.close();
+
+    // Commenting on a ticket still waiting for the desk works without claiming.
+    await page.goto(base() + `/tickets/${unclaimedId}`);
+    const question = "Which design tool exactly, and for how many people?";
+    await page.locator("#comment-body").fill(question);
+    const unclaimedPost = waitForExactPost(page, `/tickets/${unclaimedId}/comments`);
+    await page
+      .locator("#ticket-detail")
+      .getByRole("button", { name: "Reply", exact: true })
+      .click();
+    expect((await unclaimedPost).status()).toBe(303);
+    await expect(page.locator("#timeline")).toContainText(question);
+    await expect(page.locator("#ticket-detail .error-banner")).toHaveCount(0);
+    await expect(
+      page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Assign to me" }),
+    ).toBeVisible();
+    await expect(
+      page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Start" }),
+    ).toHaveCount(0);
   });
 });
