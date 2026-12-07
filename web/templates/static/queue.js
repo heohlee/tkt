@@ -34,6 +34,24 @@
   foldFilters();
   document.addEventListener("htmx:afterSwap", foldFilters);
 
+  // Back/Forward (issue #545): htmx restores the snapshot taken when the URL
+  // was left, and a snapshot keeps the filter controls' markup from their last
+  // full render, not the values chosen since. Re-read the restored URL so the
+  // selects and the search box agree with it and with the chips; the sort
+  // comes from the restored list, which carries the effective order (the
+  // stored default when the URL names none). No event fires, so no request.
+  document.addEventListener("htmx:historyRestore", () => {
+    const form = document.getElementById("queue-filters");
+    if (!(form instanceof HTMLFormElement)) return;
+    const params = new URLSearchParams(window.location.search);
+    const sort = document.getElementById("ticket-list")?.dataset.sort ?? "newest";
+    for (const control of form.querySelectorAll('select[name], input[name="q"]')) {
+      control.value = control.name === "sort" ? sort : (params.get(control.name) ?? "");
+      if (control instanceof HTMLSelectElement && control.selectedIndex < 0)
+        control.selectedIndex = 0;
+    }
+  });
+
   document.addEventListener("change", (event) => {
     const select = event.target;
     if (!(select instanceof HTMLSelectElement) || select.id !== "queue-default-order") return;

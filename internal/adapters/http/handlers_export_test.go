@@ -381,6 +381,22 @@ func TestTicketExportLinkFollowsAnHTMXFilterChange(t *testing.T) {
 	}
 }
 
+// Issue #545, S8: the download exports what the active tab shows, so its link
+// carries the tab's view beside the search, the filters and the sort; the All
+// tab, the default, adds nothing.
+func TestTicketExportLinkCarriesTheActiveTab(t *testing.T) {
+	h := newHarness(t)
+	h.seedTicket(t, "tabbed", nil)
+
+	body := h.get(t, "/tickets?view=unassigned&priority=high&sort=priority&q=tab", true).Body.String()
+	if !strings.Contains(body, `class="queue-export" href="/tickets/export.csv?priority=high&amp;q=tab&amp;sort=priority&amp;view=unassigned"`) {
+		t.Errorf("the download link does not carry the active tab: %s", body[strings.Index(body, `id="queue-tabs"`):][:1500])
+	}
+	if body := h.get(t, "/tickets", false).Body.String(); !strings.Contains(body, `class="queue-export" href="/tickets/export.csv"`) {
+		t.Error("the All tab's download link must stay bare")
+	}
+}
+
 // S23: the metrics filters swap the whole detail content, so the download
 // link refreshed with it must carry the newly chosen period.
 func TestMetricsExportLinkFollowsAnHTMXFilterChange(t *testing.T) {

@@ -1,6 +1,7 @@
 package httpadapter
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
 	"github.com/heohlee/tkt/internal/i18n"
 )
@@ -210,5 +212,68 @@ func TestQueueEmptyStatesOfferAnAction(t *testing.T) {
 	filtered := h.get(t, "/tickets?q=nomatch&view=unassigned", false).Body.String()
 	if !strings.Contains(filtered, "No tickets match your filters") || !strings.Contains(filtered, `href="/tickets?view=unassigned" hx-get="/tickets?view=unassigned"`) {
 		t.Errorf("a filtered empty queue offers Clear filters keeping the view")
+	}
+}
+
+// TestQueueCountFollowsAnHTMXFilterChange (issue #545, S2): the filter form and
+// its search box swap only #queue-results, so the "N tickets" header has to come
+// back in that same answer, selected out of band and counted under the filters
+// that produced the rows.
+func TestQueueCountFollowsAnHTMXFilterChange(t *testing.T) {
+	h := newHarness(t)
+	h.seedTicket(t, "VPN drops", nil)
+	h.seedTicket(t, "Printer jam", nil)
+
+	full := h.get(t, "/tickets", false).Body.String()
+	if !strings.Contains(full, `<p id="queue-count" class="page-subtitle">2 tickets</p>`) {
+		t.Errorf("the header must count the whole queue under its own id: %.300s", full[strings.Index(full, `id="tickets-screen"`):])
+	}
+	// The form and its search input both swap results only; each must also
+	// select the header.
+	if got := strings.Count(full, `hx-select-oob="#queue-tabs,#queue-count"`); got != 2 {
+		t.Errorf("the filter form and the search box must select the header out of band; got %d", got)
+	}
+	for query, want := range map[string]string{
+		"/tickets?q=VPN":     `<p id="queue-count" class="page-subtitle">1 ticket</p>`,
+		"/tickets?q=nomatch": `<p id="queue-count" class="page-subtitle">0 tickets</p>`,
+	} {
+		if body := h.get(t, query, true).Body.String(); !strings.Contains(body, want) {
+			t.Errorf("%s: the swap must carry %s", query, want)
+		}
+	}
+}
+
+// TestQueueOutOfRangePageLandsOnTheLastPage (issue #545, S7): a page beyond the
+// last one redirects to the last page of the SAME query, whether the URL was
+// typed or a filter shrank the result; negative and non-numeric pages keep
+// rendering page one.
+func TestQueueOutOfRangePageLandsOnTheLastPage(t *testing.T) {
+	h := newHarness(t)
+	for i := 0; i < application.PageSize; i++ {
+		h.seedTicket(t, fmt.Sprintf("Paged %d", i), nil)
+	}
+	h.seedTicket(t, "Paged high", func(in *application.CreateTicketInput) { in.Priority = domain.PriorityHigh })
+
+	for _, tc := range []struct {
+		path string
+		hx   bool
+		want string
+	}{
+		{"/tickets?page=999", false, "/tickets?page=2"},
+		{"/tickets?page=999", true, "/tickets?page=2"},
+		{"/tickets?page=3&q=Paged&sort=newest&view=unassigned", false, "/tickets?page=2&q=Paged&sort=newest&view=unassigned"},
+		{"/tickets?page=2&priority=high", false, "/tickets?priority=high"},
+		{"/tickets?page=4&q=nomatch", false, "/tickets?q=nomatch"},
+	} {
+		wantRedirect(t, h.get(t, tc.path, tc.hx), http.StatusSeeOther, tc.want)
+	}
+	for _, path := range []string{"/tickets?page=-3", "/tickets?page=abc", "/tickets?page=1"} {
+		rec := h.get(t, path, false)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Page 1 of 2 · 11 tickets") {
+			t.Errorf("%s: status %d, want page one", path, rec.Code)
+		}
+	}
+	if body := h.get(t, "/tickets?page=2", false).Body.String(); !strings.Contains(body, "Page 2 of 2 · 11 tickets") {
+		t.Error("the last page itself renders in place")
 	}
 }

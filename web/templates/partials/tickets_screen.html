@@ -15,4 +15,4 @@
     </div>
   </header>
 </div>{{end}}
-{{define "tickets_screen"}}<section id="tickets-screen" class="page-foundation tickets-screen">{{if .AgentView}}{{template "agent_ticket_list" .}}{{else if eq .CurrentUser.Role "user"}}{{template "user_ticket_list" .}}{{else}}<p class="page-subtitle">{{if eq .Total 1}}{{tf "tickets.screen.count_one" .Total}}{{else}}{{tf "tickets.screen.count_other" .Total}}{{end}}</p>{{template "queue_tabs" .}}{{template "filter_form" .}}<div id="queue-results">{{template "queue_chips" .}}{{template "ticket_list" .}}</div>{{end}}</section>{{end}}
+{{define "tickets_screen"}}<section id="tickets-screen" class="page-foundation tickets-screen">{{if .AgentView}}{{template "agent_ticket_list" .}}{{else if eq .CurrentUser.Role "user"}}{{template "user_ticket_list" .}}{{else}}<p id="queue-count" class="page-subtitle">{{if eq .Total 1}}{{tf "tickets.screen.count_one" .Total}}{{else}}{{tf "tickets.screen.count_other" .Total}}{{end}}</p>{{template "queue_tabs" .}}{{template "filter_form" .}}<div id="queue-results">{{template "queue_chips" .}}{{template "ticket_list" .}}</div>{{end}}</section>{{end}}

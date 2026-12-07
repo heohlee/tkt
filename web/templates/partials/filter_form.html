@@ -1,4 +1,4 @@
-{{define "filter_form"}}<form id="queue-filters" class="filter-bar ticket-toolbar" method="get" action="/tickets" hx-get="/tickets" hx-target="{{if .ShowAdvancedFilters}}#queue-results{{else}}#tickets-screen{{end}}" hx-swap="outerHTML" hx-push-url="true" hx-indicator="this" hx-trigger="change, submit" hx-sync="this:queue last"{{if .ShowAdvancedFilters}} hx-select="#queue-results" hx-select-oob="#queue-tabs"{{end}}>
+{{define "filter_form"}}<form id="queue-filters" class="filter-bar ticket-toolbar" method="get" action="/tickets" hx-get="/tickets" hx-target="{{if .ShowAdvancedFilters}}#queue-results{{else}}#tickets-screen{{end}}" hx-swap="outerHTML" hx-push-url="true" hx-indicator="this" hx-trigger="change, submit" hx-sync="this:queue last"{{if .ShowAdvancedFilters}} hx-select="#queue-results" hx-select-oob="#queue-tabs,#queue-count"{{end}}>
 {{if ne .Filters.View "all"}}  <input type="hidden" name="view" value="{{.Filters.View}}">
 {{end}}  {{template "ticket_search" .}}
 {{if .ShowAdvancedFilters}}  <details class="queue-filters" open>

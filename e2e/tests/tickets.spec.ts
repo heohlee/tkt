@@ -10,7 +10,7 @@
 
 import { randomUUID } from "node:crypto";
 import { expectPopoverInView } from "./helpers/popover.js";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Request } from "@playwright/test";
 import { startServer, stopServer, activeServer } from "../server-lifecycle.js";
 import {
   assertCanonicalScreen,
@@ -935,6 +935,8 @@ test.describe("Ticket Lifecycle", () => {
     await expect(page.getByLabel("Search tickets")).toHaveValue(uniqueTitle);
     await expect(page.getByLabel("State")).toHaveValue("new");
     await expect(page.locator("#queue-filters").getByLabel("Priority")).toHaveValue("low");
+    // The header counts what the swapped table lists (issue #545, S2).
+    await expect(page.locator("#queue-count")).toHaveText("1 ticket");
     // Every active filter is a removable chip.
     const chips = page.locator(".queue-chips .queue-chip");
     await expect(chips).toHaveCount(4);
@@ -967,6 +969,33 @@ test.describe("Ticket Lifecycle", () => {
     await expect(page.locator("#queue-filters").getByLabel("Priority")).toHaveValue("");
     await expect(page.locator(".queue-chips .queue-chip")).toHaveCount(3);
 
+    // Back and Forward restore htmx's snapshots without a navigation, and the
+    // selects and the search box follow the restored URL and its chips
+    // (issue #545, S4) instead of the markup of their last full render.
+    const reloads: string[] = [];
+    const onNavigation = (request: Request) => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
+        reloads.push(request.url());
+    };
+    page.on("request", onNavigation);
+    try {
+      await page.goBack();
+      await expect(page).toHaveURL(/priority=low/);
+      await expect(page.locator(".queue-chips .queue-chip")).toHaveCount(4);
+      await expect(page.locator("#queue-filters").getByLabel("Priority")).toHaveValue("low");
+      await expect(page.getByLabel("State")).toHaveValue("new");
+      await expect(page.getByLabel("Search tickets")).toHaveValue(uniqueTitle);
+      await page.goForward();
+      await expect(page).not.toHaveURL(/priority=/);
+      await expect(page.locator(".queue-chips .queue-chip")).toHaveCount(3);
+      await expect(page.locator("#queue-filters").getByLabel("Priority")).toHaveValue("");
+      await expect(page.getByLabel("State")).toHaveValue("new");
+      await expect(page.getByLabel("Search tickets")).toHaveValue(uniqueTitle);
+    } finally {
+      page.off("request", onNavigation);
+    }
+    expect(reloads).toEqual([]);
+
     // 2. Search for an impossible term — empty state
     const impossibleTerm = "zzz_no_match_" + Date.now().toString(36).replace(/[0-9]/g, "x");
     await assertHtmxSwap(
@@ -989,6 +1018,7 @@ test.describe("Ticket Lifecycle", () => {
     );
     await expect(page.locator("#ticket-list").getByText(/no tickets match/i)).toBeVisible();
     await expect(page.getByLabel("Search tickets")).toHaveValue(impossibleTerm);
+    await expect(page.locator("#queue-count")).toHaveText("0 tickets");
 
     // 3. Clear resets every toolbar control and returns page one.
     await assertHtmxSwap(

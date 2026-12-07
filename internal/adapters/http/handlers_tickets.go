@@ -1346,6 +1346,22 @@ func (h *TicketHandlers) list(w http.ResponseWriter, r *http.Request) {
 		httpError(w, r, "error.internal_server", http.StatusInternalServerError)
 		return
 	}
+	// A page beyond the last one (issue #545, S7) — typed, or left behind by a
+	// result that shrank — lands on the last page of the same query instead of
+	// rendering an empty page. Only the staff queue has this one cursor.
+	if data.ShowAdvancedFilters && data.Page > data.Pages {
+		query := r.URL.Query()
+		query.Del("page")
+		if data.Pages > 1 {
+			query.Set("page", strconv.Itoa(data.Pages))
+		}
+		to := "/tickets"
+		if len(query) > 0 {
+			to += "?" + query.Encode()
+		}
+		redirect(w, r, to)
+		return
+	}
 	if h.preferences != nil && userFromContext(r.Context()).Role != domain.RoleUser {
 		data.DefaultQueueOrder, err = h.preferences.GetDefaultQueueOrder(r.Context(), *userFromContext(r.Context()))
 		if err == nil {

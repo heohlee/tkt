@@ -146,10 +146,14 @@ func (h *TicketHandlers) exportTickets(w http.ResponseWriter, r *http.Request) {
 }
 
 // ticketExportHref is the download URL for the CURRENT list filters. It reuses
-// the same value builder the pagination links use, so the file the link asks
-// for is exactly the set the screen is showing.
+// the same value builder the pagination links use and adds the active tab
+// (issue #545, S8), so the file the link asks for is exactly the set the screen
+// is showing.
 func ticketExportHref(f filterState) string {
 	v := ticketFilterValues(f)
+	if f.View != "" && f.View != viewAll {
+		v.Set("view", f.View)
+	}
 	if len(v) == 0 {
 		return "/tickets/export.csv"
 	}
