@@ -54,7 +54,7 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 	// them, so every row carries the last-visit mark (issue #415).
 	for _, want := range []string{
 		`<h1 class="page-title">My work</h1>`,
-		`class="page-subtitle agent-summary">1 open · 1 available<`,
+		`class="page-subtitle agent-summary">1 open · 1 available · 0 with teammates<`,
 		agentHeading("Assigned to me", 1),
 		agentHeading("Available to claim", 1),
 		`id="role-ticket-search"`,

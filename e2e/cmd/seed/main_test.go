@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -203,5 +204,93 @@ func TestSeedPendingFixtureRefusesADuplicateWithoutWriting(t *testing.T) {
 	}
 	if n := countRows(t, db, `SELECT COUNT(*) FROM user_identities`); n != 1 {
 		t.Errorf("identity rows = %d, want the single fixture identity", n)
+	}
+}
+
+// TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys proves the opt-in desk
+// fixture (issue #543) on a database holding the default seed's root: the Front
+// Desk's second agent reads the ticket the first one claimed, the other desk's
+// agent does not, the unclaimed ticket waits for the Front Desk, and the
+// Networks ticket is its agent's own.
+func TestSeedDeskFixtureArrangesTheDeskVisibilityJourneys(t *testing.T) {
+	store, _ := newFixtureStore(t)
+	ctx := context.Background()
+	clock := fakeClock{}
+	if _, err := application.NewUserService(store.UserStore(), clock).BootstrapRoot(ctx, application.CreateUserInput{
+		Name: "Alice Admin", Email: "alice@example.com", Password: "SuperSecret42!",
+	}); err != nil {
+		t.Fatalf("bootstrap root: %v", err)
+	}
+	if err := seedDeskFixture(ctx, store, clock); err != nil {
+		t.Fatalf("seedDeskFixture: %v", err)
+	}
+	user := func(email string) *domain.User {
+		u, err := store.UserStore().GetByEmail(ctx, email)
+		if err != nil {
+			t.Fatalf("read %s: %v", email, err)
+		}
+		if u.Role != domain.RoleAgent && !strings.HasPrefix(email, "dani-") {
+			t.Fatalf("%s role = %s, want agent", email, u.Role)
+		}
+		return u
+	}
+	bruno, eva, hugo := user("bruno-desk@example.com"), user("eva-desk@example.com"), user("hugo-networks@example.com")
+	all, err := store.TicketStore().List(ctx, application.TicketQuery{Scope: application.ScopeAll}, application.Page{Limit: 10})
+	if err != nil {
+		t.Fatalf("list every ticket: %v", err)
+	}
+	assignees := map[string]*int64{}
+	for _, tk := range all {
+		assignees[tk.Title] = tk.UserID
+	}
+	for title, want := range map[string]*domain.User{"Production server down": bruno, "Design licence request": nil, "Switch offline": hugo} {
+		got, ok := assignees[title]
+		switch {
+		case !ok:
+			t.Errorf("the fixture has no ticket %q", title)
+		case want == nil && got != nil:
+			t.Errorf("%q assignee = %d, want it waiting for a claim", title, *got)
+		case want != nil && (got == nil || *got != want.ID):
+			t.Errorf("%q assignee = %v, want %s (%d)", title, got, want.Email, want.ID)
+		}
+	}
+	if len(all) != 3 {
+		t.Errorf("the fixture holds %d tickets, want 3", len(all))
+	}
+	titles := func(actor *domain.User) string {
+		tickets, err := store.TicketStore().List(ctx, application.TicketQuery{Scope: application.ScopeAssignedOrClaimable, ActorID: actor.ID}, application.Page{Limit: 10})
+		if err != nil {
+			t.Fatalf("list as %s: %v", actor.Email, err)
+		}
+		var out []string
+		for _, tk := range tickets {
+			out = append(out, tk.Title)
+		}
+		sort.Strings(out)
+		return strings.Join(out, ", ")
+	}
+	if got := titles(eva); got != "Design licence request, Production server down" {
+		t.Fatalf("Eva reads %q, want the Front Desk's two tickets", got)
+	}
+	if got := titles(hugo); got != "Switch offline" {
+		t.Fatalf("Hugo reads %q, want only his own Networks ticket", got)
+	}
+}
+
+// TestFixtureFlagsRefuseTheCombination: the two opt-in fixtures are separate
+// runs, so asking for both is refused with a message naming both flags instead
+// of silently running only the first.
+func TestFixtureFlagsRefuseTheCombination(t *testing.T) {
+	err := checkFixtureFlags("Wanda:wanda@example.com:google", true)
+	if err == nil || !strings.Contains(err.Error(), "--pending-fixture") || !strings.Contains(err.Error(), "--desk-fixture") {
+		t.Fatalf("both fixtures = %v, want a refusal naming both flags", err)
+	}
+	for _, tc := range []struct {
+		pending string
+		desk    bool
+	}{{"", false}, {"Wanda:wanda@example.com:google", false}, {"", true}} {
+		if err := checkFixtureFlags(tc.pending, tc.desk); err != nil {
+			t.Errorf("checkFixtureFlags(%q, %v) = %v, want accepted", tc.pending, tc.desk, err)
+		}
 	}
 }

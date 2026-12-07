@@ -30,6 +30,11 @@ and multiple JSON values are rejected with 400; an unsupported content type gets
   returns 403 `forbidden`. Scopes do not override the application's authorization rules.
 - A ticket outside the caller's ticket scope returns the same 404 as a missing or malformed
   ticket identifier. The response does not reveal whether the ticket exists.
+- An agent's ticket scope is the web interface's: the tickets assigned to them, the claims
+  waiting on their desks, and, since issue #543, every ticket of the desks they belong to. A
+  ticket they can read but not change answers a change with 403 `forbidden` ("only the assignee
+  can change this ticket"). Service users belong to no desk, so for API keys this visibility
+  change adds nothing; it reaches MCP clients, which act as a person (see [MCP](mcp.md)).
 - Each key has a **60 requests/minute** token bucket: burst capacity 60, replenished at one
   request per second. Exhaustion returns 429 with `Retry-After` in seconds. This limit is
   process-local and resets on server restart, not a shared limit across server processes.

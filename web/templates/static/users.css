@@ -333,6 +333,7 @@
 .tickets-screen .card-timestamp{position:relative;z-index:5;cursor:help}
 .tickets-screen .card-timestamp::after{content:attr(data-full-date);position:absolute;left:0;bottom:calc(100% + 6px);z-index:30;padding:4px 8px;border-radius:8px;background:var(--ink-strong);color:var(--surface);font-size:12px;line-height:1.4;white-space:nowrap;box-shadow:var(--elevation-raised);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}
 .tickets-screen .card-timestamp:hover::after,.tickets-screen .card-timestamp:focus::after,.tickets-screen .card-timestamp:focus-visible::after{opacity:1;visibility:visible}
+@media (min-width:641px){.tickets-screen .queue td:last-child .card-timestamp::after{left:auto;right:0}}
 
 /* Structured Categories workspace (#482): reuse the existing tree, drawer and
    workflow controls without changing Users, SLA or the shared page panels. */

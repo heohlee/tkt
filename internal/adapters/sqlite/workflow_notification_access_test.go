@@ -124,7 +124,10 @@ func TestApplyWorkflowPlanKeepsTheFollowerOfBothClaimDesks(t *testing.T) {
 // TestApplyWorkflowPlanKeepsTheRoutingRowForTheSelectedMember proves the rows a
 // least_loaded step builds inside the transaction are judged the same way: the
 // selected member holds the resulting ticket, so the "assigned" row survives,
-// while the plan's state rows still reach the recipients the change owes.
+// while the plan's state rows still reach the recipients the change owes. The
+// selected member also follows the ticket and is a member of the desk it is
+// routed to, so the plan already owed them the state change as a desk teammate
+// (issue #543): they get both rows.
 func TestApplyWorkflowPlanKeepsTheRoutingRowForTheSelectedMember(t *testing.T) {
 	f := newClaimFollowersFixture(t, func(deskID int64) []domain.WorkflowStep {
 		return []domain.WorkflowStep{{Type: domain.StepAssignToDesk,
@@ -142,9 +145,10 @@ func TestApplyWorkflowPlanKeepsTheRoutingRowForTheSelectedMember(t *testing.T) {
 		f.row(f.requester, "state_changed", "new", "in_progress"),
 		f.row(f.admin, "state_changed", "new", "in_progress"),
 		f.row(f.both, "assigned", "<nil>", "<nil>"),
+		f.row(f.both, "state_changed", "new", "in_progress"),
 	)
-	if rows := notificationRowsOf(t, f.s, f.both); len(rows) != 1 || rows[0] != "assigned|<nil>|<nil>" {
-		t.Fatalf("the selected member got %v, want the routing row", rows)
+	if rows := notificationRowsOf(t, f.s, f.both); len(rows) != 2 || rows[0] != "assigned|<nil>|<nil>" || rows[1] != "state_changed|new|in_progress" {
+		t.Fatalf("the selected member got %v, want the routing row and the follower's state change", rows)
 	}
 }
 

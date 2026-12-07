@@ -42,7 +42,8 @@ func TestAgentQueueSectionsBatchesRowContextIntoWrapper(t *testing.T) {
 	queue := NewTicketHandlers(h.tickets, h.comments, h.search, h.categories, h.users,
 		h.store.DeskStore(), h.workflows, application.NewWorkflowRunner(h.clock),
 		h.store.WorkflowRunStore(), h.store.WorkflowUnitOfWork(), h.renderer)
-	assigned, _, claimable, total, err := queue.agentQueueSections(req, filterState{}, 1, 1, 1)
+	sections, err := queue.agentQueueSections(req, filterState{}, firstAgentPages)
+	assigned, claimable, total := sections.Assigned, sections.Claimable, sections.Total
 	if err != nil {
 		t.Fatalf("agentQueueSections: %v", err)
 	}

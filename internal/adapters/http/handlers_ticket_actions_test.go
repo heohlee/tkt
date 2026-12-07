@@ -59,7 +59,7 @@ func TestTicketReassignAsksForAReason(t *testing.T) {
 	dialog := dialogMarkup(body, "ticket-reassign-dialog")
 	for _, want := range []string{
 		`<h2 id="ticket-reassign-dialog-title">Reassign ticket</h2>`,
-		`<p id="ticket-reassign-dialog-copy">Everyone who can open the ticket will see the reason in Activity.</p>`,
+		`<p id="ticket-reassign-dialog-copy">Everyone who can view the ticket will see the reason in Activity.</p>`,
 		`<dt>From</dt><dd><span class="person-mark" aria-hidden="true">CA</span><span class="reassign-name" title="Carla Admin">Carla Admin</span></dd>`,
 		`<dt>To</dt>`,
 		`for="reassign-reason">Reason`,

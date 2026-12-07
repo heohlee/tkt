@@ -258,9 +258,11 @@ func newCreateTicket(actor domain.User, in CreateTicketInput, now time.Time) (*d
 // reason recorded in the audit event with the session actor as actor.
 // Clearing the assignment (person → unassigned) is allowed without a
 // reason. The read is scoped per role — agents may claim an unassigned
-// ticket or reassign their OWN ticket (ScopeAssignable), admin/root any
-// ticket (ScopeAll) — so another agent's ticket is ErrNotFound (no
-// existence leak). Ticket + audit event persist in ONE unit-of-work call.
+// ticket, reassign their OWN ticket, or take a desk teammate's ticket over
+// for themselves (ScopeAssignable, issue #543), admin/root any ticket
+// (ScopeAll) — so a ticket outside the agent's desks is ErrNotFound (no
+// existence leak), and a teammate's ticket moved to anybody but the actor is
+// Forbidden. Ticket + audit event persist in ONE unit-of-work call.
 func (s *TicketService) Assign(ctx context.Context, actor domain.User, ticketID int64, assigneeID *int64, reason string) (*domain.Ticket, error) {
 	if !NewPolicy().Capabilities(actor.Role).Require(CapAssignTicket) {
 		return nil, &domain.ValidationError{Field: "user", Message: domain.ErrMsgUserRoleCannotAssign, Key: "error.user_role_cannot_assign"}
@@ -274,6 +276,14 @@ func (s *TicketService) Assign(ctx context.Context, actor domain.User, ticketID 
 	// (closed-ticket read-only spec).
 	if domain.IsClosed(t.State) {
 		return nil, domain.NewForbiddenError(domain.ErrMsgClosedTicketReadOnly)
+	}
+	// A desk teammate's ticket (issue #543) changes hands only to the actor: the
+	// reassignment to themselves is the one way a teammate takes it over, and it
+	// still needs its reason below. Clearing it or handing it to a third person
+	// is the holder's call, never a teammate's.
+	if actor.Role == domain.RoleAgent && t.UserID != nil && *t.UserID != actor.ID &&
+		(assigneeID == nil || *assigneeID != actor.ID) && apiTicketScope(ctx, actor, ScopeNone) != ScopeAll {
+		return nil, domain.NewForbiddenError(ErrMsgTeammateReassignSelf)
 	}
 	var newAssignee *NotificationRecipient
 	assigneeName := ""
@@ -370,7 +380,7 @@ func (s *TicketService) Transition(ctx context.Context, actor domain.User, ticke
 	if !NewPolicy().Capabilities(actor.Role).Require(CapEditTicket) {
 		return nil, domain.NewForbiddenError(domain.ErrMsgUserCannotTransition)
 	}
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	t, err := mutableTicket(ctx, s.tickets, actor, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +480,7 @@ func (s *TicketService) PutOnHold(ctx context.Context, actor domain.User, ticket
 	if !NewPolicy().Capabilities(actor.Role).Require(CapEditTicket) {
 		return nil, domain.NewForbiddenError(domain.ErrMsgUserCannotEdit)
 	}
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	t, err := mutableTicket(ctx, s.tickets, actor, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +515,7 @@ func (s *TicketService) ResumeFromHold(ctx context.Context, actor domain.User, t
 	if !NewPolicy().Capabilities(actor.Role).Require(CapEditTicket) {
 		return nil, domain.NewForbiddenError(domain.ErrMsgUserCannotEdit)
 	}
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	t, err := mutableTicket(ctx, s.tickets, actor, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -555,7 +565,7 @@ func (s *TicketService) shiftResolveForHold(ctx context.Context, ticketID int64,
 // write. No capability gate here by design: role user must reach this path —
 // it is the one role-user mutation the carve-out grants.
 func (s *TicketService) ConfirmResolution(ctx context.Context, actor domain.User, ticketID int64) (*domain.Ticket, error) {
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	t, err := mutableTicket(ctx, s.tickets, actor, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +621,7 @@ func (s *TicketService) ConfirmResolution(ctx context.Context, actor domain.User
 // on the resolution_rejected rows, so Activity, the bell and the email quote
 // it; a blank reason stores neither.
 func (s *TicketService) RejectResolution(ctx context.Context, actor domain.User, ticketID int64, reason string) (*domain.Ticket, error) {
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	t, err := mutableTicket(ctx, s.tickets, actor, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +682,7 @@ func (s *TicketService) Update(ctx context.Context, actor domain.User, ticketID 
 	if u.UserID != nil || u.ClearUserID {
 		return nil, &domain.ValidationError{Field: "user", Message: domain.ErrMsgAssignmentViaAssign, Key: "error.assignment_via_assign"}
 	}
-	t, err := s.tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	t, err := mutableTicket(ctx, s.tickets, actor, ticketID)
 	if err != nil {
 		return nil, err
 	}

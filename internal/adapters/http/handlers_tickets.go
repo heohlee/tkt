@@ -528,19 +528,32 @@ func listHref(f filterState, page int) string {
 	return "/tickets?" + v.Encode()
 }
 
+// agentPages is the page cursor of each agent queue section: the open and
+// finished halves of the personal queue, the claimable queue, and the tickets
+// teammates hold (issue #543). Each section pages on its own.
+type agentPages struct {
+	Assigned, Done, Claimable, Teammates int
+}
+
+// firstAgentPages is every section on its first page.
+var firstAgentPages = agentPages{Assigned: 1, Done: 1, Claimable: 1, Teammates: 1}
+
 // agentListHref rebuilds the /tickets URL for one agent section page while
 // keeping the other sections' cursors, so paging one queue never resets the
-// two beside it.
-func agentListHref(f filterState, assignedPage, donePage, claimablePage int) string {
+// ones beside it.
+func agentListHref(f filterState, p agentPages) string {
 	v := ticketFilterValues(f)
-	if assignedPage > 1 {
-		v.Set("assigned_page", strconv.Itoa(assignedPage))
+	if p.Assigned > 1 {
+		v.Set("assigned_page", strconv.Itoa(p.Assigned))
 	}
-	if donePage > 1 {
-		v.Set("done_page", strconv.Itoa(donePage))
+	if p.Done > 1 {
+		v.Set("done_page", strconv.Itoa(p.Done))
 	}
-	if claimablePage > 1 {
-		v.Set("claimable_page", strconv.Itoa(claimablePage))
+	if p.Claimable > 1 {
+		v.Set("claimable_page", strconv.Itoa(p.Claimable))
+	}
+	if p.Teammates > 1 {
+		v.Set("teammates_page", strconv.Itoa(p.Teammates))
 	}
 	if len(v) == 0 {
 		return "/tickets"
@@ -788,44 +801,58 @@ var (
 	agentDoneStates = domain.ClosedStates()
 )
 
-// agentQueueSections builds the THREE agent queue sections through the shared
+// agentSections is the agent's My work payload: the four sections and the sum
+// of their totals.
+type agentSections struct {
+	Assigned, Done, Claimable, Teammates ticketListData
+	Total                                int
+}
+
+// agentQueueSections builds the FOUR agent queue sections through the shared
 // helper used by GET /tickets and list-claim responses: the open and done
-// halves of the personal queue plus the claimable queue run as independent
-// scoped searches, the union of their page ticket IDs (≤ 30 at PageSize 10) is
-// batched through ONE SearchService.AgentQueueContext call AND ONE
-// SLAService.ForTickets call (one clock snapshot for the whole page), and
-// every ticket is wrapped with its row context and optional SLA row. A missing
-// production capability or a store error propagates — rows are never
-// fabricated.
-func (h *TicketHandlers) agentQueueSections(r *http.Request, f filterState, assignedPage, donePage, claimablePage int) (assigned, done, claimable ticketListData, total int, err error) {
+// halves of the personal queue, the claimable queue and the tickets teammates
+// hold (issue #543) run as independent scoped searches, the union of their page
+// ticket IDs (≤ 40 at PageSize 10) is batched through ONE
+// SearchService.AgentQueueContext call AND ONE SLAService.ForTickets call (one
+// clock snapshot for the whole page), and every ticket is wrapped with its row
+// context and optional SLA row. A missing production capability or a store
+// error propagates — rows are never fabricated.
+func (h *TicketHandlers) agentQueueSections(r *http.Request, f filterState, pages agentPages) (agentSections, error) {
 	actor := *userFromContext(r.Context())
-	assignedQuery := f.query()
-	assignedQuery.Section = application.TicketSectionPersonal
-	assignedQuery.States = agentOpenStates
-	assignedRes, err := h.search.Search(r.Context(), actor, assignedQuery, assignedPage)
-	if err != nil {
-		return assigned, done, claimable, 0, err
+	var out agentSections
+	search := func(section application.TicketSection, states []domain.State, page int) (*application.SearchResult, error) {
+		q := f.query()
+		q.Section = section
+		q.States = states
+		return h.search.Search(r.Context(), actor, q, page)
 	}
-	doneQuery := f.query()
-	doneQuery.Section = application.TicketSectionPersonal
-	doneQuery.States = agentDoneStates
-	doneRes, err := h.search.Search(r.Context(), actor, doneQuery, donePage)
+	assignedRes, err := search(application.TicketSectionPersonal, agentOpenStates, pages.Assigned)
 	if err != nil {
-		return assigned, done, claimable, 0, err
+		return out, err
 	}
-	claimableQuery := f.query()
-	claimableQuery.Section = application.TicketSectionClaimable
-	claimableRes, err := h.search.Search(r.Context(), actor, claimableQuery, claimablePage)
+	doneRes, err := search(application.TicketSectionPersonal, agentDoneStates, pages.Done)
 	if err != nil {
-		return assigned, done, claimable, 0, err
+		return out, err
 	}
-	union := make([]domain.Ticket, 0, len(assignedRes.Tickets)+len(doneRes.Tickets)+len(claimableRes.Tickets))
+	claimableRes, err := search(application.TicketSectionClaimable, nil, pages.Claimable)
+	if err != nil {
+		return out, err
+	}
+	// The teammates' section lists their OPEN work only: the finished fold
+	// belongs to the agent's own tickets, so a teammate's resolved or closed
+	// ticket is not listed here (it stays one click away from its URL).
+	teammatesRes, err := search(application.TicketSectionTeammates, agentOpenStates, pages.Teammates)
+	if err != nil {
+		return out, err
+	}
+	union := make([]domain.Ticket, 0, len(assignedRes.Tickets)+len(doneRes.Tickets)+len(claimableRes.Tickets)+len(teammatesRes.Tickets))
 	union = append(union, assignedRes.Tickets...)
 	union = append(union, doneRes.Tickets...)
 	union = append(union, claimableRes.Tickets...)
+	union = append(union, teammatesRes.Tickets...)
 	contexts, err := h.search.AgentQueueContext(r.Context(), union)
 	if err != nil {
-		return assigned, done, claimable, 0, err
+		return out, err
 	}
 	// ONE SLA batch over the union of every section's page ids, instead of a
 	// per-section or per-ticket read. An unset service leaves slas nil, so
@@ -834,36 +861,34 @@ func (h *TicketHandlers) agentQueueSections(r *http.Request, f filterState, assi
 	if h.sla != nil {
 		slas, err = h.sla.ForTickets(r.Context(), ticketIDs(union))
 		if err != nil {
-			return assigned, done, claimable, 0, err
+			return out, err
 		}
 	}
 	// ONE visit batch over the SAME union (issue #415), so a ticket that sits
 	// in both sections cannot disagree with itself.
 	changed, err := h.changedTickets(r, union)
 	if err != nil {
-		return assigned, done, claimable, 0, err
+		return out, err
 	}
-	assigned = sectionData(assignedRes, f, func(page int) string {
-		return agentListHref(f, page, donePage, claimablePage)
-	})
-	assigned.Tickets = wrapTicketRows(assignedRes.Tickets, contexts, slas, changed)
-	done = sectionData(doneRes, f, func(page int) string {
-		return agentListHref(f, assignedPage, page, claimablePage)
-	})
-	done.Tickets = wrapTicketRows(doneRes.Tickets, contexts, slas, changed)
-	done.HasChanged = anyChanged(done.Tickets)
-	claimable = sectionData(claimableRes, f, func(page int) string {
-		return agentListHref(f, assignedPage, donePage, page)
-	})
-	claimable.Tickets = wrapTicketRows(claimableRes.Tickets, contexts, slas, changed)
+	section := func(res *application.SearchResult, at func(int) agentPages) ticketListData {
+		data := sectionData(res, f, func(page int) string { return agentListHref(f, at(page)) })
+		data.Tickets = wrapTicketRows(res.Tickets, contexts, slas, changed)
+		return data
+	}
+	out.Assigned = section(assignedRes, func(p int) agentPages { q := pages; q.Assigned = p; return q })
+	out.Done = section(doneRes, func(p int) agentPages { q := pages; q.Done = p; return q })
+	out.Done.HasChanged = anyChanged(out.Done.Tickets)
+	out.Claimable = section(claimableRes, func(p int) agentPages { q := pages; q.Claimable = p; return q })
+	out.Teammates = section(teammatesRes, func(p int) agentPages { q := pages; q.Teammates = p; return q })
 	// ONE clock snapshot for the whole page, handed to every section so the
-	// three relative timestamps can never disagree with each other.
+	// relative timestamps can never disagree with each other.
 	var now time.Time
 	if h.clock != nil {
 		now = h.clock.Now()
 	}
-	assigned.Now, done.Now, claimable.Now = now, now, now
-	return assigned, done, claimable, assignedRes.Total + doneRes.Total + claimableRes.Total, nil
+	out.Assigned.Now, out.Done.Now, out.Claimable.Now, out.Teammates.Now = now, now, now, now
+	out.Total = assignedRes.Total + doneRes.Total + claimableRes.Total + teammatesRes.Total
+	return out, nil
 }
 
 // wrapTicketRows pairs one section's tickets with their batched contexts,
@@ -929,7 +954,10 @@ type listData struct {
 	Assigned            ticketListData
 	Done                ticketListData
 	Claimable           ticketListData
-	ClaimError          string
+	// Teammates is the agent's "Assigned to teammates" section (issue #543):
+	// the open tickets of their desks that somebody else holds.
+	Teammates  ticketListData
+	ClaimError string
 	// Action, Open and Closed are the requester list's three sections (issue
 	// #411, S3/S4/S8): the combined Needs-your-action set (the on-hold work
 	// waiting for the requester's reply plus the resolved tickets awaiting their
@@ -1115,11 +1143,15 @@ func (h *TicketHandlers) listData(r *http.Request, f filterState, page int) (lis
 		pageMeta := pageDataFrom(r, "tickets")
 		pageMeta.PageFoundationAssets = true
 		pageMeta.QueueAssets = true
-		assigned, done, claimable, total, err := h.agentQueueSections(r, f, pageNumber(r, "assigned_page"), pageNumber(r, "done_page"), pageNumber(r, "claimable_page"))
+		sections, err := h.agentQueueSections(r, f, agentPages{
+			Assigned: pageNumber(r, "assigned_page"), Done: pageNumber(r, "done_page"),
+			Claimable: pageNumber(r, "claimable_page"), Teammates: pageNumber(r, "teammates_page"),
+		})
 		if err != nil {
 			return listData{}, err
 		}
-		return listData{pageData: pageMeta, Filters: f, Total: total, HasActiveQuery: f.Q != "", AgentView: true, Assigned: assigned, Done: done, Claimable: claimable}, nil
+		return listData{pageData: pageMeta, Filters: f, Total: sections.Total, HasActiveQuery: f.Q != "", AgentView: true,
+			Assigned: sections.Assigned, Done: sections.Done, Claimable: sections.Claimable, Teammates: sections.Teammates}, nil
 	}
 	if actor.Role == domain.RoleUser {
 		f = simplifiedFilters(f)
@@ -2146,6 +2178,10 @@ type detailData struct {
 	// script fills the same row when a pick opens the dialog.
 	ReassignFrom *dialogPerson
 	ReassignTo   *dialogPerson
+	// CanReassignToMe marks a desk teammate's open ticket (issue #543) that the
+	// reader may take over: the header offers "Reassign to me" beside Follow,
+	// which opens the Reassign dialog with the reader in To.
+	CanReassignToMe bool
 	// Attachments are the files attached at ticket creation (issue #366),
 	// listed under the description. Each comment's files travel on its own
 	// Timeline entry, so both lists are already filtered by the visibility the
@@ -2634,8 +2670,26 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	}
 	// The Reassign dialog (issue #541) names the person the ticket leaves; it
 	// exists exactly where the picker can move an assigned ticket to someone else.
-	var reassignFrom *dialogPerson
-	canAssign := application.NewPolicy().Capabilities(actor.Role).Require(application.CapAssignTicket) && !closed
+	caps := application.NewPolicy().Capabilities(actor.Role)
+	var reassignFrom, reassignTo *dialogPerson
+	canReassignToMe := false
+	canAssign := caps.Require(application.CapAssignTicket) && !closed
+	// An agent changes only the tickets they hold (issue #543): the header,
+	// the title, the priority and the hold control mirror the change scope the
+	// use cases enforce, so a ticket the agent can only view offers none of them.
+	holder := actor.Role != domain.RoleAgent || (view.Ticket.UserID != nil && *view.Ticket.UserID == actor.ID)
+	// A desk teammate's ticket (somebody else holds it): no picker, because the
+	// only assignment a teammate may make is taking it over with a reason, which
+	// the header's "Reassign to me" opens with the reader already in To.
+	teammate := actor.Role == domain.RoleAgent && view.AssignedUser != nil && !holder
+	if teammate {
+		canAssign = false
+		// A claim the reader can act on already offers "Assign to me" in the header.
+		if !closed && !claim.CanAct {
+			canReassignToMe = true
+			reassignFrom, reassignTo = newDialogPerson(*view.AssignedUser), newDialogPerson(actor)
+		}
+	}
 	if canAssign && !claim.Active && view.AssignedUser != nil {
 		reassignFrom = newDialogPerson(*view.AssignedUser)
 	}
@@ -2644,17 +2698,19 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 		View:               view,
 		Next:               next,
 		ReassignFrom:       reassignFrom,
+		ReassignTo:         reassignTo,
+		CanReassignToMe:    canReassignToMe,
 		Options:            opts,
 		Values:             values,
 		Now:                now,
 		CanCommentInternal: canReadInternal,
-		CanEdit:            application.NewPolicy().Capabilities(actor.Role).Require(application.CapEditTicket) && !closed,
+		CanEdit:            caps.Require(application.CapEditTicket) && holder && !closed,
 		CanAssign:          canAssign,
 		// The header shortcut needs an open, unassigned ticket: a ticket that
 		// already has an assignee changes hands through the picker, which is the
 		// same rule the assign use case enforces for a reassignment reason.
 		CanAssignToMe: application.NewPolicy().Capabilities(actor.Role).Require(application.CapAssignTicket) && !closed && view.Ticket.UserID == nil,
-		CanTransition: application.NewPolicy().Capabilities(actor.Role).Require(application.CapEditTicket),
+		CanTransition: caps.Require(application.CapEditTicket) && holder,
 		Closed:        closed,
 		CanConfirm:    view.Ticket.State == domain.StateResolved && requester,
 		CanComment:    canComment,
@@ -3596,22 +3652,24 @@ func isAgentQueueClaimRequest(r *http.Request, actor domain.User) bool {
 		r.Header.Get("HX-Target") == agentQueueListTargetID
 }
 
-// agentQueueCurrentContext recovers q and the three page cursors from
+// agentQueueCurrentContext recovers q and the section page cursors from
 // HX-Current-URL. Missing or malformed values fall back to the first page.
 // Successful claims reset every cursor, while conflicts retain the valid
 // requested cursors so no section jumps out from under the agent.
-func agentQueueCurrentContext(r *http.Request, isConflict bool) (q string, assignedPage, donePage, claimablePage int) {
+func agentQueueCurrentContext(r *http.Request, isConflict bool) (string, agentPages) {
 	raw := r.Header.Get("HX-Current-URL")
 	u, err := url.Parse(raw)
 	if raw == "" || err != nil || u == nil {
-		return "", 1, 1, 1
+		return "", firstAgentPages
 	}
 	qp := u.Query()
-	assignedPage, donePage, claimablePage = urlPageNumber(qp, "assigned_page"), urlPageNumber(qp, "done_page"), urlPageNumber(qp, "claimable_page")
 	if !isConflict {
-		assignedPage, donePage, claimablePage = 1, 1, 1
+		return qp.Get("q"), firstAgentPages
 	}
-	return qp.Get("q"), assignedPage, donePage, claimablePage
+	return qp.Get("q"), agentPages{
+		Assigned: urlPageNumber(qp, "assigned_page"), Done: urlPageNumber(qp, "done_page"),
+		Claimable: urlPageNumber(qp, "claimable_page"), Teammates: urlPageNumber(qp, "teammates_page"),
+	}
 }
 
 // urlPageNumber returns a positive page number or the first page.
@@ -3624,9 +3682,9 @@ func urlPageNumber(q url.Values, key string) int {
 }
 
 func (h *TicketHandlers) renderAgentQueue(w http.ResponseWriter, r *http.Request, claimError string, status int) {
-	q, assignedPage, donePage, claimablePage := agentQueueCurrentContext(r, claimError != "")
+	q, pages := agentQueueCurrentContext(r, claimError != "")
 	filters := simplifiedFilters(filterState{Q: q})
-	assigned, done, claimable, total, err := h.agentQueueSections(r, filters, assignedPage, donePage, claimablePage)
+	sections, err := h.agentQueueSections(r, filters, pages)
 	if err != nil {
 		httpError(w, r, "error.internal_server", http.StatusInternalServerError)
 		return
@@ -3635,7 +3693,7 @@ func (h *TicketHandlers) renderAgentQueue(w http.ResponseWriter, r *http.Request
 		w.Header().Set("HX-Retarget", agentQueueListTarget)
 		w.Header().Set("HX-Reswap", "outerHTML")
 	}
-	h.renderer.Render(w, r, "tickets_index", "agent_ticket_list", listData{Filters: filters, Total: total, AgentView: true, Assigned: assigned, Done: done, Claimable: claimable, ClaimError: claimError}, status)
+	h.renderer.Render(w, r, "tickets_index", "agent_ticket_list", listData{Filters: filters, Total: sections.Total, AgentView: true, Assigned: sections.Assigned, Done: sections.Done, Claimable: sections.Claimable, Teammates: sections.Teammates, ClaimError: claimError}, status)
 }
 
 func (h *TicketHandlers) renderAgentQueueClaimError(w http.ResponseWriter, r *http.Request, actor domain.User, err error) bool {

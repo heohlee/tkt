@@ -132,7 +132,7 @@ func TestTicketsIndexAgentSplitsOpenFromDoneSections(t *testing.T) {
 	body := agentSectionsBody(t, h, sess.ID, "")
 
 	// S6: the page summary carries the open and available counts.
-	if want := `class="page-subtitle agent-summary">2 open · 1 available<`; !strings.Contains(body, want) {
+	if want := `class="page-subtitle agent-summary">2 open · 1 available · 0 with teammates<`; !strings.Contains(body, want) {
 		t.Errorf("page summary must contain %q, got: %s", want, body)
 	}
 	// Two stacked sections with their counts (S2, S4).
@@ -280,7 +280,7 @@ func TestTicketsIndexAgentSearchSpansOpenDoneAndClaimable(t *testing.T) {
 
 	body := agentSectionsBody(t, h, sess.ID, "?q=printer")
 
-	if want := `class="page-subtitle agent-summary">1 open · 0 available<`; !strings.Contains(body, want) {
+	if want := `class="page-subtitle agent-summary">1 open · 0 available · 0 with teammates<`; !strings.Contains(body, want) {
 		t.Errorf("search summary must contain %q, got: %s", want, body)
 	}
 	if want := `>Assigned to me <span class="agent-queue-count">· 1</span></h2>`; !strings.Contains(body, want) {
@@ -304,13 +304,13 @@ func TestTicketsIndexAgentSearchSpansOpenDoneAndClaimable(t *testing.T) {
 }
 
 func TestAgentListHrefCarriesEverySectionCursor(t *testing.T) {
-	if got, want := agentListHref(filterState{Q: "printer"}, 1, 1, 1), "/tickets?q=printer"; got != want {
+	if got, want := agentListHref(filterState{Q: "printer"}, firstAgentPages), "/tickets?q=printer"; got != want {
 		t.Errorf("first pages = %q, want %q", got, want)
 	}
-	if got, want := agentListHref(filterState{Q: "printer"}, 2, 4, 3), "/tickets?assigned_page=2&claimable_page=3&done_page=4&q=printer"; got != want {
+	if got, want := agentListHref(filterState{Q: "printer"}, agentPages{Assigned: 2, Done: 4, Claimable: 3, Teammates: 1}), "/tickets?assigned_page=2&claimable_page=3&done_page=4&q=printer"; got != want {
 		t.Errorf("all cursors = %q, want %q", got, want)
 	}
-	if got, want := agentListHref(filterState{}, 1, 2, 1), "/tickets?done_page=2"; got != want {
+	if got, want := agentListHref(filterState{}, agentPages{Assigned: 1, Done: 2, Claimable: 1, Teammates: 1}), "/tickets?done_page=2"; got != want {
 		t.Errorf("done cursor alone = %q, want %q", got, want)
 	}
 }

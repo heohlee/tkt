@@ -19,10 +19,12 @@ import (
 // the active run's cursor facts, the pinned immutable definition, the pinned
 // claim step's surviving desk name (cd.name — joined via the same
 // json_extract path the claimable filter uses), and the LATEST desk-bearing
-// audit event's surviving desk name (d.name). The LEFT JOINs degrade every
-// absent fact to NULL; Go decides which candidate each row actually uses.
-const agentQueueContextQuery = `SELECT t.id, t.user_id, r.status, r.current_step_index, wv.steps_json, cd.name, d.name
+// audit event's surviving desk name (d.name), and the assignee's name (au.name,
+// issue #543). The LEFT JOINs degrade every absent fact to NULL; Go decides
+// which candidate each row actually uses.
+const agentQueueContextQuery = `SELECT t.id, t.user_id, r.status, r.current_step_index, wv.steps_json, cd.name, d.name, au.name
 FROM tickets t
+LEFT JOIN users au ON au.id = t.user_id
 LEFT JOIN ticket_workflow_runs r ON r.ticket_id = t.id
 LEFT JOIN workflow_versions wv ON wv.id = t.workflow_version_id AND wv.category_id = t.category_id
 LEFT JOIN desks cd ON cd.id = CAST(json_extract(wv.steps_json, '$[' || r.current_step_index || '].assign_to_desk.desk_id') AS INTEGER)
@@ -64,14 +66,16 @@ func agentQueueContext(ctx context.Context, db *sql.DB, ticketIDs []int64) (map[
 			stepsJSON sql.NullString
 			claimDesk sql.NullString
 			auditDesk sql.NullString
+			assignee  sql.NullString
 		)
-		if err := rows.Scan(&id, &userID, &status, &cursor, &stepsJSON, &claimDesk, &auditDesk); err != nil {
+		if err := rows.Scan(&id, &userID, &status, &cursor, &stepsJSON, &claimDesk, &auditDesk, &assignee); err != nil {
 			return nil, fmt.Errorf("sqlite: scan agent queue context: %w", err)
 		}
 		row, err := resolveAgentQueueRow(userID, status, cursor, stepsJSON, claimDesk, auditDesk)
 		if err != nil {
 			return nil, err
 		}
+		row.AssigneeName = assignee.String
 		rowsOut[id] = row
 	}
 	if err := rows.Err(); err != nil {

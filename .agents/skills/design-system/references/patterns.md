@@ -5,6 +5,13 @@ same composition. Preserve each screen's domain and interaction contract.
 
 ## Page hierarchy and density
 
+- Interface text earns its place only when it changes what the person does at that moment: the
+  consequence of an action, why something is refused or missing when it matters, a required
+  format. Do not restate what the screen already shows (an owner already listed in Properties,
+  a control already visible), and do not explain how the product works: that goes in `docs/`
+  and `docs-es/`. Prefer a message tied to the moment (a no-match line, a refusal under its
+  field) over a permanent notice, helper line or footer.
+
 - Start from a clear title and contextual actions, then controls and content.
   Notifications uses the command header followed by one list surface:
   `web/templates/pages/notifications.html`.
@@ -133,16 +140,34 @@ same composition. Preserve each screen's domain and interaction contract.
   Cancel both close it and return focus to the control that opened it.
 - The requester's resolution confirmation is the `.resolution-confirmation` card with
   confirm and reject choices in one ordinary form.
+- The header has three tiers for staff (issue #543), decided by the change scope, not by
+  hiding: the holder and admin/root get every action; an agent on a desk teammate's open ticket
+  gets **Reassign to me** then **Follow**, both plain `.btn` header actions and no ownership
+  notice (Properties already names the assignee); **Reassign to me** is a `data-dialog-open`
+  submit button that opens the existing Reassign dialog with the reader already in To (without
+  scripts it posts and the 422 answer renders the dialog open), absent while the reader can act
+  on a pending claim; an agent on an unassigned ticket of their desk gets the claim and **Follow**,
+  no state actions. Title, priority and the assignee picker render as plain values whenever the
+  reader cannot change them. The composer stays the same in every staff tier.
 
 ## Queue rows
 
 - Ticket lists are tables (`web/templates/partials/ticket_list.html`,
-  `web/templates/partials/agent_ticket_list.html`). `web/templates/static/queue.js` makes
+  `web/templates/partials/agent_ticket_list.html`). An agent's **My work** stacks three
+  sections, each with its own count heading, page cursor and empty state, all following the
+  search box and the sort control: **Assigned to me** (with its folded **Resolved and closed**, which has its own cursor),
+  **Available to claim** (Claim ticket as the row action), and **Assigned to teammates**
+  (`.agent-table-teammates`: the assignee with its `.queue-mark` in place of the action, the
+  step line "Step: <name>", and Updated). The rows share `agent_row_cells` / `agent_row_tail`;
+  the summary counts open, available and "with teammates". `web/templates/static/queue.js` makes
   the whole row open its ticket while leaving links, controls, selections and modified
   clicks to the browser, and folds the filters behind a disclosure under 640px.
 - Under 640px the queue stacks (`web/templates/static/users.css`): each row becomes a 12px
   card and each cell a label and value grid whose label comes from the cell's data-label.
   A new column needs its data-label and must read in that stacked form.
+- A row's relative time (`.card-timestamp`) shows its full date in a tooltip; in a table's
+  last column the tooltip opens leftwards (`right:0`, wide layouts only) so it never widens
+  the clipped `.queue-shell`.
 
 ## Polling and overlays
 

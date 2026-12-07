@@ -13,12 +13,18 @@ Each role includes everything below it.
 | Role | Can do |
 | --- | --- |
 | **User** | Create tickets, reply publicly on their own tickets, answer the resolution confirmation. |
-| **Agent** | Everything a user can do, plus work on tickets assigned to them or waiting on their desks: edit, change state, assign, write public replies and internal notes. |
+| **Agent** | Everything a user can do, plus work on tickets assigned to them or waiting on their desks: edit, change state, assign, write public replies and internal notes. They also view every ticket of their desks, comment on it, follow it and take it over with a reason. |
 | **Admin** | Everything an agent can do, plus manage people (except admin and root accounts), desks, categories, workflows, metrics, service users and API keys, and every setting except Instance, email and the API and MCP switches. |
 | **Root** | Everything, plus grant and remove the **Admin** role, manage Instance and email settings, and turn the API and MCP clients on or off. |
 
 - Claimable tickets come from the desks a person belongs to, so add each agent to the desk
   that owns the category. Assigned tickets appear either way.
+- Desk membership also grants visibility: an agent views every ticket of their desks, whoever
+  holds it and in any state, including its internal notes and files, through the web, the API
+  and MCP. They can comment, follow, be mentioned and reassign the ticket to themselves with a
+  reason; resolving, holding, cancelling, reopening, completing steps and editing stay with its
+  assignee. A ticket's desk is the one its workflow sent it to; a ticket no workflow routed has
+  none. Removing an agent from a desk, or deactivating them, ends that access at once.
 - The root account is protected: nobody else can edit, deactivate, or manage it, and root
   changes its own password in **Preferences**.
 - Only root grants or removes **Admin**. An administrator cannot create, manage, or touch
@@ -78,7 +84,8 @@ sends tickets to it and its open tickets, and its drawer creates, renames and st
 Desk members need the agent role or higher, so the drawer lists only active agents and admins and
 never offers a requester. To staff a desk with someone who is not one yet, change their role in
 **Users**; the desk screen never changes it for you. A desk still referenced by a workflow or
-assignment history cannot be deleted.
+assignment history cannot be deleted. Adding someone to a desk lets them view all of its tickets;
+removing them takes that away at once.
 
 Requesters only see folders that lead to a category that accepts tickets. A folder that holds a
 single folder and nothing else is skipped, and the full path is shown instead.

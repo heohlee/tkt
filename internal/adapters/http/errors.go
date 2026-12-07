@@ -164,6 +164,8 @@ var errorKey = map[string]string{
 	application.ErrMsgFollowersStaffOnly:                 "error.followers_staff_only",
 	application.ErrMsgClosureRequiresConfirmation:        "error.closure_requires_confirmation",
 	application.ErrMsgNotTicketRequester:                 "error.not_ticket_requester",
+	application.ErrMsgTicketViewOnly:                     "error.ticket_view_only",
+	application.ErrMsgTeammateReassignSelf:               "error.teammate_reassign_self",
 	"desk name is required":                              "error.desk_name_required",
 	"category is required":                               "error.category_required",
 	"identifier is required":                             "error.identifier_required",

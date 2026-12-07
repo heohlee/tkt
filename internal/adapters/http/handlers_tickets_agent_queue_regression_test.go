@@ -33,7 +33,7 @@ func TestTicketsIndexAgentEmptiesAndClearSearch(t *testing.T) {
 	}
 
 	trueEmpty := request("")
-	for _, want := range []string{"No tickets assigned to you.", "No tickets available in your desks."} {
+	for _, want := range []string{"No tickets assigned to you.", "No tickets available in your desks.", "No tickets assigned to teammates."} {
 		if !strings.Contains(trueEmpty, want) {
 			t.Errorf("true empty must contain %q", want)
 		}
@@ -43,11 +43,12 @@ func TestTicketsIndexAgentEmptiesAndClearSearch(t *testing.T) {
 	}
 
 	searchEmpty := request("?q=zzz-nothing")
-	if got := strings.Count(searchEmpty, "No tickets match your search."); got != 2 {
-		t.Errorf("search empty copy count = %d, want 2", got)
+	// One per section, the "Assigned to teammates" one included (issue #543).
+	if got := strings.Count(searchEmpty, "No tickets match your search."); got != 3 {
+		t.Errorf("search empty copy count = %d, want 3", got)
 	}
-	if got := strings.Count(searchEmpty, ">Clear search</a>"); got != 2 {
-		t.Errorf("clear search action count = %d, want 2", got)
+	if got := strings.Count(searchEmpty, ">Clear search</a>"); got != 3 {
+		t.Errorf("clear search action count = %d, want 3", got)
 	}
 	for _, idx := range []int{
 		strings.Index(searchEmpty, ">Clear search</a>"),
