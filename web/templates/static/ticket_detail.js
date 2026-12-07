@@ -160,11 +160,45 @@
     field.style.height = `${field.scrollHeight}px`;
   };
 
+  // normalizeTitle mirrors the server's normalizeTitle (issue #544): line
+  // breaks become spaces, runs of spaces one, and the edges are trimmed. It runs
+  // before every save, ahead of constraint validation, so a title of blanks is
+  // an empty required field and the browser refuses it at the field.
+  const normalizeTitle = (field) => {
+    field.value = field.value
+      .replace(/\r\n?|\n/g, " ")
+      .replace(/ {2,}/g, " ")
+      .trim();
+  };
+
+  // Enter saves; Escape restores the last saved title and hides Save, keeping
+  // the focus in the field.
   document.addEventListener("keydown", (event) => {
-    if (!isTitleField(event.target) || event.key !== "Enter" || event.isComposing) return;
+    if (!isTitleField(event.target) || event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      normalizeTitle(event.target);
+      event.target.form.requestSubmit();
+      return;
+    }
+    if (event.key !== "Escape") return;
+    const state = titleGuard();
+    if (!state || state.input.value === state.initial) return;
     event.preventDefault();
-    event.target.form.requestSubmit();
+    state.input.value = state.initial;
+    if (state.saveButton) state.saveButton.hidden = true;
+    fitTitle(state.input);
   });
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      const save =
+        event.target instanceof Element && event.target.closest(".title-edit .title-save");
+      if (save) normalizeTitle(save.form.querySelector("#ticket-title"));
+    },
+    true,
+  );
 
   document.addEventListener(
     "input",
@@ -517,6 +551,7 @@
     // Validate BEFORE arming the replay listener: requestSubmit() runs
     // constraint validation, so an invalid title would issue no request and
     // leave the one-shot listener armed for a later, unrelated save.
+    normalizeTitle(state.input);
     if (!state.form.checkValidity()) {
       closeTitleDialog(false);
       state.input.focus();

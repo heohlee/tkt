@@ -555,6 +555,19 @@ test.describe("Ticket detail", () => {
     );
     expect(fits, "the whole title shows inside its field").toBe(true);
 
+    // Issue #544: the first keystroke reveals Save in a place kept for it, so
+    // the field keeps its width and nothing below the title moves.
+    const below = page.locator("#ticket-detail .detail-meta");
+    const field = await input.boundingBox();
+    const meta = await below.boundingBox();
+    await input.press("End");
+    await input.pressSequentially("x");
+    await expect(page.locator("#ticket-detail .title-save")).toBeVisible();
+    expect(await input.boundingBox(), "the title field keeps its box").toEqual(field);
+    expect(await below.boundingBox(), "the line under the title stays put").toEqual(meta);
+    await input.press("Escape");
+    await expect(input).toHaveValue(title);
+
     // S3: the description keeps the breaks the author typed.
     const rendered = page.locator("#ticket-detail .ticket-description");
     await expect(rendered).toHaveText(description);
@@ -1727,6 +1740,24 @@ test.describe("Ticket detail", () => {
       }
     });
 
+    // Issue #544: Escape restores the last saved title and hides Save, and the
+    // focus stays in the field.
+    await titleInput.press("Escape");
+    await expect(titleInput).toHaveValue(originalTitle);
+    await expect(saveButton).toBeHidden();
+    await expect(titleInput).toBeFocused();
+    // A save normalises the title the way the server does: a title of blanks is
+    // an empty required field, refused at the field with no request (the POST
+    // log is checked empty below); padding is trimmed before it is sent.
+    await titleInput.fill("   ");
+    await titleInput.press("Enter");
+    await expect(titleInput).toHaveValue("");
+    expect(
+      await titleInput.evaluate((el) => (el as HTMLTextAreaElement).validity.valueMissing),
+      "a title of blanks is refused as missing at the field",
+    ).toBe(true);
+    await titleInput.fill(`  ${editedTitle}  `);
+
     // A sibling pick must not silently destroy the typed title: the click is
     // intercepted and no request is issued until the user answers.
     await openPicker(page, "ticket-priority");
@@ -2675,6 +2706,20 @@ test.describe("Ticket detail", () => {
     const internal = page.getByLabel("Internal", { exact: true });
     const submit = page.locator("#ticket-detail .comment-submit");
     await expect(submit).toHaveText("Reply", { useInnerText: true });
+    // The button keeps room for its longer label, so switching labels never
+    // rewraps the action row: the composer keeps its height either way.
+    const composerHeight = () =>
+      page
+        .locator("#ticket-detail form.comment-form")
+        .evaluate((form) => form.getBoundingClientRect().height);
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const reply = await composerHeight();
+      await internal.check();
+      await expect(submit).toHaveText("Add internal note", { useInnerText: true });
+      expect(await composerHeight(), `the composer keeps its height @ ${width}px`).toBe(reply);
+      await internal.uncheck();
+    }
     await page.getByLabel(/comment body/i).fill("Published internal reference");
     await internal.check();
     await expect(submit).toHaveText("Add internal note", { useInnerText: true });

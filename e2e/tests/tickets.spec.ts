@@ -37,6 +37,7 @@ import {
 } from "./helpers/workflow.js";
 import {
   applyTransition,
+  holdTicket,
   openPicker,
   pickAssignee,
   pickerButton,
@@ -1804,6 +1805,113 @@ test.describe("Ticket list SLA visibility (seeded)", () => {
       failedRequests: obs.failedRequests,
       failedResponses: obs.failedResponses,
     });
+  });
+
+  test("with the SLA column on, the staff queue is cards below 1100px and a table that fits its frame from there", async ({
+    page,
+  }) => {
+    // Issue #544: from 1000 to 1090px the SLA column pushed the table 50px past
+    // its frame, cutting Updated off behind a scrollbar below the fold, and the
+    // Ticket column narrowed from 317px to 120px when the window grew from 1279
+    // to 1280px. The queue is cards below 1100px; from there one set of tight
+    // columns fits the frame and the Ticket column only grows with the window.
+    // On a card the State row holds the badge at its own width and the On hold
+    // chip beside it, never in the label column.
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+    await setSLAEnabled(page, true);
+    const title = `VPN drops every ten minutes from home with a long certificate error ${Date.now().toString(36).slice(2, 8)}`;
+    await createTicketViaUi(page, { title, category: "General", priority: "high" });
+    await page.goto(base() + "/tickets");
+    await page.getByRole("link", { name: title, exact: true }).click();
+    await expect(page.locator("#ticket-detail")).toBeVisible();
+    await applyTransition(page, "in_progress");
+    await holdTicket(page, "Waiting for the router logs");
+
+    const measure = () =>
+      page.locator("#ticket-list .queue-shell").evaluate((shell) => {
+        const table = shell.querySelector("table") as HTMLElement;
+        const ticket = table.querySelector("thead th:nth-child(2)") as HTMLElement;
+        return {
+          display: getComputedStyle(table).display,
+          frame: shell.clientWidth,
+          content: shell.scrollWidth,
+          right: table.getBoundingClientRect().right,
+          frameRight: shell.getBoundingClientRect().right,
+          ticket: ticket.getBoundingClientRect().width,
+        };
+      });
+    const measured: Record<number, Awaited<ReturnType<typeof measure>>> = {};
+    for (const width of [1000, 1024, 1090, 1099, 1100, 1279, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(base() + "/tickets");
+      await expect(page.getByRole("link", { name: title, exact: true })).toBeVisible();
+      const m = await measure();
+      measured[width] = m;
+      expect(m.display, `@ ${width}px`).toBe(width < 1100 ? "block" : "table");
+      expect(m.content, `the queue fits its frame @ ${width}px`).toBeLessThanOrEqual(m.frame);
+      expect(m.right, `the table ends inside its frame @ ${width}px`).toBeLessThanOrEqual(
+        m.frameRight + 0.5,
+      );
+      if (width >= 1100) {
+        await expect(page.getByRole("columnheader", { name: "SLA", exact: true })).toBeVisible();
+        await expect(
+          page.getByRole("columnheader", { name: "Updated", exact: true }),
+        ).toBeVisible();
+      }
+    }
+    expect(measured[1100].ticket, "the Ticket column is readable at 1100px").toBeGreaterThanOrEqual(
+      140,
+    );
+    for (const [narrow, wide] of [
+      [1100, 1279],
+      [1279, 1280],
+      [1280, 1440],
+    ]) {
+      expect(
+        measured[wide].ticket,
+        `the Ticket column never narrows as the window grows (${narrow} → ${wide}px)`,
+      ).toBeGreaterThanOrEqual(measured[narrow].ticket);
+    }
+
+    for (const width of [390, 768]) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      const state = page
+        .locator("#ticket-list tr.queue-row")
+        .filter({ has: page.getByRole("link", { name: title, exact: true }) })
+        .locator('td[data-label="State"]');
+      await expect(state, `@ ${width}px at ${page.url()}`).toHaveCount(1);
+      await expect(state.locator(".chip")).toHaveText("On hold");
+      const row = await state.evaluate((cell) => {
+        const box = (el: Element | null) => (el as HTMLElement).getBoundingClientRect();
+        const badge = cell.querySelector(".badge") as HTMLElement;
+        const words = document.createRange();
+        words.selectNodeContents(badge);
+        return {
+          cell: box(cell),
+          badge: box(badge),
+          words: words.getBoundingClientRect().width,
+          chip: box(cell.querySelector(".chip")),
+          label: Number.parseFloat(getComputedStyle(cell).gridTemplateColumns),
+        };
+      });
+      expect(
+        row.badge.width - row.words,
+        `the badge hugs its text @ ${width}px`,
+      ).toBeLessThanOrEqual(24);
+      expect(row.badge.left, `the badge sits in the value column @ ${width}px`).toBeGreaterThan(
+        row.cell.left + row.label,
+      );
+      expect(row.chip.left, `the chip follows the badge @ ${width}px`).toBeGreaterThan(
+        row.badge.right,
+      );
+      expect(
+        Math.abs(row.chip.top + row.chip.height / 2 - (row.badge.top + row.badge.height / 2)),
+        `the chip shares the badge's line @ ${width}px`,
+      ).toBeLessThanOrEqual(1);
+    }
   });
 
   test("Order by applies urgency and priority and keeps the choice across a reload", async ({

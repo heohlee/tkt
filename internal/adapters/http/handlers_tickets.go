@@ -1820,7 +1820,7 @@ func (h *TicketHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := application.CreateTicketInput{
-		Title:       r.Form.Get("title"),
+		Title:       normalizeTitle(r.Form.Get("title")),
 		Description: r.Form.Get("description"),
 		CategoryID:  categoryID,
 		Priority:    domain.Priority(r.Form.Get("priority")),
@@ -3536,8 +3536,9 @@ func (h *TicketHandlers) update(w http.ResponseWriter, r *http.Request) {
 	if r.Form.Has("title") {
 		// The detail title is a wrapping textarea with one-line semantics
 		// (issue #544): a line break that reaches the server, from a browser
-		// without scripts or a forged post, is stored as a space.
-		title := titleLineBreaks.Replace(r.Form.Get("title"))
+		// without scripts or a forged post, is stored as a space, and the
+		// edges and runs of spaces are normalised.
+		title := normalizeTitle(r.Form.Get("title"))
 		u.Title = &title
 	}
 	if r.Form.Has("priority") {
@@ -3563,8 +3564,17 @@ func (h *TicketHandlers) update(w http.ResponseWriter, r *http.Request) {
 	h.afterMutation(w, r, id, "ticket_detail")
 }
 
-// titleLineBreaks turns every line break of an edited title into a space.
+// titleLineBreaks turns every line break of a title into a space.
 var titleLineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// normalizeTitle is the one-line form of a submitted title (issue #544): line
+// breaks become spaces, a run of spaces becomes one and the edges are trimmed.
+// The detail's script mirrors it before a save, so a title of nothing but
+// blanks is refused at the field as a missing title.
+func normalizeTitle(raw string) string {
+	words := strings.FieldsFunc(titleLineBreaks.Replace(raw), func(r rune) bool { return r == ' ' })
+	return strings.TrimSpace(strings.Join(words, " "))
+}
 
 // renderEditError re-renders the inline detail editor with submitted values.
 func (h *TicketHandlers) renderEditError(w http.ResponseWriter, r *http.Request, id int64, err error) {

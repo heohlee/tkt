@@ -387,8 +387,8 @@
   .title-edit .title-input{width:auto;flex:1 1 auto;min-width:0}
   .title-edit textarea.title-input{min-height:0;resize:none;overflow:hidden;line-height:1.3;overflow-wrap:anywhere}
   .title-save{flex:0 0 auto}
-  .title-save[hidden]{display:none}
-  @media (scripting:none){.title-edit .title-save[hidden]{display:inline-flex}}
+  .title-save[hidden]{visibility:hidden}
+  @media (scripting:none){.title-edit .title-save[hidden]{visibility:visible}}
   #ticket-detail dialog{width:min(520px,calc(100vw - 32px));border:0;border-radius:12px;padding:28px;background:var(--surface);color:var(--ink);box-shadow:var(--elevation-modal)}
   #ticket-detail dialog::backdrop{background:var(--scrim)}
   #ticket-detail dialog h2{margin:.83em 0;font-size:20px;color:var(--ink)}
@@ -504,8 +504,10 @@
   .comment-internal{margin:0}
   .comment-form:has(#comment-internal:checked){background:var(--internal-comment-bg);border-color:var(--line-strong)}
   .comment-form:has(#comment-internal:checked) textarea{background:var(--internal-comment-bg);border-color:var(--line-strong)}
-  .comment-submit-internal,.comment-form:has(#comment-internal:checked) .comment-submit-public{display:none}
-  .comment-form:has(#comment-internal:checked) .comment-submit-internal{display:inline}
+  .comment-submit:has(.comment-submit-internal){display:inline-grid;align-items:center;justify-items:center}
+  .comment-submit-public,.comment-submit-internal{grid-area:1/1}
+  .comment-submit-internal,.comment-form:has(#comment-internal:checked) .comment-submit-public{visibility:hidden}
+  .comment-form:has(#comment-internal:checked) .comment-submit-internal{visibility:visible}
   .comment-submit{margin-left:auto}
   .comment-attachment-hint{margin:0}
   .comment-saved-replies{display:inline-flex}
@@ -1211,7 +1213,7 @@
   .agent-fold[open] > summary{margin-bottom:10px}
   .agent-fold-count{font-weight:500;color:var(--muted)}
   .fold-changed{display:inline-block;width:6px;height:6px;margin-left:8px;border-radius:50%;background:var(--accent);vertical-align:1px}
-  @media (min-width:1000px){
+  @media (min-width:1100px){
     .tickets-screen .queue.agent-table{table-layout:fixed}
     .tickets-screen .queue.agent-table th:nth-child(1),.tickets-screen .queue.agent-table td:nth-child(1){width:76px}
     .tickets-screen .queue.agent-table th:nth-child(3),.tickets-screen .queue.agent-table td:nth-child(3){width:124px}
@@ -1223,7 +1225,7 @@
     .tickets-screen .queue.agent-table .agent-desk{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .tickets-screen .queue.agent-table .cell-actions{text-align:right;white-space:nowrap}
   }
-  @media (min-width:1000px) and (max-width:1279px){
+  @media (min-width:1100px) and (max-width:1279px){
     .tickets-screen .queue.agent-table{min-width:640px}
     .tickets-screen .queue.agent-table-claimable{min-width:710px}
     .tickets-screen .queue.agent-table th:nth-child(1),.tickets-screen .queue.agent-table td:nth-child(1){width:74px}
@@ -1235,12 +1237,11 @@
     .tickets-screen .queue.agent-table th:last-child,.tickets-screen .queue.agent-table td:last-child{width:90px}
     .tickets-screen .queue.agent-table-claimable th:last-child,.tickets-screen .queue.agent-table-claimable td:last-child{width:76px}
   }
-  @media (max-width:999px){
+  @media (max-width:1099px){
     .tickets-screen .queue.agent-table td.cell-actions{display:block;padding-top:2px}
     .tickets-screen .queue.agent-table td.cell-actions::before{content:none}
     .tickets-screen .queue.agent-table td.cell-actions .agent-claim-form{display:block;margin:0}
     .tickets-screen .queue.agent-table td.cell-actions .btn{width:100%;justify-content:center}
-    .tickets-screen .queue.agent-table td > .badge,.tickets-screen .queue.agent-table td > .priority,.tickets-screen .queue.agent-table td > .sla-state{justify-self:start}
     .agent-queue-title{margin-bottom:8px}
   }
       </style>{{if .CategoryAssets}}<style>

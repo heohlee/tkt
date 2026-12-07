@@ -1126,34 +1126,64 @@ func TestTicketDetailEditControlsRequireExplicitSubmit(t *testing.T) {
 
 // --- #232: the inline title guard against a sibling Apply ------------------
 
+// TestTicketTitleEditNormalisesTheTitle is issue #544: the detail title is a
+// wrapping textarea with one-line semantics, so a line break that reaches the
+// edit route (a browser without scripts, a forged post) is stored as a space,
+// the edges are trimmed and a run of spaces becomes one; the re-rendered field
+// shows the stored title. A title that normalises to nothing is refused as a
+// missing title and leaves the stored one unchanged.
+func TestTicketTitleEditNormalisesTheTitle(t *testing.T) {
+	for _, tc := range []struct{ name, posted, want string }{
+		{"line breaks", "Login\r\npage\ndown\ragain", "Login page down again"},
+		{"padding and runs", "  Padded\ntitle  \n", "Padded title"},
+		{"inner runs", "Login   page \r\n down", "Login page down"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.seedTicket(t, "Login page down", nil)
+
+			rec := h.postForm(t, "/tickets/1/edit", url.Values{"title": {tc.posted}}, true)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
+			if err != nil {
+				t.Fatalf("read ticket: %v", err)
+			}
+			if view.Ticket.Title != tc.want {
+				t.Errorf("stored title = %q, want %q", view.Ticket.Title, tc.want)
+			}
+			if want := `class="title-input">` + tc.want + `</textarea>`; !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("the re-rendered title must read %q, got: %s", want, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("nothing left", func(t *testing.T) {
+		h := newHarness(t)
+		h.seedTicket(t, "Login page down", nil)
+
+		rec := h.postForm(t, "/tickets/1/edit", url.Values{"title": {" \r\n  \n "}}, true)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), domain.ErrMsgTitleRequired) {
+			t.Errorf("the refusal must say %q, got: %s", domain.ErrMsgTitleRequired, rec.Body.String())
+		}
+		view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
+		if err != nil {
+			t.Fatalf("read ticket: %v", err)
+		}
+		if view.Ticket.Title != "Login page down" {
+			t.Errorf("stored title = %q, want it unchanged", view.Ticket.Title)
+		}
+	})
+}
+
 // TestTicketDetailTitleFormAndGuard proves the rendered detail ships the
 // explicit title Save button (hidden until the title is dirty) and the title
 // guard dialog, and that the title form still exposes exactly its own field so
 // a sibling Apply cannot ship the title by accident (#232).
-// TestTicketTitleEditStoresLineBreaksAsSpaces is issue #544: the detail title
-// is a wrapping textarea with one-line semantics, so a line break that reaches
-// the edit route (a browser without scripts, a forged post) is stored as a
-// space and the re-rendered field shows the one-line title.
-func TestTicketTitleEditStoresLineBreaksAsSpaces(t *testing.T) {
-	h := newHarness(t)
-	h.seedTicket(t, "Login page down", nil)
-
-	rec := h.postForm(t, "/tickets/1/edit", url.Values{"title": {"Login\r\npage\ndown\ragain"}}, true)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
-	if err != nil {
-		t.Fatalf("read ticket: %v", err)
-	}
-	if want := "Login page down again"; view.Ticket.Title != want {
-		t.Errorf("stored title = %q, want %q", view.Ticket.Title, want)
-	}
-	if want := `class="title-input">Login page down again</textarea>`; !strings.Contains(rec.Body.String(), want) {
-		t.Errorf("the re-rendered title must read %q, got: %s", want, rec.Body.String())
-	}
-}
-
 func TestTicketDetailTitleFormAndGuard(t *testing.T) {
 	h := newHarness(t)
 	h.seedTicket(t, "Login page down", nil)
