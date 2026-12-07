@@ -215,6 +215,7 @@
 .tickets-screen .queue-requester{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .tickets-screen .queue-category{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tickets-screen .queue-assignee{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;color:var(--ink);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tickets-screen .queue-assignee-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tickets-screen .queue-mark{display:inline-flex;align-items:center;justify-content:center;flex:0 0 24px;width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:10px;font-weight:600}
 .tickets-screen .queue-unassigned{color:var(--muted)}
 .tickets-screen .queue-updated{white-space:nowrap}

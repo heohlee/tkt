@@ -23,6 +23,7 @@ import {
   pickCreationCategory,
 } from "./helpers/navigation.js";
 import { waitForExactPost } from "./helpers/network.js";
+import { deskFixture, loginAsDeskAgent, seedDeskFixture } from "./helpers/desk.js";
 
 function baseURL(): string {
   if (!activeServer) throw new Error("server not started");
@@ -594,5 +595,55 @@ test.describe("Role — requester SLA blindness (seeded)", () => {
       failedRequests: obs.failedRequests,
       failedResponses: obs.failedResponses,
     });
+  });
+});
+
+test.describe("Role — desk teammates (issue #543)", () => {
+  test.beforeAll(async () => {
+    await startServer({ seed: true });
+    seedDeskFixture();
+  });
+  test.afterAll(async () => {
+    await stopServer();
+  });
+
+  /**
+   * Two agents of the Front Desk and one of Networks. Eva opens the ticket her
+   * teammate Bruno holds from her own My work; Hugo, of another desk, can reach
+   * it by no path: not in his list, not by its address. The exhaustive actor ×
+   * action matrix is the Go policy table (desk_visibility_test.go).
+   */
+  test("a desk member views a teammate's ticket; an agent of another desk does not", async ({
+    page,
+    browser,
+  }) => {
+    await loginAsDeskAgent(page, "eva");
+    await page.goto(baseURL() + "/tickets");
+    const row = page
+      .locator("table.agent-table-teammates tr.queue-row")
+      .filter({ hasText: deskFixture.claimed });
+    await expect(row).toHaveCount(1);
+    const href = await row.locator("a.queue-title").getAttribute("href");
+    const id = href?.match(/^\/tickets\/(\d+)$/)?.[1];
+    if (!id) throw new Error(`no ticket link for "${deskFixture.claimed}" at ${page.url()}`);
+    await row.locator("a.queue-title").click();
+    await expect(page).toHaveURL(new RegExp(`/tickets/${id}$`));
+    await expect(page.locator("#ticket-detail h1")).toHaveText(deskFixture.claimed);
+    await expect(page.locator("#ticket-detail #assign-user-value")).toHaveText(
+      deskFixture.bruno.name,
+    );
+
+    const hugoContext = await browser.newContext();
+    const hugo = await hugoContext.newPage();
+    await loginAsDeskAgent(hugo, "hugo");
+    await hugo.goto(baseURL() + "/tickets");
+    await expect(hugo.locator("#agent-ticket-list")).not.toContainText(deskFixture.claimed);
+    await expect(hugo.locator("table.agent-table-teammates")).toContainText(
+      "No tickets assigned to teammates.",
+    );
+    const response = await hugo.goto(baseURL() + `/tickets/${id}`);
+    expect(response?.status()).toBe(404);
+    await expect(hugo.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await hugoContext.close();
   });
 });

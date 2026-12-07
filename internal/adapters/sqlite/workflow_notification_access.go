@@ -23,8 +23,9 @@ import (
 // persisted result and never from the pre-plan row or from a follower list.
 //
 // The staff arms are the adapter's canonical read scope (scopeClause): an agent
-// reads the ticket as its assignee or as a member of the desk the resulting run
-// still waits on to claim, an administrator or root reads the whole queue. The
+// reads the ticket as its assignee, as a member of the desk the resulting run
+// still waits on to claim, or as an active member of the ticket's resulting desk
+// (issue #543), an administrator or root reads the whole queue. The
 // requester arm is the access the ticket already granted that person. Nobody
 // else is admitted, so following never widens access and a membership lost to
 // the change never keeps a row.

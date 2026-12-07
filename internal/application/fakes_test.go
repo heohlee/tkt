@@ -30,10 +30,12 @@ func fixedClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)}
 }
 
-func matchesQuery(t *domain.Ticket, q application.TicketQuery) bool {
+func matchesQuery(t *domain.Ticket, q application.TicketQuery, teammate bool) bool {
 	// Actor scope first (ticket-access spec): the zero value (ScopeNone)
 	// fails closed — an unscoped query matches nothing, mirroring the real
-	// store's `0 = 1` clause.
+	// store's `0 = 1` clause. teammate is the desk arm (issue #543): whether
+	// q.ActorID is an active member of the ticket's desk, which the fake reads
+	// from its own deskTeammates table instead of deriving it from runs.
 	switch q.Scope {
 	case application.ScopeOwned:
 		if t.RequesterUserID == nil || *t.RequesterUserID != q.ActorID {
@@ -44,20 +46,23 @@ func matchesQuery(t *domain.Ticket, q application.TicketQuery) bool {
 			return false
 		}
 	case application.ScopeAssignedOrClaimable:
-		// The in-memory fake carries no workflow runs / desk memberships, so the
-		// claimable half of the read scope adds nothing here: it reduces to assigned
-		// (design S6). The real SQLite store implements the claim EXCEPTION via its
-		// own scope clause; policy-level read-scoping is tested against policy.go.
-		if t.UserID == nil || *t.UserID != q.ActorID {
+		// The in-memory fake carries no workflow runs, so the claimable half of
+		// the read scope is not modelled (design S6); the real SQLite store
+		// implements the claim EXCEPTION via its own scope clause. The desk arm
+		// (issue #543) is modelled by the deskTeammates table a test arranges.
+		if (t.UserID == nil || *t.UserID != q.ActorID) && !teammate {
 			return false
 		}
 	case application.ScopeAssignable:
-		if t.UserID != nil && *t.UserID != q.ActorID {
+		if t.UserID != nil && *t.UserID != q.ActorID && !teammate {
 			return false
 		}
 	case application.ScopeAll:
 		// full queue: no restriction
 	default:
+		return false
+	}
+	if q.Section == application.TicketSectionTeammates && (t.UserID == nil || *t.UserID == q.ActorID || !teammate) {
 		return false
 	}
 	if q.State != nil && t.State != *q.State {
@@ -134,10 +139,28 @@ type fakeTicketStore struct {
 	tickets      map[int64]*domain.Ticket
 	nextID       int64
 	getByIDCalls []int64
+	// deskTeammates simplifies the store's desk expression (issue #543): the
+	// test names, per ticket, the users who are active members of its desk, so
+	// the fake proves how the services use the desk arm of the scope, not how
+	// the desk is derived (the SQLite filters own that).
+	deskTeammates map[int64]map[int64]bool
 }
 
 func newFakeTicketStore() *fakeTicketStore {
-	return &fakeTicketStore{tickets: map[int64]*domain.Ticket{}, nextID: 1}
+	return &fakeTicketStore{tickets: map[int64]*domain.Ticket{}, nextID: 1, deskTeammates: map[int64]map[int64]bool{}}
+}
+
+// setDeskTeammate makes (or stops making) userID an active member of the desk
+// of ticketID.
+func (f *fakeTicketStore) setDeskTeammate(ticketID, userID int64, member bool) {
+	if f.deskTeammates[ticketID] == nil {
+		f.deskTeammates[ticketID] = map[int64]bool{}
+	}
+	f.deskTeammates[ticketID][userID] = member
+}
+
+func (f *fakeTicketStore) matches(t *domain.Ticket, q application.TicketQuery) bool {
+	return matchesQuery(t, q, f.deskTeammates[t.ID][q.ActorID])
 }
 
 // seed inserts a ticket directly (test arrange), assigning ID and, when
@@ -186,7 +209,7 @@ func (f *fakeTicketStore) Update(_ context.Context, t *domain.Ticket) error {
 func (f *fakeTicketStore) GetByID(_ context.Context, id int64, q application.TicketQuery) (*domain.Ticket, error) {
 	f.getByIDCalls = append(f.getByIDCalls, id)
 	t, ok := f.tickets[id]
-	if !ok || !matchesQuery(t, q) {
+	if !ok || !f.matches(t, q) {
 		// Out-of-scope tickets are indistinguishable from missing ones
 		// (no existence leak, ticket-access spec).
 		return nil, &domain.NotFoundError{Kind: "ticket", ID: id}
@@ -198,7 +221,7 @@ func (f *fakeTicketStore) GetByID(_ context.Context, id int64, q application.Tic
 func (f *fakeTicketStore) allMatching(q application.TicketQuery) []*domain.Ticket {
 	var out []*domain.Ticket
 	for _, t := range f.tickets {
-		if matchesQuery(t, q) {
+		if f.matches(t, q) {
 			out = append(out, t)
 		}
 	}

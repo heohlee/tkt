@@ -13,12 +13,19 @@ Cada rol incluye todo lo que hay debajo.
 | Rol | Puede hacer |
 | --- | --- |
 | **Usuario** | Crear tickets, responder públicamente en sus propios tickets y contestar la confirmación de resolución. |
-| **Agente** | Todo lo de Usuario, más trabajar en los tickets asignados o en los que esperan en sus mesas: editar, cambiar de estado, asignar y escribir respuestas públicas y notas internas. |
+| **Agente** | Todo lo de Usuario, más trabajar en los tickets asignados o en los que esperan en sus mesas: editar, cambiar de estado, asignar y escribir respuestas públicas y notas internas. Además ve todos los tickets de sus mesas, los comenta, los sigue y puede quedárselos con un motivo. |
 | **Administrador** | Todo lo de Agente, más gestionar usuarios (salvo las cuentas administrador y root), mesas, categorías, flujos de trabajo, métricas, usuarios de servicio y claves de API, y toda la configuración excepto Instancia, el email y los interruptores de la API y de MCP. |
 | **Root** | Todo, más otorgar y quitar el rol **Administrador**, gestionar Instancia y el email, y encender o apagar la API y los clientes MCP. |
 
 - Los tickets que se pueden tomar dependen de las mesas de cada persona, así que sumá a cada
   agente a la mesa de su categoría. Los tickets asignados aparecen igual.
+- Ser miembro de una mesa también da visibilidad: un agente ve todos los tickets de sus mesas, los
+  tenga quien los tenga y en cualquier estado, con sus notas internas y archivos, en la web, la
+  API y MCP. Puede comentar, seguir, ser mencionado y reasignarse el ticket con un motivo;
+  resolver, poner en espera, cancelar, reabrir, completar pasos y editar siguen siendo de quien lo
+  tiene asignado. La mesa de un ticket es la que le dio su flujo; un ticket que ningún flujo envió
+  a una mesa no tiene mesa. Quitar a un agente de una mesa, o desactivarlo, le quita ese acceso
+  en el momento.
 - La cuenta root está protegida: nadie más puede editarla, desactivarla ni gestionarla, y root
   cambia su propia contraseña en **Preferencias**.
 - Solo root otorga o quita el rol **Administrador**. Ningún administrador puede crear, gestionar
@@ -77,7 +84,8 @@ envía tickets y sus tickets abiertos, y su panel crea, renombra y asigna miembr
 miembros de una mesa necesitan rol Agente o superior, así que el panel solo lista agentes y
 administradores activos y nunca ofrece a un solicitante. Para sumar a alguien que todavía no lo
 es, cambiá su rol en **Usuarios**; la pantalla de la mesa nunca lo cambia por vos. No se puede
-eliminar una mesa que todavía usa un flujo o el historial de asignaciones.
+eliminar una mesa que todavía usa un flujo o el historial de asignaciones. Sumar a alguien a una
+mesa le deja ver todos sus tickets; quitarlo se lo quita en el momento.
 
 Quien reporta solo ve las carpetas que llevan a una categoría que acepta tickets. Una carpeta que
 solo contiene otra carpeta se saltea y se muestra la ruta completa.

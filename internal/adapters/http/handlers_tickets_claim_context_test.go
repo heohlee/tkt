@@ -108,7 +108,8 @@ func TestAgentQueueCurrentContext(t *testing.T) {
 			if tt.currentURL != "" {
 				r.Header.Set("HX-Current-URL", tt.currentURL)
 			}
-			q, assignedPage, donePage, claimablePage := agentQueueCurrentContext(r, tt.isConflict)
+			q, pages := agentQueueCurrentContext(r, tt.isConflict)
+			assignedPage, donePage, claimablePage := pages.Assigned, pages.Done, pages.Claimable
 			if q != tt.wantQ || assignedPage != tt.wantAssignedPage || donePage != tt.wantDonePage || claimablePage != tt.wantClaimablePage {
 				t.Errorf("agentQueueCurrentContext() = (%q, %d, %d, %d), want (%q, %d, %d, %d)", q, assignedPage, donePage, claimablePage, tt.wantQ, tt.wantAssignedPage, tt.wantDonePage, tt.wantClaimablePage)
 			}

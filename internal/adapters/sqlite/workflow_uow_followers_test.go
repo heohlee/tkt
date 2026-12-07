@@ -253,11 +253,11 @@ func TestApplyWorkflowPlanRollsBackTheFollowerRows(t *testing.T) {
 }
 
 // Followers of a workflow CLAIM (issue #418). A claim assigns the ticket to the
-// acting agent and moves the run past the claim step in the same transaction, so
-// every other member of that desk loses the read scope the follower row was
-// admitted on. Eligibility is therefore judged against the assignee, state and
-// workflow position the plan leaves behind, with the resulting desk's real
-// membership deciding the claim arm.
+// acting agent and moves the run past the claim step in the same transaction;
+// the other members of that desk keep reading it as desk teammates (issue #543)
+// unless the run moves it on to a desk they are not in. Eligibility is therefore
+// judged against the assignee, state, workflow position and desk the plan leaves
+// behind, with the resulting desk's real membership deciding the desk arm.
 
 // claimFollowersFixture seeds a ticket whose pinned workflow waits on a claim of
 // desk A followed by the tail the caller names, plus the followers every claim
@@ -389,13 +389,16 @@ func (f *claimFollowersFixture) assertFollowerRowsKept(t *testing.T) {
 	}
 }
 
-// TestApplyWorkflowPlanRefusesTheFollowerTheClaimLeavesBehind: the original leak.
-// Two agents of the claim desk follow the pending claim, one of them claims it,
-// and the run advances to a form. The other agent loses the ticket to that same
-// transaction, so they get no planned and no persisted row — state or assignment
-// — while the administrator who also follows keeps the state change, the claimant
-// hears nothing, and the ticket, cursor, assignee and follower rows persist.
-func TestApplyWorkflowPlanRefusesTheFollowerTheClaimLeavesBehind(t *testing.T) {
+// TestApplyWorkflowPlanKeepsTheClaimDeskTeammateFollower: two agents of the
+// claim desk follow the pending claim, one of them claims it, and the run
+// advances to a form. The ticket stays on the claim desk, so the other agent
+// keeps reading it as a desk teammate (issue #543) and, as a follower, hears the
+// state change; the follower with no desk is still refused in the same
+// transaction, the claimant hears nothing, and the ticket, cursor, assignee and
+// follower rows persist. (Before #543 the claim took the ticket away from the
+// rest of the desk; the leak this test was written for is now the removed-member
+// and departing-desk cases below.)
+func TestApplyWorkflowPlanKeepsTheClaimDeskTeammateFollower(t *testing.T) {
 	f := newClaimFollowersFixture(t, func(int64) []domain.WorkflowStep {
 		return []domain.WorkflowStep{{Type: domain.StepForm, Form: &domain.FormStep{
 			Actor: domain.FormActorAssignee, Fields: []domain.FormField{{Key: "k", Label: "L", Kind: domain.FieldShortText}}}}}
@@ -425,17 +428,19 @@ func TestApplyWorkflowPlanRefusesTheFollowerTheClaimLeavesBehind(t *testing.T) {
 	if exec.Run.CurrentStepIndex != 1 || exec.Run.Status != "active" {
 		t.Fatalf("run = (%d, %s), want the pending form at (1, active)", exec.Run.CurrentStepIndex, exec.Run.Status)
 	}
-	if f.resultingReadScope(t, f.mate) {
-		t.Fatal("the other claim-desk agent still reads the ticket after the claim")
+	if !f.resultingReadScope(t, f.mate) {
+		t.Fatal("the other claim-desk agent lost the ticket to the claim; a desk teammate keeps reading it")
+	}
+	if f.resultingReadScope(t, f.stale) {
+		t.Fatal("the follower with no desk reads the ticket")
 	}
 
 	f.assertRows(t,
 		f.row(f.requester, "state_changed", "new", "in_progress"),
+		f.row(f.mate, "state_changed", "new", "in_progress"),
+		f.row(f.both, "state_changed", "new", "in_progress"),
 		f.row(f.admin, "state_changed", "new", "in_progress"),
 	)
-	if rows := notificationRowsOf(t, f.s, f.mate); len(rows) != 0 {
-		t.Fatalf("the follower the claim leaves behind got %v, want nothing", rows)
-	}
 	if rows := notificationRowsOf(t, f.s, f.stale); len(rows) != 0 {
 		t.Fatalf("the follower with no desk got %v, want nothing", rows)
 	}

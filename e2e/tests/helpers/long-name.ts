@@ -9,12 +9,14 @@
  */
 import { expect, type Page } from "@playwright/test";
 import { base, createUserAsAdmin, grantUserRole, loginAs, logout } from "./auth.js";
+import { deskFixture, fixtureTicketId, seedDeskFixture } from "./desk.js";
 import {
   chooseCreationPriority,
   createCategoryInFolder,
   createDeskViaUi,
   createTicketViaUi,
   pickCreationCategory,
+  selectCatalogDesk,
 } from "./navigation.js";
 import {
   addWorkflowStep,
@@ -143,4 +145,57 @@ export async function prepareLongNameFixture(
   const requestedId = href?.match(/^\/tickets\/(\d+)$/)?.[1];
   if (!requestedId) throw new Error(`no ticket "${requestedTitle}" at ${page.url()}`);
   return { agent, assignedId, assignedTitle, claimableTitles, requestedId };
+}
+
+export interface LongNameTeammates {
+  /** Bruno's Front Desk ticket: the long name views it as a desk teammate. */
+  teammateTicketId: string;
+  /** The Front Desk ticket the long name claimed: Eva lists it under the long name. */
+  claimedTitle: string;
+}
+
+/**
+ * Make the long name a desk teammate (issue #543): add #543's opt-in desk
+ * fixture to the running server's database, put the long name in its Front
+ * Desk beside Bruno and Eva, and have the long name claim the desk's waiting
+ * ticket. The long name's My work then lists Bruno's ticket under Assigned to
+ * teammates (and still has two tickets to claim), and Eva's lists the long
+ * name as the holder of the claimed one. Leaves the page signed in as the
+ * administrator.
+ */
+export async function joinLongNameToDeskFixture(
+  page: Page,
+  admin: { email: string; password: string },
+  fx: LongNameFixture,
+): Promise<LongNameTeammates> {
+  seedDeskFixture();
+  await page.context().clearCookies();
+  await loginAs(page, admin.email, admin.password);
+  const deskId = await selectCatalogDesk(page, "Front Desk");
+  await page.goto(base() + `/desks/${deskId}/edit`);
+  const drawer = page.getByRole("dialog", { name: /Edit desk/i });
+  await expect(drawer).toBeVisible();
+  await drawer.locator("select#desk-member").selectOption({ label: fx.agent.name });
+  await drawer.getByRole("button", { name: "Add member" }).click();
+  await expect(drawer.getByRole("listitem").filter({ hasText: fx.agent.name })).toHaveCount(1);
+  const teammateTicketId = await fixtureTicketId(page, deskFixture.claimed);
+
+  await logout(page);
+  await loginAs(page, fx.agent.email, fx.agent.password);
+  await page.goto(base() + "/tickets");
+  const row = page
+    .locator("table.agent-table-claimable tr.queue-row")
+    .filter({ has: page.getByRole("link", { name: deskFixture.unclaimed, exact: true }) });
+  await expect(row, `claimable row "${deskFixture.unclaimed}" at ${page.url()}`).toHaveCount(1);
+  await row.locator("form.agent-claim-form button").click();
+  await expect(
+    page
+      .locator("table.agent-table")
+      .first()
+      .getByRole("link", { name: deskFixture.unclaimed, exact: true }),
+  ).toBeVisible();
+
+  await logout(page);
+  await loginAs(page, admin.email, admin.password);
+  return { teammateTicketId, claimedTitle: deskFixture.unclaimed };
 }

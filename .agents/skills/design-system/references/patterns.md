@@ -5,6 +5,13 @@ same composition. Preserve each screen's domain and interaction contract.
 
 ## Page hierarchy and density
 
+- Interface text earns its place only when it changes what the person does at that moment: the
+  consequence of an action, why something is refused or missing when it matters, a required
+  format. Do not restate what the screen already shows (an owner already listed in Properties,
+  a control already visible), and do not explain how the product works: that goes in `docs/`
+  and `docs-es/`. Prefer a message tied to the moment (a no-match line, a refusal under its
+  field) over a permanent notice, helper line or footer.
+
 - Start from a clear title and contextual actions, then controls and content.
   Notifications uses the command header followed by one list surface:
   `web/templates/pages/notifications.html`.
@@ -129,7 +136,8 @@ same composition. Preserve each screen's domain and interaction contract.
   the name and keeps the time at the top right.
 - At 640px and below the header actions are a two-column grid in DOM order: equal widths,
   centred labels, 44px tall; an odd count leaves the last button at half width, and no button
-  sits alone on a full-width row. The editable title is a `textarea` with one-line semantics
+  sits alone on a full-width row; every tier follows it, a desk teammate's **Reassign to me**
+  and **Follow** side by side included. The editable title is a `textarea` with one-line semantics
   (Enter saves, Escape restores the last saved title, the Save button shows without
   scripting) that grows to its content through field-sizing, so a long title wraps above the
   actions at every width instead of clipping. A save normalises the title in the browser and
@@ -155,11 +163,28 @@ same composition. Preserve each screen's domain and interaction contract.
   Cancel both close it and return focus to the control that opened it.
 - The requester's resolution confirmation is the `.resolution-confirmation` card with
   confirm and reject choices in one ordinary form.
+- The header has three tiers for staff (issue #543), decided by the change scope, not by
+  hiding: the holder and admin/root get every action; an agent on a desk teammate's open ticket
+  gets **Reassign to me** then **Follow**, both plain `.btn` header actions and no ownership
+  notice (Properties already names the assignee); **Reassign to me** is a `data-dialog-open`
+  submit button that opens the existing Reassign dialog with the reader already in To (without
+  scripts it posts and the 422 answer renders the dialog open), absent while the reader can act
+  on a pending claim; an agent on an unassigned ticket of their desk gets the claim and **Follow**,
+  no state actions. Title, priority and the assignee picker render as plain values whenever the
+  reader cannot change them. The composer stays the same in every staff tier.
 
 ## Queue rows
 
 - Ticket lists are tables (`web/templates/partials/ticket_list.html`,
-  `web/templates/partials/agent_ticket_list.html`). `web/templates/static/queue.js` makes
+  `web/templates/partials/agent_ticket_list.html`). An agent's **My work** stacks three
+  sections, each with its own count heading, page cursor and empty state, all following the
+  search box and the sort control: **Assigned to me** (with its folded **Resolved and closed**, which has its own cursor),
+  **Available to claim** (a small `Claim` as the row action, named `Claim TKT-n: title` for
+  assistive technology), and **Assigned to teammates**
+  (`.agent-table-teammates`: the assignee with its `.queue-mark` in place of the action, the
+  step line "Step: <name>", and Updated). The rows share `agent_row_cells` / `agent_row_tail`;
+  the section headings carry the counts, with no summary line (issue #544).
+  `web/templates/static/queue.js` makes
   the whole row open its ticket while leaving links, controls, selections and modified
   clicks to the browser, and folds the filters behind a disclosure under 640px.
 - Below 1100px every ticket queue table stacks (`web/templates/static/users.css`, the agent
@@ -173,7 +198,13 @@ same composition. Preserve each screen's domain and interaction contract.
   columns (8px cell padding) at every width, so it fits its frame with SLA on and the Ticket
   column only grows with the window. The agent's sections are tighter from 1100 to 1279px and
   take their wider widths from 1280px; a new section reuses the `agent-table` class and
-  inherits those ranges.
+  inherits those ranges. `Assigned to teammates` (issue #543, `agent-table-teammates`) adds an
+  Assignee column, so it sets its own widths in both ranges; its holder's name
+  (`.queue-assignee-name` inside the staff queue's `.queue-assignee`) ends in an ellipsis in the
+  column and on the card, whole in its `title`.
+- A row's relative time (`.card-timestamp`) shows its full date in a tooltip; in the table
+  layout (from 1100px) the tooltip opens leftwards (`right:0`) so it never widens the clipped
+  `.queue-shell`.
 - The queue header (title, search, Default sorting) wraps below 1000px: the title takes its
   own line and the search flexes beside the sorting control. The section headings carry the
   counts; no summary line repeats them.

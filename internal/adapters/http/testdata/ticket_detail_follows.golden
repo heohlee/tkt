@@ -96,8 +96,7 @@
         <span class="comment-mentions-text"><b class="comment-mentions-name">Ana Torres</b><small class="comment-mentions-role">Agent · Service desk</small></span>
       </button>
     </div>
-    <p class="comment-mentions-empty" data-mentions-empty hidden>Nobody who can open this ticket matches.</p>
-    <div class="comment-mentions-foot"><span>Only staff who can open this ticket</span></div>
+    <p class="comment-mentions-empty" data-mentions-empty hidden>Nobody who can view this ticket matches.</p>
   </div>
 </div>
 
@@ -106,7 +105,7 @@
     </div>
     <button class="btn primary comment-submit" type="submit"><span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>
   </div>
-  <p class="help comment-mentions-hint">Type @ to mention someone who can open this ticket.</p>
+  <p class="help comment-mentions-hint">Type @ to mention someone who can view this ticket.</p>
   <p class="help comment-attachment-hint">Up to 5 files, 10 MB each</p>
 </form>
 

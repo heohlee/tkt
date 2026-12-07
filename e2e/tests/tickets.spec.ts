@@ -28,6 +28,7 @@ import {
   pickCreationCategory,
   resolveUserEditHref,
 } from "./helpers/navigation.js";
+import { deskFixture, loginAsDeskAgent, seedDeskFixture } from "./helpers/desk.js";
 import {
   addWorkflowStep,
   openWorkflowBuilder,
@@ -2669,5 +2670,63 @@ test.describe("Ticket creation without scripting (seeded)", () => {
     }
 
     await expect(obs.pageErrors).toEqual([]);
+  });
+});
+
+test.describe("My work — Assigned to teammates (issue #543)", () => {
+  test.beforeAll(async () => {
+    await startServer({ seed: true });
+    seedDeskFixture();
+  });
+  test.afterAll(async () => {
+    await stopServer();
+  });
+
+  test("the third section lists the desk's tickets teammates hold and follows the search", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsDeskAgent(page, "eva");
+    await page.goto(base() + "/tickets");
+    // Issue #544: the section headings carry the counts; no summary line repeats them.
+    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveCount(0);
+    const headings = page.locator("#agent-ticket-list h2.agent-queue-title");
+    await expect(headings).toHaveText([
+      "Assigned to me · 0",
+      "Available to claim · 1",
+      "Assigned to teammates · 1",
+    ]);
+    const table = page.locator("table.agent-table-teammates");
+    await expect(table.locator("thead th")).toHaveText([
+      "ID",
+      "Ticket",
+      "Assignee",
+      "Desk",
+      "Priority",
+      "State",
+      "SLA",
+      "Updated",
+    ]);
+    const row = table.locator("tr.queue-row").filter({ hasText: deskFixture.claimed });
+    await expect(row).toHaveCount(1);
+    await expect(row.locator(".agent-task")).toHaveText("Step: Handle the ticket");
+    await expect(row.locator(".queue-assignee")).toHaveText(
+      `${deskFixture.bruno.initials}${deskFixture.bruno.name}`,
+    );
+    await expect(row.locator(".agent-desk")).toHaveText("Front Desk");
+
+    // The search box narrows every section, this one included, through the same
+    // HTMX swap as the other two.
+    const search = page.locator("#role-ticket-search");
+    await search.fill("Production");
+    await search.press("Enter");
+    await expect(headings).toHaveText([
+      "Assigned to me · 0",
+      "Available to claim · 0",
+      "Assigned to teammates · 1",
+    ]);
+    await search.fill("nothing-matches-543");
+    await search.press("Enter");
+    await expect(table).toContainText("No tickets match your search.");
   });
 });

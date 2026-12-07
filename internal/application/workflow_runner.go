@@ -223,13 +223,14 @@ func (r *WorkflowRunner) PlanComplete(ctx context.Context, snap WorkflowExecutio
 		assigneeFacts = nil
 	}
 	// The ticket's followers hear the planned state change (issue #418). They are
-	// judged against the ticket this plan LEAVES BEHIND — its assignee, state and
-	// workflow position — not the stored row a claim is about to invalidate: a
-	// claim takes the ticket out of every other member of its desk's read scope in
-	// the same transaction that would notify them, while a follower of the desk the
-	// run still waits on keeps its scope. The desk membership that decides it is
-	// read here; the unit of work applies the rows it is given.
-	followers, err := r.followers.followerRecipientsForResulting(ctx, ticket, snap.Workflow, nextCursor, status)
+	// judged against the ticket this plan LEAVES BEHIND — its assignee, workflow
+	// position and desk — not the stored row the plan is about to invalidate: a
+	// routing step can move the ticket to a desk a follower is not in, in the same
+	// transaction that would notify them, while a follower who is a member of the
+	// resulting desk keeps reading it as a teammate (issue #543). The desk
+	// membership that decides it is read here; the unit of work applies the rows
+	// it is given.
+	followers, err := r.followers.followerRecipientsForResulting(ctx, ticket, snap.Workflow, nextCursor, ops)
 	if err != nil {
 		return WorkflowMutationPlan{}, err
 	}

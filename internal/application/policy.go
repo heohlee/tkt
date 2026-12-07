@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 
 	"github.com/heohlee/tkt/internal/domain"
 )
@@ -21,6 +22,15 @@ const (
 	// ErrMsgClosingNoteWithoutResolution rejects a closing note on a workflow
 	// completion that does not resolve the ticket (issue #541).
 	ErrMsgClosingNoteWithoutResolution = "a closing note is only accepted when the step resolves the ticket"
+	// ErrMsgTicketViewOnly refuses a change to a ticket the actor can view but
+	// not change: a desk teammate's ticket, or one still waiting for a claim
+	// (issue #543). Viewing it never authorizes resolving, holding, resuming,
+	// cancelling, reopening or editing it.
+	ErrMsgTicketViewOnly = "only the assignee can change this ticket"
+	// ErrMsgTeammateReassignSelf refuses an agent who moves a desk teammate's
+	// ticket to anybody but themselves (issue #543): taking it over is the only
+	// assignment a teammate may make.
+	ErrMsgTeammateReassignSelf = "you can only reassign a teammate's ticket to yourself"
 )
 
 // Capability identifies a single server-side permission (role-authorization
@@ -139,10 +149,11 @@ func (c Capabilities) Require(cap Capability) bool {
 //	ScopeOwned       user:  only tickets the actor created (requester = self)
 //	ScopeAssigned    agent: only tickets assigned to the actor
 //	ScopeAll         admin/root: the full queue, including unassigned tickets
-//	ScopeAssignable  agent: unassigned tickets OR tickets assigned to the
-//	                 actor — the assignment read scope (agents may claim an
-//	                 unassigned ticket or reassign their own, never touch
-//	                 another agent's ticket)
+//	ScopeAssignable  agent: unassigned tickets, tickets assigned to the actor,
+//	                 OR a desk teammate's ticket — the assignment read scope
+//	                 (agents may claim an unassigned ticket, reassign their
+//	                 own, or take a desk teammate's ticket over for
+//	                 themselves; the service refuses any other target)
 type TicketScope int
 
 const (
@@ -150,14 +161,19 @@ const (
 	ScopeOwned                         // requester = self
 	ScopeAssigned                      // user_id = self
 	ScopeAll                           // full queue
-	ScopeAssignable                    // agent assignment scope: self or unassigned
-	// ScopeAssignedOrClaimable is the READ scope for list/detail (design S6):
-	// assigned to the actor OR an active workflow run whose pinned immutable step at
-	// the current cursor is assign_to_desk[claim] whose desk contains the actor. It
-	// is a READ-ONLY widening for agent list/detail so agents see tickets waiting on
-	// a claim to their desk. It is NEVER the mutation scope — edit/comment/
-	// transition/assignment helpers retain ScopeAssigned/ScopeAll so claim
-	// visibility cannot authorize generic mutations.
+	ScopeAssignable                    // agent assignment scope: self, unassigned, or a ticket of a desk the actor belongs to
+	// ScopeAssignedOrClaimable is the agent READ scope (design S6, issue #543):
+	// assigned to the actor, OR an active workflow run whose pinned immutable step
+	// at the current cursor is assign_to_desk[claim] whose desk contains the actor,
+	// OR a ticket of a desk the actor is an active member of (a desk teammate's
+	// ticket, whoever holds it and whatever its state). The ticket's desk is the
+	// one the ticket detail names: the desk of the run's current routing step,
+	// else the desk of its latest workflow routing. It is a READ-ONLY widening,
+	// plus commenting and following, which every reader of a ticket's staff side
+	// may do. It is NEVER the change scope — transition, hold, resume and edit
+	// keep ScopeAssigned/ScopeAll (mutableTicket), and assignment keeps
+	// ScopeAssignable with its own target rules, so visibility never authorizes
+	// a change.
 	ScopeAssignedOrClaimable
 )
 
@@ -229,7 +245,8 @@ func (p *Policy) TicketScope(role domain.Role) TicketScope {
 
 // ReadScope returns the READ-only ticket scope for list/detail (design S6): an
 // agent widens to ScopeAssignedOrClaimable so they see tickets pending a claim on
-// their desk, while user and admin/root keep their read scope. This is the scope
+// their desk and every ticket of their desks (issue #543), while user and
+// admin/root keep their read scope. This is the scope
 // stamped on read-only queries (GetByID/List/Search). Mutation paths must keep
 // using TicketScope/scopedQuery (strict assigned/all) so claim visibility never
 // authorizes an edit, comment, transition, or generic assignment.
@@ -244,6 +261,29 @@ func (p *Policy) ReadScope(role domain.Role) TicketScope {
 	default:
 		return ScopeNone
 	}
+}
+
+// mutableTicket reads the ticket a CHANGE applies to under the strict change
+// scope (scopedQuery). A ticket the actor may only view — a desk teammate's
+// ticket or one waiting for a claim (issue #543) — is refused as forbidden,
+// the project's answer to an action the reader is not allowed; a ticket the
+// actor cannot view at all stays NotFound, so the refusal never reveals a
+// ticket's existence to somebody outside its desk. A second read that fails
+// for any other reason (a cancelled context, a store error) reports that
+// failure, never a missing ticket.
+func mutableTicket(ctx context.Context, tickets TicketStore, actor domain.User, ticketID int64) (*domain.Ticket, error) {
+	t, err := tickets.GetByID(ctx, ticketID, scopedQuery(ctx, actor, TicketQuery{}))
+	if err == nil || !errors.Is(err, domain.ErrNotFound) {
+		return t, err
+	}
+	_, readErr := tickets.GetByID(ctx, ticketID, readQuery(ctx, actor, TicketQuery{}))
+	switch {
+	case readErr == nil:
+		return nil, domain.NewForbiddenError(ErrMsgTicketViewOnly)
+	case !errors.Is(readErr, domain.ErrNotFound):
+		return nil, readErr
+	}
+	return nil, err
 }
 
 // isTicketRequester reports whether the actor is the persisted ticket's

@@ -118,6 +118,37 @@ func claimableClause(actorID int64) (string, []any) {
 	)`, []any{actorID}
 }
 
+// ticketDeskExpr is the SQL rendering of the ticket's desk (issue #543): the
+// desk the Desk property of the ticket detail names (handledDeskFor). It is the
+// desk of the assign_to_desk step the run currently rests on — a pending claim,
+// or the claim step a cancelled or detached run stopped at, read through the
+// ticket's pin or, once a reopen detached it (issue #542), through the version
+// the run recorded — else the desk of the latest workflow_assignment audit row,
+// the one row that carries a desk (a claim and the automatic least-loaded route
+// both write it). A manual assignment never changes it. A ticket no workflow
+// ever routed has no desk (NULL), so nobody is its desk teammate.
+const ticketDeskExpr = `COALESCE(
+	(SELECT CAST(json_extract(dv.steps_json, '$[' || dr.current_step_index || '].assign_to_desk.desk_id') AS INTEGER)
+		FROM ticket_workflow_runs dr
+		JOIN workflow_versions dv ON dv.id = COALESCE(t.workflow_version_id, dr.workflow_version_id)
+		WHERE dr.ticket_id = t.id
+		  AND json_extract(dv.steps_json, '$[' || dr.current_step_index || '].type') = 'assign_to_desk'),
+	(SELECT da.desk_id FROM audit_events da
+		WHERE da.ticket_id = t.id AND da.action = 'workflow_assignment' AND da.desk_id IS NOT NULL
+		ORDER BY da.created_at DESC, da.id DESC LIMIT 1))`
+
+// deskTeammateClause is the desk arm of the agent read scope (issue #543): the
+// actor is an ACTIVE member of the ticket's desk (ticketDeskExpr), whoever the
+// ticket is assigned to and whatever its state. Membership and the account's
+// active flag are read in the same statement, so removing somebody from the
+// desk or deactivating them ends the access at once.
+func deskTeammateClause(actorID int64) (string, []any) {
+	return `EXISTS (
+		SELECT 1 FROM desk_members tm JOIN users tu ON tu.id = tm.user_id
+		WHERE tm.user_id = ? AND tu.active = 1 AND tm.desk_id = ` + ticketDeskExpr + `
+	)`, []any{actorID}
+}
+
 // requesterNeedsActionClause is the requester's "Needs your action" section
 // (issue #411, S8): an active ticket held for the requester's reply, OR a
 // resolved ticket awaiting their confirmation. Both halves are literal, the
@@ -140,10 +171,12 @@ func requesterNeedsActionClause() (string, []any) {
 
 // scopeClause returns the actor-scope WHERE fragment from q (ticket-access
 // spec): requester = self for ScopeOwned, assignee = self for ScopeAssigned,
-// the full queue for ScopeAll, the agent assignment scope (self OR
-// unassigned) for ScopeAssignable, and an impossible predicate for
-// ScopeNone — the zero value fails closed, so an unscoped query can never
-// leak rows.
+// the full queue for ScopeAll, the agent assignment scope (self, unassigned,
+// or a desk teammate's ticket) for ScopeAssignable, the agent read scope
+// (self, claim pending on one of the actor's desks, or a desk teammate's
+// ticket, issue #543) for ScopeAssignedOrClaimable, and an impossible
+// predicate for ScopeNone — the zero value fails closed, so an unscoped query
+// can never leak rows.
 func scopeClause(q application.TicketQuery) (string, []any) {
 	switch q.Scope {
 	case application.ScopeOwned:
@@ -151,10 +184,16 @@ func scopeClause(q application.TicketQuery) (string, []any) {
 	case application.ScopeAssigned:
 		return "t.user_id = ?", []any{q.ActorID}
 	case application.ScopeAssignable:
-		return "(t.user_id = ? OR t.user_id IS NULL)", []any{q.ActorID}
+		teammate, args := deskTeammateClause(q.ActorID)
+		return "(t.user_id = ? OR t.user_id IS NULL OR " + teammate + ")", append([]any{q.ActorID}, args...)
 	case application.ScopeAssignedOrClaimable:
+		// The claimable arm is kept although a pending claim's desk IS the
+		// ticket's desk: it is the documented claim exception, and it proves the
+		// claim through the pin alone, exactly as the claimable section does.
 		claimable, args := claimableClause(q.ActorID)
-		return "(t.user_id = ? OR " + claimable + ")", append([]any{q.ActorID}, args...)
+		teammate, teamArgs := deskTeammateClause(q.ActorID)
+		args = append([]any{q.ActorID}, args...)
+		return "(t.user_id = ? OR " + claimable + " OR " + teammate + ")", append(args, teamArgs...)
 	case application.ScopeAll:
 		return "", nil
 	default:
@@ -194,6 +233,15 @@ func buildTicketWhere(q application.TicketQuery) (string, []any) {
 		claimable, claimArgs := claimableClause(q.ActorID)
 		clauses = append(clauses, "t.user_id IS NULL", claimable)
 		args = append(args, claimArgs...)
+	}
+	// "Assigned to teammates" (issue #543): the tickets of the actor's desks
+	// that somebody else holds. Unassigned and own tickets belong to the other
+	// two sections, so the three never list one ticket twice.
+	if q.Section == application.TicketSectionTeammates {
+		teammate, teamArgs := deskTeammateClause(q.ActorID)
+		clauses = append(clauses, "t.user_id IS NOT NULL", "t.user_id <> ?", teammate)
+		args = append(args, q.ActorID)
+		args = append(args, teamArgs...)
 	}
 	if q.Priority != nil {
 		clauses = append(clauses, "t.priority = ?")

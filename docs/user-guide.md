@@ -71,7 +71,13 @@ you. The same names appear in your list, on the ticket, in notifications and in 
 - **Assigned to me**
 - **Available to claim**: tickets waiting on a desk you belong to, when the workflow uses
   **Claim**. Choose **Claim** on a ticket's row to take it.
-- **Resolved and closed**
+- **Assigned to teammates**: the open tickets of your desks that someone else holds, with who
+  holds each one and the step it is on. If you belong to several desks, it lists all of them.
+- **Resolved and closed**: your own finished tickets. A teammate's finished ticket is not listed
+  here, but you can still open it from its link.
+
+Each section heading shows how many tickets it holds. The search box and the sort order apply to
+every section.
 
 Staff can choose **Default sorting** on Tickets to save their default order: newest, priority, or urgency. With scripting, the choice saves immediately; without it, choose **Save preferences**.
 On the staff queue, **Order by** changes the order for the current URL without changing that
@@ -94,12 +100,41 @@ waits in the claimable list.
   **Add internal note**. An internal note is staff-only and never shown to the requester,
   including its attachments.
 - **Attachments** follow the comment they belong to: a file on an internal note is staff-only,
-  any other file is visible to whoever can open the ticket.
+  any other file is visible to whoever can view the ticket.
 - **Properties** changes the priority and reassigns the ticket when you have permission.
   Choosing another person for an assigned ticket opens **Reassign ticket**, which asks for a
   reason; the activity shows it under the change. Assigning an unassigned ticket saves at once.
-  An agent who hands their own ticket to someone else can no longer open it, so the change takes
-  them back to their ticket list.
+  An agent who hands their own ticket to a teammate of the same desk stays on it and keeps
+  viewing it. An agent who hands it to someone and so loses access to it goes back to their
+  ticket list.
+
+### Your desk's tickets
+
+As an agent, you can view every ticket of the desks you belong to, whoever holds it and in any
+state: its description, its steps, its activity with internal notes, and its files. A ticket's
+desk is the one its **Desk** property names: the desk its workflow sends it to, which it keeps
+after it is reopened or cancelled. A ticket no workflow sent to a desk has no desk, and only its
+assignee (besides administrators) can view it.
+
+On a ticket a teammate holds, **Assignee** in **Properties** names them, and the header offers
+**Reassign to me** and **Follow**. You can:
+
+- reply and write internal notes, with attachments;
+- follow the ticket, and be mentioned: the mention list offers only staff who can view the
+  ticket, you included;
+- take it over with **Reassign to me**, which opens **Reassign ticket** with you as the new
+  assignee and asks for a reason.
+
+Changing the ticket stays with whoever holds it: you cannot resolve it, put it on hold, resume
+it, cancel it, reopen it, complete its steps, change its priority or title, or assign it to a
+third person. Being in a desk does not send you its notifications: you hear about a teammate's
+ticket only when you follow it or are mentioned in it.
+
+An agent of another desk cannot view the ticket at all. Leaving a desk, or being deactivated,
+removes that access at once.
+
+On a ticket still waiting for its desk to claim it, any member of the desk can reply before
+claiming it; **Claim ticket** stays available.
 
 ### Hold, resolve and close
 
@@ -148,8 +183,8 @@ open tickets.
   **Complete and resolve** and asks for an optional **Closing note**. The note is a public reply,
   shown in the activity as the resolution, for the requester to read before confirming.
 - The answers stay on the ticket, under the step that asked them.
-- When the next step sends the ticket to someone on a desk you are not on, you can no longer
-  open it: completing takes you back to your ticket list.
+- When the next step sends the ticket to a desk you are not on, you can no longer view it:
+  completing takes you back to your ticket list.
 
 Everyone else sees who the step waits for: **Waiting on <name>**, **Waiting on the requester**,
 and **Waiting on you** for the person who can act. A step that needs an agent on a ticket nobody

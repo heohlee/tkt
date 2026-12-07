@@ -1291,7 +1291,7 @@ func TestTicketDetailReasonDialog(t *testing.T) {
 	for _, want := range []string{
 		`aria-labelledby="ticket-transition-dialog-title" aria-describedby="ticket-transition-dialog-copy"`,
 		`<h2 id="ticket-transition-dialog-title">Reopen ticket</h2>`,
-		`<p id="ticket-transition-dialog-copy">Everyone who can open the ticket will see the reason in Activity.</p>`,
+		`<p id="ticket-transition-dialog-copy">Everyone who can view the ticket will see the reason in Activity.</p>`,
 		`<label class="hold-dialog-field" for="state-reason">Reason`,
 		`action="/tickets/1/transition"`,
 		`hx-post="/tickets/1/transition"`,

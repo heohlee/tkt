@@ -166,6 +166,15 @@ completas de cada campo y las formas de respuesta.
   `resolved`, `closed` o `cancelled` (issue #542: reabrir desde `resolved` antes no lo pedía); sin
   él la herramienta responde el 422 `rejected` de la API y no se escribe nada.
 - `add_comment` envía `internal: true` como `visibility: "internal"`; si no, el comentario es público.
+
+**Cambio de visibilidad (issue #543).** Un cliente lee lo mismo que su persona en la interfaz
+web. Un agente ahora ve todos los tickets de las mesas a las que pertenece, los tenga quien los
+tenga y en cualquier estado, así que `search_tickets` y `get_ticket` también devuelven esos
+tickets, con sus comentarios internos, y `add_comment` puede comentarlos. Cambiar uno de esos
+tickets sigue siendo cosa de quien lo tiene asignado: `transition_ticket` responde 403 `forbidden`
+("only the assignee can change this ticket") y `complete_workflow_step` responde 403 en un paso
+que nombra a la persona asignada. Un ticket de una mesa a la que el agente no pertenece sigue
+respondiendo 404. Quitar al agente de la mesa, o desactivarlo, le quita ese acceso en el momento.
 - Una herramienta correcta devuelve la respuesta JSON del endpoint, como texto y como contenido
   estructurado.
 
