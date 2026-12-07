@@ -1224,6 +1224,22 @@
     event.detail.parameters.activity_comment = slot.dataset.activityComment;
   });
 
+  // The answer names the mark it was computed for. A poll still in flight when
+  // Refresh or another in-place render replaced the slot answers for the old
+  // mark, and the new render already shows that change: drop it.
+  document.addEventListener("htmx:oobBeforeSwap", (event) => {
+    const slot = event.detail.target;
+    if (!(slot instanceof Element) || slot.id !== "activity-notice") return;
+    const answer = event.detail.fragment.querySelector(".activity-notice");
+    if (
+      !answer ||
+      answer.dataset.activityTicket !== slot.dataset.activityTicket ||
+      answer.dataset.activityAudit !== slot.dataset.activityAudit ||
+      answer.dataset.activityComment !== slot.dataset.activityComment
+    )
+      event.detail.shouldSwap = false;
+  });
+
   // Refresh removes its own button with the swap, so the focus moves to the
   // Activity heading instead of falling back to the page.
   document.addEventListener("htmx:afterSettle", (event) => {

@@ -2746,6 +2746,51 @@ test.describe("Ticket detail", () => {
     ).toBe("notes.txt");
     expect((await poll()).get("activity_ticket")).toBe(ticketID);
     await expect(slot).toBeEmpty();
+
+    // A poll answered for the old mark but delivered after an in-place render
+    // already showing the change never puts the notice above it.
+    const againContext = await browser.newContext();
+    try {
+      const otherPage = await againContext.newPage();
+      await loginAs(otherPage, other.email, other.password);
+      await otherPage.goto(base() + path);
+      await otherPage.locator("#comment-body").fill(`Olga again ${unique}`);
+      await otherPage.locator("#ticket-detail .comment-submit").click();
+      await expect(otherPage.locator("#timeline")).toContainText(`Olga again ${unique}`);
+    } finally {
+      await againContext.close();
+    }
+    let fetched!: () => void;
+    const computed = new Promise<void>((resolve) => (fetched = resolve));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let staleBody = "";
+    await page.route("**/notifications/count*", async (route) => {
+      const response = await route.fetch();
+      staleBody = await response.text();
+      fetched();
+      await held;
+      await route.fulfill({ response });
+    });
+    const swapped = page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          document.addEventListener("htmx:afterRequest", (event) => {
+            if ((event as CustomEvent).detail.elt.id === "notification-bell") resolve();
+          }),
+        ),
+    );
+    await page.evaluate(() =>
+      document.body.dispatchEvent(new CustomEvent("notifications:changed")),
+    );
+    await computed;
+    expect(staleBody).toContain("New activity");
+    await pickPriority(page, "low");
+    await expect(page.locator("#timeline")).toContainText(`Olga again ${unique}`);
+    release();
+    await swapped;
+    await page.unroute("**/notifications/count*");
+    await expect(slot).toBeEmpty();
   });
 
   test("a requester's ticket offers no saved replies, mentions or following", async ({ page }) => {

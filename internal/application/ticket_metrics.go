@@ -286,8 +286,9 @@ func monday(t time.Time) time.Time {
 func buildTicketMetrics(records []TicketMetricsRecord, f TicketMetricsFilter, now time.Time) TicketMetrics {
 	m := TicketMetrics{Filter: f, WorkloadBy: f.WorkloadBy}
 	weeks := map[time.Time]*TicketMetricsWeek{}
-	endExclusive := f.End.AddDate(0, 0, 1)
-	for w := monday(f.Start); !w.After(f.End); w = w.AddDate(0, 0, 7) {
+	// f.End is the normalized filter's exclusive boundary (the day after "To").
+	endExclusive := f.End
+	for w := monday(f.Start); w.Before(endExclusive); w = w.AddDate(0, 0, 7) {
 		weeks[w] = &TicketMetricsWeek{
 			Start:   w,
 			Partial: f.Start.After(w) || w.AddDate(0, 0, 7).After(endExclusive),

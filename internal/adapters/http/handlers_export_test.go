@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -394,6 +395,17 @@ func TestTicketExportLinkCarriesTheActiveTab(t *testing.T) {
 	}
 	if body := h.get(t, "/tickets", false).Body.String(); !strings.Contains(body, `class="queue-export" href="/tickets/export.csv"`) {
 		t.Error("the All tab's download link must stay bare")
+	}
+}
+
+// An explicit sort=newest beats the viewer's stored default order (#545), so
+// the download link keeps it the way the pager does.
+func TestTicketExportLinkKeepsAnExplicitNewestSort(t *testing.T) {
+	h := newHarness(t)
+	h.seedTicket(t, "sorted", nil)
+	wantRedirect(t, h.postForm(t, "/preferences/queue-order", url.Values{"queue_order": {"priority"}}, false), http.StatusSeeOther, "/tickets")
+	if body := h.get(t, "/tickets?sort=newest", false).Body.String(); !strings.Contains(body, `class="queue-export" href="/tickets/export.csv?sort=newest"`) {
+		t.Errorf("the download link drops the explicit newest sort: %s", body[strings.Index(body, `id="queue-tabs"`):][:1500])
 	}
 }
 

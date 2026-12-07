@@ -2,6 +2,7 @@ package httpadapter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -108,7 +109,14 @@ func TestTicketActivityNoticeFollowsWhatTheReaderMaySee(t *testing.T) {
 	if _, err := h.comments.Add(ctx, *other, tkt.ID, "looking into it", "public"); err != nil {
 		t.Fatalf("add public comment: %v", err)
 	}
-	wantNotice(t, pollActivity(t, h, carol, carolMark), tkt.ID, true, "a public comment by staff")
+	answer := pollActivity(t, h, carol, carolMark)
+	wantNotice(t, answer, tkt.ID, true, "a public comment by staff")
+	// The answer names the mark it was computed for, so the page can drop it
+	// when the slot it lands on was re-rendered meanwhile.
+	echo := fmt.Sprintf(`<div class="activity-notice" data-activity-ticket="%d" data-activity-audit="%s" data-activity-comment="%s">`, tkt.ID, carolMark.Get("activity_audit"), carolMark.Get("activity_comment"))
+	if !strings.Contains(answer, echo) {
+		t.Fatalf("the notice does not carry the mark it answers (%s): %s", echo, answer)
+	}
 
 	// Refresh renders a fresh mark, which ends the notice.
 	carolMark = activityMark(t, h.getAs(t, path, carol))
@@ -173,6 +181,68 @@ func TestTicketActivityNoticeSaysNothingWithoutAccess(t *testing.T) {
 	wantNotice(t, pollActivity(t, h, h.sessionFor(t, stranger.ID), zero), tkt.ID, false, "a requester of another ticket")
 }
 
+// The ticket page shows a resolution that left a closing note as the note's
+// entry alone (application.WithoutNotedResolutions), the only audit event the
+// timeline hides from any reader. That hidden automatic transition must not
+// announce itself: the agent who resolved with a note is told nothing, while
+// the requester is told about the note they have not seen.
+func TestTicketActivityNoticeSkipsTheResolutionItsClosingNoteShows(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	requester := seedUserRole(t, h.store, "Carol", "carol@activity.test", domain.RoleUser)
+	cat, err := h.categories.Create(ctx, "Resolving workflow")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.saveWorkflow(t, cat.ID, domain.WorkflowDefinition{personStep("Handle the ticket")}, domain.OnFinishResolve)
+	tkt, err := h.tickets.Create(ctx, *requester, application.CreateTicketInput{
+		Title: "ERP down", Description: "since 9", CategoryID: cat.ID, Priority: domain.PriorityMedium,
+	})
+	if err != nil {
+		t.Fatalf("create ticket as requester: %v", err)
+	}
+	h.assignTicket(t, tkt.ID, h.admin.ID)
+	path := ticketPath(tkt.ID)
+	carol := h.sessionFor(t, requester.ID)
+	staffMark := activityMark(t, h.get(t, path, false))
+	carolMark := activityMark(t, h.getAs(t, path, carol))
+
+	if rec := h.postForm(t, path+"/workflow/steps/1/complete", url.Values{"closing_note": {"Restarted the ERP service."}}, true); rec.Code != http.StatusOK {
+		t.Fatalf("resolving step = %d: %.400s", rec.Code, rec.Body.String())
+	}
+	wantNotice(t, pollActivity(t, h, h.adminSession.ID, staffMark), tkt.ID, false, "the resolver's own note and the resolution it stands for")
+	wantNotice(t, pollActivity(t, h, carol, carolMark), tkt.ID, true, "the closing note, requester")
+}
+
+// A bell poll whose activity lookup fails still answers the unread count: the
+// notice is a hint, and losing it must not stop the badge from updating.
+func TestTicketActivityLookupFailureKeepsTheBellCount(t *testing.T) {
+	h := newHarness(t)
+	_, session := assignedNotificationFixture(t, h)
+	mux := http.NewServeMux()
+	failing := failingActivityStore{TicketStore: h.store.TicketStore()}
+	NewNotificationHandlers(h.store.NotificationStore(), failing, h.store.UserStore(), h.renderer, h.clock).Register(mux)
+	req := httptest.NewRequest(http.MethodGet, "/notifications/count?activity_ticket=1&activity_audit=0&activity_comment=0", nil)
+	req.Header.Set("Cookie", sessionCookie+"="+session)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	h.mw.Wrap(mux).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<span class="bell-badge" aria-hidden="true">1</span>`) {
+		t.Fatalf("bell poll with a failing activity lookup = %d: %s", rec.Code, rec.Body.String())
+	}
+	wantNotice(t, rec.Body.String(), 1, false, "a failing activity lookup")
+}
+
+// failingActivityStore is the operational-failure seam of the activity lookup:
+// every other ticket read is the real store's.
+type failingActivityStore struct{ application.TicketStore }
+
+func (failingActivityStore) ActivitySince(context.Context, int64, application.TicketQuery, application.VisitMark, int64, bool) (bool, error) {
+	return false, errors.New("activity lookup down")
+}
+
+var hxTriggerPattern = regexp.MustCompile(`hx-trigger="([^"]*)"`)
+
 // The signal rides the bell's existing poll: the detail adds no polling loop
 // of its own, and its slot renders empty, so a page without scripts shows
 // nothing.
@@ -180,8 +250,14 @@ func TestTicketActivityNoticeAddsNoPollingLoop(t *testing.T) {
 	h := newHarness(t)
 	tkt := h.seedTicket(t, "printer jams", nil)
 	body := h.get(t, fmt.Sprintf("/tickets/%d", tkt.ID), false).Body.String()
-	if n := strings.Count(body, "every "); n != 1 {
-		t.Fatalf("the detail page has %d polling triggers, want only the bell's", n)
+	var polling []string
+	for _, m := range hxTriggerPattern.FindAllStringSubmatch(body, -1) {
+		if strings.Contains(m[1], "every ") {
+			polling = append(polling, m[1])
+		}
+	}
+	if len(polling) != 1 || !strings.Contains(polling[0], "notifications:changed") {
+		t.Fatalf("the detail page polls with %q, want only the bell's trigger", polling)
 	}
 	m := activityMarkPattern.FindStringIndex(body)
 	if m == nil {

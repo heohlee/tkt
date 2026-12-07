@@ -582,7 +582,9 @@ type TicketActivityStore interface {
 	// ActivitySince reports, in ONE query, whether the ticket is inside the
 	// access scope of q AND has an audit event past since.AuditID or a comment
 	// past since.CommentID made by someone other than viewerID (a NULL actor
-	// counts). Internal comments count only when includeInternal is true. A
+	// counts). Internal comments count only when includeInternal is true; the
+	// automatic resolution a closing note stands for never counts, because the
+	// ticket page shows only the note (WithoutNotedResolutions). A
 	// ticket outside the scope answers false, never an error.
 	ActivitySince(ctx context.Context, ticketID int64, q TicketQuery, since VisitMark, viewerID int64, includeInternal bool) (bool, error)
 }

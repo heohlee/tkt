@@ -580,7 +580,8 @@ func ticketFilterValues(f filterState) url.Values {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
-	if f.Sort == sortPriority || f.Sort == sortUrgency {
+	// An explicit sort=newest beats a stored default order, as in listHref.
+	if f.Sort == sortPriority || f.Sort == sortUrgency || f.SortExplicit {
 		v.Set("sort", f.Sort)
 	}
 	return v
