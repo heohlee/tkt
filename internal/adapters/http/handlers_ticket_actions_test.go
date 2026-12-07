@@ -633,10 +633,12 @@ func TestAdminReassigningKeepsTheDetail(t *testing.T) {
 	}
 }
 
-// TestCancelledWorkflowStepsAreNotClaimedDone pins issue #541: cancelling a
-// workflow ticket closes its run, but the Steps panel still counts only the
+// TestCancelledWorkflowStepsAreNotClaimedDone pins issue #541 as issue #542
+// reads it: cancelling a workflow ticket closes its run, and the Steps panel
+// says the workflow ended because the ticket was cancelled, ticking only the
 // steps that actually ran; reopening the cancelled ticket detaches the
-// workflow, so no Steps panel claims the unrun step afterwards.
+// workflow, and the panel then says it is handled manually, still ticking only
+// the step that ran.
 func TestCancelledWorkflowStepsAreNotClaimedDone(t *testing.T) {
 	h := newHarness(t)
 	cat, err := h.categories.Create(t.Context(), "Cancelled workflow")
@@ -653,28 +655,31 @@ func TestCancelledWorkflowStepsAreNotClaimedDone(t *testing.T) {
 	rec := h.postForm(t, path+"/transition", url.Values{"to": {"cancelled"}, "reason": {"Duplicate."}}, false)
 	wantRedirect(t, rec, http.StatusSeeOther, path)
 
-	body := h.get(t, path, false).Body.String()
-	for _, want := range []string{
-		`<span class="workflow-checklist-count">1 of 2 done</span>`,
-		`aria-valuenow="1"`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("cancelled steps panel must contain %q, got: %s", want, body)
-		}
-	}
 	unrun := `<li class="workflow-checklist-step is-done">
       <span class="workflow-checklist-glyph" aria-hidden="true">✓</span>
       <div class="workflow-checklist-main">
         <span class="workflow-checklist-name">Handle the ticket</span>`
-	if strings.Contains(body, unrun) {
-		t.Errorf("the unrun step must not be ticked, got: %s", body)
-	}
-
-	rec = h.postForm(t, path+"/transition", url.Values{"to": {"in_progress"}, "reason": {"Not a duplicate."}}, false)
-	wantRedirect(t, rec, http.StatusSeeOther, path)
-	body = h.get(t, path, false).Body.String()
-	if strings.Contains(body, `id="workflow-pending"`) || strings.Contains(body, "2 of 2 done") {
-		t.Errorf("a reopened cancelled ticket must not render the workflow steps, got: %s", body)
+	for _, phase := range []struct {
+		name, ended string
+		move        url.Values
+	}{
+		{"cancelled", "Workflow ended · ticket cancelled", nil},
+		{"reopened", "Workflow ended · handled manually", url.Values{"to": {"in_progress"}, "reason": {"Not a duplicate."}}},
+	} {
+		if phase.move != nil {
+			rec = h.postForm(t, path+"/transition", phase.move, false)
+			wantRedirect(t, rec, http.StatusSeeOther, path)
+		}
+		body := h.get(t, path, false).Body.String()
+		if !strings.Contains(body, `<span class="workflow-checklist-count">`+phase.ended+`</span>`) {
+			t.Errorf("%s: the Steps panel must read %q, got: %s", phase.name, phase.ended, body)
+		}
+		if strings.Contains(body, "of 2 done") || strings.Contains(body, `aria-valuenow=`) {
+			t.Errorf("%s: an ended workflow shows no progress, got: %s", phase.name, body)
+		}
+		if strings.Count(body, `<span class="workflow-checklist-glyph" aria-hidden="true">✓</span>`) != 1 || strings.Contains(body, unrun) {
+			t.Errorf("%s: only the step that ran is ticked, got: %s", phase.name, body)
+		}
 	}
 	if mustTicket(t, h, tkt.ID).WorkflowVersionID != nil {
 		t.Error("the reopened ticket must be detached from its workflow")

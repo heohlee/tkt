@@ -36,23 +36,19 @@ const priorityOrderCASE = "CASE t.priority WHEN 'critical' THEN 4 WHEN 'high' TH
 // shape an ORDER BY expression needs — never a second copy of the rule.
 const slaResponseAchieved = "EXISTS (SELECT 1 FROM comments WHERE ticket_id = t.id AND " + slaFirstResponseWhere + ")"
 
-// slaResolutionAchieved is the first-resolution milestone achievement
-// predicate (issue #211): a resolved-state audit transition exists. It wraps
-// slaFirstResolvedWhere, the single shared definition of the rule.
-const slaResolutionAchieved = "EXISTS (SELECT 1 FROM audit_events WHERE ticket_id = t.id AND " + slaFirstResolvedWhere + ")"
-
 // slaOutstandingDeadlineCASE is the urgency order key (issue #211, PR 4):
 // the due instant of the FIRST NOT-ACHIEVED milestone. A ticket that is not
 // open has nothing outstanding, so closed work stays last even with an
-// already-past due; the migration's DEFAULT is the empty string, which
-// counts as absent via NULLIF,
-// and NULL (no frozen row, or both milestones achieved) also sorts last.
-// Ordering the instants ASC surfaces the ticket that must be worked next.
+// already-past due. An open ticket never has a standing resolution: a reopen
+// voids it (issue #542, slaStandingResolutionAt), so once its response is
+// achieved the resolution deadline governs. The migration's DEFAULT is the
+// empty string, which counts as absent via NULLIF, and NULL (no frozen row)
+// also sorts last. Ordering the instants ASC surfaces the ticket that must be
+// worked next.
 const slaOutstandingDeadlineCASE = "CASE" +
 	" WHEN t.state NOT IN ('new','in_progress') THEN NULL" +
 	" WHEN NOT " + slaResponseAchieved + " THEN NULLIF(s.due_first_response_at,'')" +
-	" WHEN NOT " + slaResolutionAchieved + " THEN NULLIF(s.due_resolve_at,'')" +
-	" ELSE NULL END"
+	" ELSE NULLIF(s.due_resolve_at,'') END"
 
 // orderByUrgency is the SLA urgency ordering (issue #211, PR 4): the
 // outstanding deadline ASC with nothing-outstanding tickets last, then the

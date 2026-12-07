@@ -334,15 +334,105 @@ func TestTicketMetricsStoreCarriesSLACommitmentMilestonesAndIdentity(t *testing.
 	if got.Milestones.FirstResponseAt == nil || !got.Milestones.FirstResponseAt.Equal(firstResponse) {
 		t.Fatalf("FirstResponseAt = %v, want the out-of-period public staff comment at %s", got.Milestones.FirstResponseAt, firstResponse)
 	}
-	if got.Milestones.FirstResolvedAt == nil || !got.Milestones.FirstResolvedAt.Equal(firstResolved) {
-		t.Fatalf("FirstResolvedAt = %v, want the out-of-period resolution at %s", got.Milestones.FirstResolvedAt, firstResolved)
+	if got.Milestones.ResolvedAt == nil || !got.Milestones.ResolvedAt.Equal(firstResolved) {
+		t.Fatalf("ResolvedAt = %v, want the out-of-period resolution at %s", got.Milestones.ResolvedAt, firstResolved)
 	}
 
 	without := byID[legacy.ID]
-	if without.SLA != nil || without.Milestones.FirstResponseAt != nil || without.Milestones.FirstResolvedAt != nil {
+	if without.SLA != nil || without.Milestones.FirstResponseAt != nil || without.Milestones.ResolvedAt != nil {
 		t.Fatalf("no-commitment NULL path = %+v, want nil SLA and nil milestones", without)
 	}
 	if without.Priority != domain.PriorityLow || without.CategoryName != "Attainment" {
 		t.Fatalf("legacy identity = %q/%q, want low/Attainment", without.Priority, without.CategoryName)
+	}
+}
+
+// TestTicketMetricsStoreStopsACancelledTicket pins issue #542 at the metrics
+// read: a cancelled ticket arrives with its state and the instant it was
+// cancelled, so the aggregation neither counts it as pending nor judges its
+// unreached milestones as breached, and a reopened ticket arrives with no
+// standing resolution.
+func TestTicketMetricsStoreStopsACancelledTicket(t *testing.T) {
+	s := newTestDB(t)
+	ctx := context.Background()
+	created := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
+	category := seedCategory(t, s, "Stopped")
+	cancelled := seedTicket(t, s, domain.Ticket{Number: 1, Title: "cancelled", CategoryID: category,
+		Priority: domain.PriorityHigh, State: domain.StateNew, CreatedAt: created, UpdatedAt: created})
+	reopened := seedTicket(t, s, domain.Ticket{Number: 2, Title: "reopened", CategoryID: category,
+		Priority: domain.PriorityHigh, State: domain.StateNew, CreatedAt: created, UpdatedAt: created})
+	seedStateTransition(t, s, cancelled.ID, domain.StateNew, domain.StateCancelled, created.Add(time.Hour))
+	seedResolvedTransition(t, s, reopened.ID, created.Add(time.Hour))
+	seedStateTransition(t, s, reopened.ID, domain.StateResolved, domain.StateInProgress, created.Add(2*time.Hour))
+
+	rows, err := s.TicketMetricsStore().TicketMetrics(ctx, application.TicketMetricsFilter{Start: created.AddDate(0, 0, -1), End: created.AddDate(0, 0, 7)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[int64]application.TicketMetricsRecord{}
+	for _, r := range rows {
+		byID[r.TicketID] = r
+	}
+	if got := byID[cancelled.ID]; got.CurrentState != domain.StateCancelled || got.Milestones.StoppedAt == nil || !got.Milestones.StoppedAt.Equal(created.Add(time.Hour)) {
+		t.Fatalf("cancelled record = %+v, want state cancelled and StoppedAt at the cancellation", got)
+	}
+	if got := byID[reopened.ID]; got.CurrentState != domain.StateInProgress || got.Milestones.ResolvedAt != nil || got.Milestones.StoppedAt != nil {
+		t.Fatalf("reopened record = %+v, want in_progress with no standing resolution", got)
+	}
+}
+
+// TestTicketMetricsAttainmentJudgesACancelledTicketAtItsCancellation pins issue
+// #542 through the real metrics read and the Metrics service: cancelling never
+// erases a missed commitment. A ticket cancelled three hours after both
+// deadlines still counts both milestones as breached; a ticket cancelled while
+// both were still within target counts neither as met, breached nor open.
+func TestTicketMetricsAttainmentJudgesACancelledTicketAtItsCancellation(t *testing.T) {
+	s := newTestDB(t)
+	ctx := context.Background()
+	created := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
+	category := seedCategory(t, s, "Cancelled SLA")
+	frozen := domain.TicketSLA{
+		FirstResponseSeconds: 4 * 3600,
+		ResolveSeconds:       8 * 3600,
+		StartedAt:            created,
+		PolicySnapshotAt:     created,
+		WarnFirstResponseAt:  created.Add(2 * time.Hour),
+		DueFirstResponseAt:   created.Add(4 * time.Hour),
+		WarnResolveAt:        created.Add(4 * time.Hour),
+		DueResolveAt:         created.Add(8 * time.Hour),
+	}
+	cancelTicket := func(number int, title string, at time.Time) {
+		t.Helper()
+		tk := seedTicket(t, s, domain.Ticket{Number: number, Title: title, CategoryID: category,
+			Priority: domain.PriorityHigh, State: domain.StateNew, CreatedAt: created, UpdatedAt: created})
+		if err := s.SLAStore().InsertTicketSLA(ctx, tk.ID, frozen); err != nil {
+			t.Fatal(err)
+		}
+		seedStateTransition(t, s, tk.ID, domain.StateNew, domain.StateCancelled, at)
+	}
+	filter := application.TicketMetricsFilter{Start: created.AddDate(0, 0, -1), End: created.AddDate(0, 0, 7)}
+	attainment := func() application.TicketMetricsAttainmentGroup {
+		t.Helper()
+		svc := application.NewTicketMetricsService(s.TicketMetricsStore(), followerAccessClock{now: created.AddDate(0, 0, 3)})
+		m, err := svc.View(ctx, domain.User{ID: 1, Role: domain.RoleAdmin}, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Attainment.Groups) != 1 {
+			t.Fatalf("attainment groups = %+v, want one total group", m.Attainment.Groups)
+		}
+		return m.Attainment.Groups[0]
+	}
+
+	cancelTicket(1, "cancelled within target", created.Add(time.Hour))
+	got := attainment()
+	if want := (application.TicketMetricsMilestoneAttainment{}); got.FirstResponse != want || got.Resolve != want {
+		t.Fatalf("cancelled within target: first response %+v, resolve %+v, want neither counted", got.FirstResponse, got.Resolve)
+	}
+
+	cancelTicket(2, "cancelled after both deadlines", created.Add(11*time.Hour))
+	got = attainment()
+	if want := (application.TicketMetricsMilestoneAttainment{Breached: 1}); got.FirstResponse != want || got.Resolve != want {
+		t.Fatalf("cancelled after both deadlines: first response %+v, resolve %+v, want one breach each", got.FirstResponse, got.Resolve)
 	}
 }

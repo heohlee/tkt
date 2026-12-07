@@ -70,8 +70,27 @@ func TestBuildTicketAttainmentMilestoneBoundaries(t *testing.T) {
 			wantResolve: TicketMetricsMilestoneAttainment{Open: 1},
 		},
 		{
+			// Issue #542: a cancelled ticket stops both clocks, so a milestone it
+			// never reached counts neither as breached nor as still open.
+			name:        "unachieved when cancelled is not counted, even long past due",
+			milestones:  domain.SLAMilestones{StoppedAt: attainmentAt(base, time.Hour)},
+			now:         base.Add(resolveTarget * 3),
+			want:        TicketMetricsMilestoneAttainment{},
+			wantResolve: TicketMetricsMilestoneAttainment{},
+		},
+		{
+			// Issue #542: cancelling never erases a missed commitment. The first
+			// response was already past due at the cancellation and stays
+			// breached; the resolution was still within target and is not counted.
+			name:        "cancelled after a deadline still counts that milestone as breached",
+			milestones:  domain.SLAMilestones{StoppedAt: attainmentAt(base, firstTarget+time.Hour)},
+			now:         base.Add(resolveTarget * 3),
+			want:        TicketMetricsMilestoneAttainment{Breached: 1},
+			wantResolve: TicketMetricsMilestoneAttainment{},
+		},
+		{
 			name:        "resolution achieved exactly at due is met",
-			milestones:  domain.SLAMilestones{FirstResponseAt: attainmentAt(base, time.Hour), FirstResolvedAt: attainmentAt(base, resolveTarget)},
+			milestones:  domain.SLAMilestones{FirstResponseAt: attainmentAt(base, time.Hour), ResolvedAt: attainmentAt(base, resolveTarget)},
 			now:         base.Add(resolveTarget + time.Hour),
 			want:        TicketMetricsMilestoneAttainment{Met: 1, Rate: 1},
 			wantResolve: TicketMetricsMilestoneAttainment{Met: 1, Rate: 1},
@@ -156,7 +175,7 @@ func TestBuildTicketAttainmentCohortAndNoCommitment(t *testing.T) {
 	base := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
 	filter := TicketMetricsFilter{Start: base, End: base.AddDate(0, 0, 7), GroupBy: TicketMetricsGroupTotal}
 	frozen := attainmentFrozen(base, 4*time.Hour, 24*time.Hour)
-	met := domain.SLAMilestones{FirstResponseAt: attainmentAt(base, time.Hour), FirstResolvedAt: attainmentAt(base, 2*time.Hour)}
+	met := domain.SLAMilestones{FirstResponseAt: attainmentAt(base, time.Hour), ResolvedAt: attainmentAt(base, 2*time.Hour)}
 	record := func(id int64, createdAt time.Time, sla *domain.TicketSLA) TicketMetricsRecord {
 		return TicketMetricsRecord{TicketID: id, CreatedAt: createdAt, CurrentState: domain.StateResolved,
 			Priority: domain.PriorityHigh, CategoryName: "Bugs", SLA: sla, Milestones: met}
@@ -186,7 +205,7 @@ func TestBuildTicketAttainmentGroupingsAndOrder(t *testing.T) {
 	base := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
 	now := base.Add(time.Hour)
 	frozen := attainmentFrozen(base, 4*time.Hour, 24*time.Hour)
-	met := domain.SLAMilestones{FirstResponseAt: attainmentAt(base, time.Hour), FirstResolvedAt: attainmentAt(base, 2*time.Hour)}
+	met := domain.SLAMilestones{FirstResponseAt: attainmentAt(base, time.Hour), ResolvedAt: attainmentAt(base, 2*time.Hour)}
 	record := func(id int64, priority domain.Priority, category string) TicketMetricsRecord {
 		return TicketMetricsRecord{TicketID: id, CreatedAt: base, CurrentState: domain.StateResolved,
 			Priority: priority, CategoryName: category, SLA: frozen, Milestones: met}

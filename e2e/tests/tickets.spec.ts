@@ -1663,6 +1663,38 @@ test.describe("Ticket Lifecycle", () => {
     await page.reload();
     await expect(page.getByText("In Progress").first()).toBeVisible();
 
+    // Issue #542: a cancelled ticket is not open work, so it leaves the
+    // Unassigned tab and its count while All still lists it.
+    const unassignedCount = async () => {
+      await page.goto(base() + "/tickets");
+      return Number(
+        await page.locator('.queue-tab[data-view="unassigned"]').getAttribute("data-count"),
+      );
+    };
+    const before = await unassignedCount();
+    const cancelledTitle = "Cancelled probe " + Date.now().toString(36).slice(2, 8);
+    const cancelledId = await createTicketViaUi(page, {
+      title: cancelledTitle,
+      description: "cancelled probe",
+      category: "General",
+      priority: "low",
+    });
+    expect(await unassignedCount()).toBe(before + 1);
+    await page.goto(base() + `/tickets/${cancelledId}`);
+    await assertHtmxSwap(page, () => applyTransition(page, "cancelled", "Duplicate"), {
+      endpoint: `/tickets/${cancelledId}/transition`,
+      method: "POST",
+      expectedStatus: 200,
+      hxTarget: "#ticket-detail",
+    });
+    await expect(page.locator(".detail-state .badge")).toHaveText("Cancelled");
+    expect(await unassignedCount()).toBe(before);
+    await page.goto(base() + "/tickets?view=unassigned");
+    await expect(page.locator("#tickets-screen")).not.toContainText(cancelledTitle);
+    await page.goto(base() + "/tickets");
+    await expect(page.locator("#tickets-screen")).toContainText(cancelledTitle);
+    await page.goto(base() + `/tickets/${id}`);
+
     await assertCanonicalScreen(page, {
       viewport: 1280,
       label: "tickets transition new→in_progress",

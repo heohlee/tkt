@@ -555,3 +555,38 @@ func TestAPIWriteOnFinishClose(t *testing.T) {
 	}
 	assertAPIWorkflow(t, done, `{"current_position": 2, "on_finish": "close", "pending_step": null}`)
 }
+
+// TestAPIWriteReopenRequiresReason pins issue #542 at the API: every reopen
+// needs a nonblank reason, the one from resolved included. A blank reason is
+// 422 rejected with nothing written; a reason reopens the ticket, detaches its
+// workflow (no workflow member) and keeps the timeline's machine fields.
+func TestAPIWriteReopenRequiresReason(t *testing.T) {
+	f := newAPIFixture(t)
+	ticket := apiOwnTicket(t, f, "Reopen me")
+	f.h.seedTransition(t, ticket.ID, domain.StateInProgress, "")
+	f.h.seedTransition(t, ticket.ID, domain.StateResolved, "")
+	agent, _ := apiAgent(t, f)
+	_, token := apiWriteKey(t, f, agent, "tickets:all", "tickets:write")
+	path := fmt.Sprintf("/api/v1/tickets/%d/transition", ticket.ID)
+	for _, body := range []string{`{"state":"in_progress"}`, `{"state":"in_progress","reason":"   "}`} {
+		before := f.domainCounts(t)
+		assertAPIProblem(t, f.request("POST", path, "Bearer "+token, body, "application/json"), problemRejected, path)
+		if f.domainCounts(t) != before || mustTicket(t, f.h, ticket.ID).State != domain.StateResolved {
+			t.Fatalf("a refused reopen (%s) must write nothing", body)
+		}
+	}
+	out := apiObject(t, f.request("POST", path, "Bearer "+token, `{"state":"in_progress","reason":"Still failing"}`, "application/json"))
+	if out["state"] != "in_progress" || out["workflow"] != nil {
+		t.Fatalf("reopen = %#v, want in_progress with the workflow detached", out)
+	}
+	found := false
+	for _, item := range out["timeline"].([]any) {
+		e := item.(map[string]any)
+		if e["action"] == "transition" && e["field"] == "state" && e["from"] == "resolved" && e["to"] == "in_progress" && e["actor"] != nil {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the reopen keeps its machine fields in the timeline, got %#v", out["timeline"])
+	}
+}

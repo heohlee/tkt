@@ -27,8 +27,11 @@ func newWorkflowResponseStore(db *sql.DB) *workflowResponseStore {
 // through its persisted version pin. A legacy unpinned ticket degrades to a
 // nil definition; every other read failure is an error.
 func (s *workflowResponseStore) pinnedDefinition(ctx context.Context, ticketID int64) (domain.WorkflowDefinition, error) {
+	// A ticket a reopen detached (issue #542) reads its answers through the
+	// version its run walked, so Activity keeps what the forms collected.
 	var versionID sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT workflow_version_id FROM tickets WHERE id=?`, ticketID).Scan(&versionID); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(t.workflow_version_id, r.workflow_version_id)
+		FROM tickets t LEFT JOIN ticket_workflow_runs r ON r.ticket_id = t.id WHERE t.id=?`, ticketID).Scan(&versionID); err != nil {
 		return nil, fmt.Errorf("sqlite: read response workflow pin: %w", err)
 	}
 	if !versionID.Valid {

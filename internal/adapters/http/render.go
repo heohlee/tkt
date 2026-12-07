@@ -125,24 +125,13 @@ func humanizeLabel(value any) string {
 }
 
 // ticketStateLabel is the single presentation source for a ticket state's
-// visible label, one label per audience (issue #334). The requester audience
-// owns its vocabulary — "Received" for a newly created ticket and the
-// sentence-case "In progress" its card list already used — while staff keep
-// the shared label ("New", "In Progress"). Every state surface renders through
-// here so a list and a detail never name one state twice for the same audience.
-// Both vocabularies live in the message catalogue; an unrecognized state still
-// degrades to the humanized identifier.
-func ticketStateLabel(tr i18n.Translator, value any, requester bool) string {
-	state := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
-	if requester {
-		if message, ok := tr.Lookup("label.state.requester." + state); ok {
-			return message
-		}
-	}
-	if message, ok := tr.Lookup("label.state." + state); ok {
-		return message
-	}
-	return humanizeLabel(value)
+// visible label. Every role reads the same vocabulary (issue #542, which retired
+// the requester-only "Received" and "In progress" of #334): the catalogue's
+// label.state.<state>, so a list, a detail, a notification and an export never
+// name one state twice. An unrecognized state still degrades to the humanized
+// identifier.
+func ticketStateLabel(tr i18n.Translator, value any) string {
+	return labeledValue(tr, "state", value)
 }
 
 // labeledValue resolves one domain identifier through its catalogue namespace
@@ -275,28 +264,17 @@ func validationErrorMessage(tr i18n.Translator, e *domain.ValidationError) strin
 }
 
 // stateBadge is the state_badge partial's payload: the badge class (the raw
-// state) and the audience-resolved visible label.
+// state) and its visible label.
 type stateBadge struct {
 	State string
 	Label string
 }
 
-// newStateBadge resolves one state for one audience through the single label
-// source.
-func newStateBadge(tr i18n.Translator, value any, requester bool) stateBadge {
+// newStateBadge resolves one state through the single label source; it is the
+// state_badge partial's entry point.
+func newStateBadge(tr i18n.Translator, value any) stateBadge {
 	state := fmt.Sprint(value)
-	return stateBadge{State: state, Label: ticketStateLabel(tr, state, requester)}
-}
-
-// resolveStateBadge is the partial's entry point. The staff list call sites
-// pass a raw state and get the staff label; an already-resolved payload (the
-// requester list and detail) passes through unchanged, so every badge keeps
-// one rendering path.
-func resolveStateBadge(tr i18n.Translator, value any) stateBadge {
-	if badge, ok := value.(stateBadge); ok {
-		return badge
-	}
-	return newStateBadge(tr, value, false)
+	return stateBadge{State: state, Label: ticketStateLabel(tr, state)}
 }
 
 // niceMetricsScale rounds the data maximum up to a friendly y-axis maximum
@@ -963,7 +941,8 @@ func templateFuncsFor(locale string) template.FuncMap {
 	funcs["strongf"] = func(format string, args ...any) template.HTML { return strongf(format, "", args...) }
 	// msgForStrong is msgFor with the interpolated values emphasised, for the
 	// timeline sentences that name a person (issue #541: "reassigned the ticket
-	// to <b>Eva</b>").
+	// to <b>Eva</b>") or a state (issue #542), and for a notification's sentence
+	// ("State changed from <b>New</b> to <b>In Progress</b>").
 	funcs["msgForStrong"] = func(m application.Msg, own bool) template.HTML {
 		return resolveMsgForStrong(translator, m, own)
 	}
@@ -984,7 +963,7 @@ func templateFuncsFor(locale string) template.FuncMap {
 	funcs["workflowFieldRequiredLabel"] = func(v any) string {
 		return translator.T(workflowFieldRequiredKey(domain.FieldKind(fmt.Sprint(v))))
 	}
-	funcs["stateBadge"] = func(value any) stateBadge { return resolveStateBadge(translator, value) }
+	funcs["stateBadge"] = func(value any) stateBadge { return newStateBadge(translator, value) }
 	// The two metrics charts carry chrome (an accessible label, a visible axis
 	// title) and one label family (the four fixed age ranges): both resolve
 	// through the active catalogue, so a Spanish metrics page has no English
@@ -1013,12 +992,6 @@ func templateFuncsFor(locale string) template.FuncMap {
 	// logic. An issue with no key renders its own text verbatim.
 	funcs["issueMessage"] = func(issue domain.WorkflowValidationIssue) string {
 		return workflowIssueMessage(translator, issue)
-	}
-	funcs["audienceStateBadge"] = func(value any, requester bool) stateBadge {
-		return newStateBadge(translator, value, requester)
-	}
-	funcs["requesterStateBadge"] = func(value any) stateBadge {
-		return newStateBadge(translator, value, true)
 	}
 	// The property pickers (issue #386, S5) are built here so every detailData
 	// renders the same component from its own values; the labels resolve

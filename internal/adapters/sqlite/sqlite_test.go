@@ -326,9 +326,10 @@ func TestMigrateCreatesSchema(t *testing.T) {
 // setting, issues #484, #487, #491, and feat/simplify-workflows) follow main's 0042: they were
 // renumbered when both branches reached main. The runner sorts and applies
 // whatever files are embedded, so the recorded set is exactly this list (0050:
-// the ticket action notes of issue #541) — an
-// absent number is not a hole a later migration can collide with.
-var wantMigrationVersions = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 33, 34, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50}
+// the ticket action notes of issue #541; 0051: the run's recorded version of
+// issue #542) — an absent number is not a hole a later migration can collide
+// with.
+var wantMigrationVersions = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 33, 34, 36, 37, 38, 39, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51}
 
 func TestMigrateRerunIsNoOp(t *testing.T) {
 	s := newTestDB(t)

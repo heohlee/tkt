@@ -53,7 +53,7 @@ type mcpCompleteInput struct {
 type mcpTransitionInput struct {
 	TicketID int64  `json:"ticket_id" jsonschema:"the ticket id"`
 	State    string `json:"state" jsonschema:"target state: new, in_progress, resolved, closed or cancelled"`
-	Reason   string `json:"reason,omitempty" jsonschema:"why; required to cancel a ticket and to reopen a closed or cancelled one"`
+	Reason   string `json:"reason,omitempty" jsonschema:"why; required to cancel a ticket and to reopen a resolved, closed or cancelled one"`
 }
 
 type mcpCommentInput struct {

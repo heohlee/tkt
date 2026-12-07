@@ -349,13 +349,20 @@ Cuerpo: cadena `state` (estado de destino) y cadena opcional `reason`.
 {"state":"in_progress","reason":"Investigating the network outage"}
 ```
 
-Se aplica la misma máquina de estados que en la interfaz. Cancelar, y reabrir de `closed` o
-`cancelled` a `in_progress`, requieren un motivo no vacío. Un ticket `resolved` con solicitante no puede pasar manualmente
+Se aplica la misma máquina de estados que en la interfaz. Cancelar, y toda reapertura a
+`in_progress` (desde `resolved`, `closed` o `cancelled`), requieren un motivo no vacío. Un ticket `resolved` con solicitante no puede pasar manualmente
 a `closed`: el solicitante debe usar `/confirm`.
 **Respuesta:** 200, el detalle completo anterior con el nuevo estado y la cronología;
 no requiere además `tickets:read`. Rol Usuario o cierre prohibido: 403; identificador fuera
 del acceso permitido: 404; transición inválida o falta de motivo de cancelación o de reapertura:
 422 `rejected`.
+
+**Cambio incompatible (issue #542):** reabrir desde `resolved` aceptaba antes un `reason` ausente
+o vacío; ahora se rechaza con 422 `rejected` sin escribir nada, igual que reabrir desde `closed` o
+`cancelled`. Además, toda reapertura desvincula el ticket de su flujo, como `/reject`: el `workflow`
+de la respuesta es null y el ticket continúa de forma manual. Los valores de máquina no cambian:
+los estados y los campos `action`, `field`, `from` y `to` de la cronología conservan sus
+identificadores.
 
 ## POST /api/v1/tickets/{id}/comments
 

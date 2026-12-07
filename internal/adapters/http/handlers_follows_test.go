@@ -405,7 +405,7 @@ func TestNotificationPanelRendersMentionAndAssignmentSentences(t *testing.T) {
 	}
 	body := panel.Body.String()
 	for _, want := range []string{
-		`Assigned to ` + f.other.Name,
+		`Assigned to <strong class="timeline-value">` + f.other.Name + `</strong>`,
 		`Mentioned you in a comment`,
 	} {
 		if !strings.Contains(body, want) {

@@ -75,6 +75,42 @@ func (s *workflowRunStore) GetWorkflowExecution(ctx context.Context, ticketID in
 	return snap, nil
 }
 
+// GetDetachedWorkflow reads the run a reopen detached from its ticket (issue
+// #542) as history: the run row plus the authored steps and finish setting of
+// the version the run recorded (migration 0051). It answers (nil, nil) for a
+// ticket still pinned — GetWorkflowExecution owns that one — and for a ticket
+// with no run. A run detached before 0051 has no recorded version and comes
+// back without steps.
+func (s *workflowRunStore) GetDetachedWorkflow(ctx context.Context, ticketID int64) (*application.WorkflowExecutionSnapshot, error) {
+	var pinned, version sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT t.workflow_version_id, r.workflow_version_id
+		FROM tickets t JOIN ticket_workflow_runs r ON r.ticket_id = t.id WHERE t.id = ?`, ticketID).Scan(&pinned, &version)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && pinned.Valid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: read detached workflow: %w", err)
+	}
+	run, err := scanRunRow(ctx, s.db, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	snap := &application.WorkflowExecutionSnapshot{Run: run}
+	if !version.Valid {
+		return snap, nil
+	}
+	var steps, onFinish string
+	if err := s.db.QueryRowContext(ctx, `SELECT steps_json, on_finish FROM workflow_versions WHERE id=?`, version.Int64).Scan(&steps, &onFinish); err != nil {
+		return nil, fmt.Errorf("sqlite: read detached workflow version: %w", err)
+	}
+	def, err := domain.ParseWorkflowDefinition([]byte(steps))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: parse detached workflow: %w", err)
+	}
+	snap.Workflow, snap.OnFinish = def, domain.OnFinish(onFinish)
+	return snap, nil
+}
+
 // notificationRecipientByID reads one user's role and active state as the
 // notification policy input. A nil id or a missing row answers nil (no
 // candidate); any other failure propagates so the caller never decides on

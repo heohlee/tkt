@@ -33,7 +33,7 @@
 {{end}}{{else}}  <input type="hidden" name="ticket_id" value="{{.TicketID}}">
 {{end}}  <button class="notification-open" type="submit">
     <span class="notification-ident">{{if .Account}}{{msg .Subject}}{{else if .Number}}{{ticketNumber .Number}} · {{.Title}}{{else}}{{t "notifications.ticket_unavailable"}}{{end}}</span>
-    <span class="notification-what">{{msg .Message}}</span>
+    <span class="notification-what">{{if .Account}}{{msg .Message}}{{else}}{{msgForStrong .Message false}}{{end}}</span>
 {{if not .Note.Empty}}    <span class="notification-note">{{msg .Note}}</span>
 {{end}}    <span class="notification-meta">{{if .Account}}<time datetime="{{formatDatetime .CreatedAt}}">{{formatCardTime .CreatedAt}}</time>{{else}}{{msg .Actor}} · <time datetime="{{formatDatetime .CreatedAt}}">{{formatCardTime .CreatedAt}}</time>{{end}}{{if .Unread}} <span class="notification-unread">{{t "notifications.unread"}}</span>{{end}}</span>
 {{if .Target}}    <span class="notification-meta">{{t "notifications.account.open_pending"}}</span>

@@ -72,7 +72,7 @@ func TestEventSummaryReopen(t *testing.T) {
 		{"workflow assignment reads the sentence prefix", domain.AuditEvent{Action: domain.ActionWorkflowAssignment}, "assigned the ticket to"},
 		{"workflow manual task", domain.AuditEvent{Action: domain.ActionWorkflowManualTask}, "completed the task"},
 		{"workflow requester form", domain.AuditEvent{Action: domain.ActionWorkflowRequesterForm}, "submitted request details"},
-		{"workflow assignee form", domain.AuditEvent{Action: domain.ActionWorkflowAssigneeForm}, "submitted work details"},
+		{"workflow assignee form reads as completed the step (issue #542)", domain.AuditEvent{Action: domain.ActionWorkflowAssigneeForm}, "completed the step"},
 		{"legacy workflow_step reads as completed the step", domain.AuditEvent{Action: domain.ActionWorkflowStep}, "completed the step"},
 	}
 	for _, tc := range cases {

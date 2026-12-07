@@ -562,8 +562,6 @@
   "label.state.closed": "Closed",
   "label.state.in_progress": "In Progress",
   "label.state.new": "New",
-  "label.state.requester.in_progress": "In progress",
-  "label.state.requester.new": "Received",
   "label.state.resolved": "Resolved",
   "label.ticket.on_hold": "On hold",
   "label.weekday.1": "Monday",
@@ -1351,8 +1349,6 @@
   "tickets.timeline.narrative.resumed_you": "took the ticket off hold",
   "tickets.timeline.narrative.submitted_request": "submitted request details",
   "tickets.timeline.narrative.submitted_request_you": "submitted request details",
-  "tickets.timeline.narrative.submitted_work": "submitted work details",
-  "tickets.timeline.narrative.submitted_work_you": "submitted work details",
   "tickets.timeline.state.cancelled": "cancelled",
   "tickets.timeline.state.closed": "closed",
   "tickets.timeline.state.in_progress": "in progress",
@@ -1543,5 +1539,10 @@
   "tickets.reject.title": "Return to the team",
   "tickets.reject.help": "The ticket goes back to the team.",
   "tickets.reject.help_named": "The ticket goes back to %s.",
-  "notifications.note": "“%s”"
+  "notifications.note": "“%s”",
+  "label.sla.stopped": "Stopped",
+  "tickets.pending.waiting_requester": "Waiting for the requester",
+  "tickets.pending.ended_manual": "Workflow ended · handled manually",
+  "tickets.pending.ended_cancelled": "Workflow ended · ticket cancelled",
+  "tickets.timeline.system": "System"
 }

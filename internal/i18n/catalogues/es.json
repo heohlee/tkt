@@ -562,8 +562,6 @@
   "label.state.closed": "Cerrado",
   "label.state.in_progress": "En curso",
   "label.state.new": "Nuevo",
-  "label.state.requester.in_progress": "En curso",
-  "label.state.requester.new": "Recibido",
   "label.state.resolved": "Resuelto",
   "label.ticket.on_hold": "En espera",
   "label.weekday.1": "Lunes",
@@ -1351,8 +1349,6 @@
   "tickets.timeline.narrative.resumed_you": "quitaste el ticket de la espera",
   "tickets.timeline.narrative.submitted_request": "envió los datos del ticket",
   "tickets.timeline.narrative.submitted_request_you": "enviaste los datos del ticket",
-  "tickets.timeline.narrative.submitted_work": "envió los datos del trabajo",
-  "tickets.timeline.narrative.submitted_work_you": "enviaste los datos del trabajo",
   "tickets.timeline.state.cancelled": "cancelado",
   "tickets.timeline.state.closed": "cerrado",
   "tickets.timeline.state.in_progress": "en curso",
@@ -1543,5 +1539,10 @@
   "tickets.reject.title": "Devolver al equipo",
   "tickets.reject.help": "El ticket vuelve al equipo.",
   "tickets.reject.help_named": "El ticket vuelve a %s.",
-  "notifications.note": "«%s»"
+  "notifications.note": "«%s»",
+  "label.sla.stopped": "Detenido",
+  "tickets.pending.waiting_requester": "Esperando al solicitante",
+  "tickets.pending.ended_manual": "Flujo terminado · se atiende a mano",
+  "tickets.pending.ended_cancelled": "Flujo terminado · ticket cancelado",
+  "tickets.timeline.system": "Sistema"
 }

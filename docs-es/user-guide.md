@@ -56,11 +56,13 @@ todavía no puede ejecutarse muestra su motivo en lugar de dejar elegir la categ
 - Cuando el equipo marca el ticket como **Resuelto**, el ticket pregunta **¿Se resolvió tu
   problema?**. Elegí **Sí, cerrar el ticket**, o **No, todavía necesito ayuda** para devolverlo.
   Al devolverlo podés dejar un motivo opcional, que el responsable lee en la actividad y en la
-  notificación. Una resolución rechazada reabre el ticket sin flujo, así que un flujo no puede
-  cerrarlo a tus espaldas.
+  notificación. Una resolución rechazada reabre el ticket sin su flujo: el equipo lo atiende a
+  mano, así que un flujo no puede cerrarlo a tus espaldas.
 - Los tickets resueltos y cerrados no tienen caja de respuesta.
 
-Tu lista usa las etiquetas **Recibido**, **En curso**, **Resuelto**, **Cerrado** y **Cancelado**.
+Solicitantes y equipo leen los mismos nombres de estado: **Nuevo**, **En curso**, **Resuelto**,
+**Cerrado** y **Cancelado**, más la etiqueta **En espera** mientras el ticket espera tu respuesta.
+Los mismos nombres aparecen en tu lista, en el ticket, en las notificaciones y en los correos.
 
 ## Trabajar en tickets
 
@@ -110,8 +112,17 @@ espera en la lista de disponibles.
   confirmación del solicitante o un paso del flujo que cierre el ticket.
 - **Cancelar ticket** termina un ticket que nadie va a trabajar. Pide confirmación y un motivo que
   el solicitante va a ver; **Conservar ticket** lo deja como estaba.
-- Reabrir un ticket cerrado o cancelado necesita un motivo y lo devuelve a **En curso**.
-  Un ticket cancelado que se reabre sigue sin flujo, como una resolución rechazada.
+  Un ticket cancelado no es trabajo abierto: sale de la pestaña **Sin asignar** y de las cifras de
+  pendientes de **Métricas**, y los dos relojes de SLA se detienen en la cancelación. Un hito que
+  seguía dentro de su objetivo dice **Detenido** y nunca se informa como incumplido; uno ya
+  cumplido sigue **Cumplido**, y uno cuyo plazo ya había vencido sigue **Incumplido**, en el ticket,
+  la cola y **Métricas**: cancelar nunca borra un compromiso incumplido.
+- **Reabrir**, desde **Resuelto**, **Cerrado** o **Cancelado**, necesita un motivo, que la
+  actividad muestra, y devuelve el ticket a **En curso**. Toda reapertura, y toda resolución
+  rechazada, termina el flujo del ticket: las personas involucradas lo atienden a mano con
+  **Resolver**, **Poner en espera** y respuestas, y resolverlo pide la confirmación del solicitante
+  como siempre. El ticket conserva su mesa, y su reloj de resolución vuelve a contar hacia el
+  compromiso tomado al crearlo.
 
 ### Pasos del flujo
 
@@ -142,13 +153,23 @@ etiqueta **Es tu turno**, o **Tu mesa** cuando es una toma, y completa el paso e
 
 El resto ve a quién espera el paso: **Pendiente de <nombre>**, **Pendiente de quien reportó** y
 **Pendiente de ti** para quien puede actuar. Un paso que necesita un agente en un ticket que nadie
-tiene lo dice, en lugar de dejar el ticket trabado en silencio.
+tiene lo dice, en lugar de dejar el ticket trabado en silencio. Mientras el ticket está **En
+espera**, la tarjeta dice **Esperando al solicitante** para todo el equipo; el responsable igual
+puede completar el paso.
 
 Cuando se completa el último paso, el flujo termina como esté configurada su categoría: el ticket
 queda abierto, se marca como **Resuelto** o se **Cierra**. La tarjeta **Pasos** queda en el ticket
 como un resumen corto de solo lectura de la ejecución — qué era cada paso, quién lo completó y
 cuándo — sin los controles para completar; las respuestas siguen en la actividad. La propiedad
 **Mesa** conserva la última mesa que tomó el ticket.
+
+Un flujo que no llega a su fin lo dice en la misma tarjeta, con los pasos que corrieron tildados y
+sin barra de progreso: **Flujo terminado · ticket cancelado** para un ticket cancelado, y **Flujo
+terminado · se atiende a mano** cuando el ticket se reabrió o se rechazó su resolución.
+
+Cada entrada de la actividad nombra quién la hizo. Lo que un flujo hace por su cuenta, como pasar
+el ticket a **en curso** después de una toma o a **resuelto** cuando se completa el último paso,
+va firmado por **Sistema**.
 
 ## Notificaciones y preferencias
 

@@ -192,7 +192,7 @@ func TestProjectSLAPausedAfterWarningStaysAtRisk(t *testing.T) {
 func TestProjectSLAAchievedResolutionIgnoresPause(t *testing.T) {
 	paused := slaProjectionAt(3600)
 	resolved := slaProjectionAt(5000)
-	p := ProjectSLA(slaProjectionFrozen(), SLAMilestones{FirstResolvedAt: &resolved, ResolvePausedAt: &paused}, slaProjectionAt(20000))
+	p := ProjectSLA(slaProjectionFrozen(), SLAMilestones{ResolvedAt: &resolved, ResolvePausedAt: &paused}, slaProjectionAt(20000))
 	if p.Resolve.Paused || p.Resolve.State != SLAMet {
 		t.Errorf("Resolve = %+v, want met and not paused", p.Resolve)
 	}

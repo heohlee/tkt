@@ -18,6 +18,7 @@ import {
 import { assertHtmxSwap } from "./helpers/htmx.js";
 import { loginAsSeeded, setSLAEnabled } from "./helpers/auth.js";
 import { createTicketViaUi } from "./helpers/navigation.js";
+import { applyTransition } from "./helpers/ticket.js";
 
 function base(): string {
   if (!activeServer) throw new Error("server not started");
@@ -103,6 +104,20 @@ test.describe("Ticket metrics dashboard", () => {
     // No resolution has been observed yet in this fresh database, so the mean
     // card states the absence and the SLA card names the missing commitment.
     await expect(kpis.locator(".ticket-metrics-card-value-prose").first()).toBeVisible();
+    // Issue #542: a cancelled ticket is not pending work, assigned or not.
+    const pendingFigures = async () => {
+      await page.goto(base() + "/tickets/metrics");
+      return [
+        await kpis.locator(".ticket-metrics-card-value").first().innerText(),
+        await details.nth(0).innerText(),
+      ];
+    };
+    const pendingBefore = await pendingFigures();
+    const cancelledId = await createTicketViaUi(page, { title: "kpi cancelled probe" });
+    await page.goto(base() + `/tickets/${cancelledId}`);
+    await applyTransition(page, "cancelled", "Duplicate");
+    await expect(page.locator(".detail-state .badge")).toHaveText("Cancelled");
+    expect(await pendingFigures()).toEqual(pendingBefore);
     const kpiBox = await kpis.boundingBox();
     const gridBox = await page.locator(".ticket-metrics-grid").boundingBox();
     expect(kpiBox && gridBox && kpiBox.y < gridBox.y, "the KPI row sits above the charts").toBe(

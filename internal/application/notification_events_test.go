@@ -172,7 +172,7 @@ func TestNotificationOnStateChange(t *testing.T) {
 		if err := h.tickets.Update(context.Background(), &h.ticket); err != nil {
 			t.Fatalf("seed resolved: %v", err)
 		}
-		if _, err := h.svc.Transition(context.Background(), h.admin, h.ticket.ID, domain.StateInProgress, ""); err != nil {
+		if _, err := h.svc.Transition(context.Background(), h.admin, h.ticket.ID, domain.StateInProgress, "Still broken"); err != nil {
 			t.Fatalf("Transition (reopen): %v", err)
 		}
 		h.requireOne(t, h.requester.ID, domain.NotificationStateChanged, "resolved", "in_progress")

@@ -122,7 +122,7 @@ func TestViews_FormEventBindsByExactStepIndex(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("timeline entries = %d, want 3", len(items))
 	}
-	if items[0].Summary != "Submitted work details" || len(items[0].StepFields) != 1 || items[0].StepFields[0].Label != "Work done" {
+	if items[0].Summary != "Completed step" || len(items[0].StepFields) != 1 || items[0].StepFields[0].Label != "Work done" {
 		t.Errorf("assignee form item = %+v, want its own index-2 fields", items[0])
 	}
 	if items[1].StepFields != nil || items[1].Summary != "Ticket in progress" {

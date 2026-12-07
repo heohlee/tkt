@@ -74,7 +74,7 @@ func TestTicketsIndexUserShowsOnlyOwnRequestsInPlainLanguage(t *testing.T) {
 			// sits in the Needs-your-action section, never in the open one.
 			mustContain(t, action, "Needs your action · 1", resolved.Title)
 			if page == 1 {
-				for _, want := range []string{newTicket.Title, inProgress.Title, "Received", "In progress", "Printer report with steps to reproduce", `class="req"`, `class="req-desc"`, `class="req-meta"`} {
+				for _, want := range []string{newTicket.Title, inProgress.Title, `<span class="badge new">New</span>`, `<span class="badge in_progress">In Progress</span>`, "Printer report with steps to reproduce", `class="req"`, `class="req-desc"`, `class="req-meta"`} {
 					if !strings.Contains(openSection, want) {
 						t.Errorf("hx=%t requester open section missing %q: %s", hx, want, body)
 					}

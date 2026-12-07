@@ -547,7 +547,7 @@ func TestNotificationsPanelSpeaksTheInstanceLanguage(t *testing.T) {
 	body := notificationPanelAs(t, h, session, false).Body.String()
 	for _, want := range []string{
 		"Se te asignó el ticket",
-		"El estado cambió de Nuevo a En curso",
+		`El estado cambió de <strong class="timeline-value">Nuevo</strong> a <strong class="timeline-value">En curso</strong>`,
 		"Sin leer",
 		"Marcar todo como leído",
 		"Notificaciones",

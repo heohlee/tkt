@@ -304,7 +304,9 @@ test.describe("Role — minimal matrix admin / agent / user (seeded)", () => {
       .locator("li.req")
       .filter({ has: page.getByText(userTicket, { exact: true }) });
     await expect(userRow).toHaveCount(1);
-    await expect(userRow.locator(".badge.new")).toHaveText("Received");
+    // Issue #542: one state vocabulary for every role — the requester reads
+    // "New", exactly as staff do.
+    await expect(userRow.locator(".badge.new")).toHaveText("New");
     await expect(userRow.locator(".req-meta")).toContainText("TKT-");
     await expect(userRow.locator(".req-meta")).toContainText("Updated");
     await expect(userRow.locator(".req-meta")).toHaveCSS("color", "rgba(0, 0, 0, 0.62)");
@@ -531,7 +533,7 @@ test.describe("Role — requester SLA blindness (seeded)", () => {
       .locator("li.req")
       .filter({ has: page.getByText(title, { exact: true }) });
     await expect(card).toHaveCount(1);
-    await expect(card.locator(".badge.new")).toHaveText("Received");
+    await expect(card.locator(".badge.new")).toHaveText("New");
     await expect(listScreen.locator("table")).toHaveCount(0);
     await expect(page.getByRole("columnheader", { name: "SLA", exact: true })).toHaveCount(0);
     await expect(listScreen).not.toContainText("SLA");
@@ -556,10 +558,11 @@ test.describe("Role — requester SLA blindness (seeded)", () => {
       ),
     ).toHaveCount(0);
 
-    // Requester vocabulary (issue #334): the detail carries the same state
-    // label as the list, names the requester's own list in the back link, and
-    // shows no support-internal blocker in the Steps area.
-    await expect(page.locator("#ticket-detail .detail-state .badge.new")).toHaveText("Received");
+    // Requester vocabulary (issues #334, #542): the detail carries the same
+    // state label as the list and as staff ("New"), names the requester's own
+    // list in the back link, and shows no support-internal blocker in the Steps
+    // area.
+    await expect(page.locator("#ticket-detail .detail-state .badge.new")).toHaveText("New");
     await expect(page.locator("#ticket-detail .detail-head .meta-row > a").first()).toHaveText(
       "← My tickets",
     );

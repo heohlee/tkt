@@ -342,32 +342,41 @@ test.describe("Ticket confirmation", () => {
     await expect(rejection.locator(".timeline-body")).toHaveText(rejectReason);
     await expectActionCard(rejection, "red");
 
-    // State `in_progress`; panel gone; the detached ticket keeps no run card.
+    // State `In Progress`; the confirmation panel is gone. Issue #542: the
+    // rejection voided the workflow, so Steps stays as history and says so —
+    // the step that ran ticked, no progress bar, no step to complete.
     await expect(page.getByText("In Progress").first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator(".resolution-confirmation")).toHaveCount(0);
-    await expect(page.locator("#workflow-pending")).toHaveCount(0);
 
     // Issue #264: the detached reopen must keep the historical completion row and
     // the person responsible, and the retained assignee, for the requester,
-    // before and after a reload. The answers themselves went with the pinned
-    // definition the detach released (S4), and the row never fabricates a detail
-    // it cannot honestly recover
-    // (Go: TestTimelineDetachedManualEventRendersByItsLabel).
+    // before and after a reload. Issue #542: the run remembers the version it
+    // walked, so the step's answers stay under the labels it asked them with,
+    // and the entry reads "completed the step".
     const assertReopenedHistory = async () => {
+      const steps = page.locator("#workflow-pending");
+      await expect(steps).toHaveClass(/workflow-pending-ended/);
+      await expect(steps.locator(".workflow-checklist-count")).toHaveText(
+        "Workflow ended · handled manually",
+      );
+      await expect(steps.getByRole("progressbar")).toHaveCount(0);
+      await expect(steps.locator(".workflow-checklist-step.is-done")).toHaveCount(1);
+      await expect(steps.locator("form")).toHaveCount(0);
       const completedTask = page.locator("#timeline .timeline-entry.timeline-event", {
-        hasText: "submitted work details",
+        hasText: "completed the step",
       });
       await expect(completedTask).toHaveCount(1);
       // One grammar (issue #386, S3): the head line carries the actor and the
-      // verb, with no nested body block.
+      // verb.
       await expect(completedTask.locator(".timeline-entry-head .narrative")).toHaveText(
-        "Alice Admin submitted work details",
+        "Alice Admin completed the step",
       );
-      await expect(completedTask.locator("dt")).toHaveCount(0);
-      await expect(completedTask).not.toHaveClass(/timeline-form/);
+      await expect(completedTask).toHaveClass(/timeline-form/);
+      await expect(completedTask.locator("dt")).toHaveText("What was the fix");
+      await expect(completedTask.locator("dd").first()).toHaveText(workNote);
+      await expect(page.locator("#timeline")).not.toContainText("submitted work details");
       // The requester reads the assignee, never a picker (issue #263, S6).
       await expect(page.locator("#assign-user-value")).toHaveText("Alice Admin");
-      await expect(page.locator("#workflow-pending")).toHaveCount(0);
     };
     await assertReopenedHistory();
 
@@ -459,6 +468,10 @@ test.describe("Ticket confirmation", () => {
     await expectActionCard(closing, "green");
     // One entry for the resolution: no automatic line beside the note.
     await expect(page.locator("#timeline")).not.toContainText("moved the ticket to resolved");
+    // Issue #542: the assignee's step reads as what they did, signed by them.
+    const stepDone = page.locator("#timeline .timeline-event", { hasText: "completed the step" });
+    await expect(stepDone.locator(".narrative")).toHaveText("You completed the step");
+    await expect(page.locator("#timeline")).not.toContainText("submitted work details");
 
     // The note is public: the requester reads it before confirming.
     await logout(page);

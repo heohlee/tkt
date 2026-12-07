@@ -767,31 +767,38 @@ func TestTransitionReopenClosedRequiresReason(t *testing.T) {
 	}
 }
 
-func TestTransitionReopenResolvedWithoutReason(t *testing.T) {
+// TestTransitionReopenResolvedRequiresReason pins issue #542: the staff reopen
+// from resolved needs a reason like every other reopen; a blank one is refused
+// with nothing written, and a typed one lands in the audit note.
+func TestTransitionReopenResolvedRequiresReason(t *testing.T) {
 	h := newTicketHarness()
 	cat := h.categories.seed("Bugs")
 	ticket := seededTicket(h.tickets, cat.ID, domain.StateResolved)
 	actor := domain.User{Name: "Ada", Role: domain.RoleAdmin}
 	h.clock.Advance(timeMinute)
 
-	// Reopen from resolved is reason-free (requester rejection / agent reopen);
-	// only reopen from closed requires a reason (Reopen with Reason spec).
-	updated, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateInProgress, "")
+	_, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateInProgress, "  ")
+	var rerr *domain.ReopenReasonRequiredError
+	if !errors.As(err, &rerr) {
+		t.Fatalf("Transition: resolved reopen without reason must be a ReopenReasonRequiredError, got %v", err)
+	}
+	if stored, _ := h.tickets.GetByID(context.Background(), ticket.ID, application.TicketQuery{Scope: application.ScopeAll}); stored.State != domain.StateResolved {
+		t.Fatalf("Transition: refused reopen must keep the ticket resolved, got %q", stored.State)
+	}
+	if len(h.audits.events) != 0 {
+		t.Fatal("Transition: refused reopen must not be audited")
+	}
+
+	updated, err := h.svc.Transition(context.Background(), actor, ticket.ID, domain.StateInProgress, "Printer still jams")
 	if err != nil {
-		t.Fatalf("Transition: resolved reopen without reason must succeed, got %v", err)
+		t.Fatalf("Transition: resolved reopen with a reason must succeed, got %v", err)
 	}
-	if updated.State != domain.StateInProgress {
-		t.Fatalf("Transition: reopened ticket must be in_progress, got %q", updated.State)
-	}
-	if !updated.UpdatedAt.Equal(h.clock.now) {
-		t.Fatalf("Transition: updated_at must be refreshed, got %v want %v", updated.UpdatedAt, h.clock.now)
+	if updated.State != domain.StateInProgress || !updated.UpdatedAt.Equal(h.clock.now) {
+		t.Fatalf("Transition: reopened ticket = state %q updated %v", updated.State, updated.UpdatedAt)
 	}
 	events, _ := h.audits.ListByTicket(context.Background(), ticket.ID)
-	if len(events) != 1 {
-		t.Fatalf("Transition: resolved reopen must be audited exactly once, got %d events", len(events))
-	}
-	if events[0].Note != nil {
-		t.Fatalf("Transition: resolved reopen must not carry an audit note, got %q", *events[0].Note)
+	if len(events) != 1 || events[0].Note == nil || *events[0].Note != "Printer still jams" {
+		t.Fatalf("Transition: resolved reopen must be audited once with its reason, got %+v", events)
 	}
 }
 

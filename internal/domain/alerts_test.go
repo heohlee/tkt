@@ -77,7 +77,7 @@ func TestSLAAlertKindsIgnoresAchievedMilestones(t *testing.T) {
 	responded := started.Add(90 * time.Minute)
 	resolved := started.Add(10 * time.Hour)
 	got := SLAAlertKinds(ProjectSLA(frozenAt(started), SLAMilestones{
-		FirstResponseAt: &responded, FirstResolvedAt: &resolved,
+		FirstResponseAt: &responded, ResolvedAt: &resolved,
 	}, started.Add(12*time.Hour)))
 	assertKinds(t, got, nil)
 }

@@ -1931,15 +1931,16 @@ func fixtureAutomaticHoldCloseDetailData() detailData {
 
 // TestGoldenTicketDetailAutomaticHoldClose freezes the timeline of an
 // automatically closed hold: the reason the ticket closed, the three automatic
-// events with no actor text, and the human event that keeps its name.
+// events signed "System" (issue #542: every entry names an actor), and the
+// human event that keeps its name. The stored "system" sentinel never renders.
 func TestGoldenTicketDetailAutomaticHoldClose(t *testing.T) {
 	d := fixtureAutomaticHoldCloseDetailData()
 	body := renderGolden(t, "tickets_show", "ticket_detail", d, true)
 
 	for _, want := range []string{
-		`<span class="timeline-action">closed the ticket because the requester did not reply</span>`,
-		`<span class="timeline-action">moved the ticket to resolved</span>`,
-		`<span class="timeline-action">took the ticket off hold</span>`,
+		`<strong class="timeline-actor">System</strong> <span class="timeline-action">closed the ticket because the requester did not reply</span>`,
+		`<strong class="timeline-actor">System</strong> <span class="timeline-action">moved the ticket to resolved</span>`,
+		`<strong class="timeline-actor">System</strong> <span class="timeline-action">took the ticket off hold</span>`,
 		// The one human event of the fixture still names who acted.
 		`<strong class="timeline-actor">Admin</strong> <span class="timeline-action">created the ticket</span>`,
 	} {
@@ -1947,13 +1948,8 @@ func TestGoldenTicketDetailAutomaticHoldClose(t *testing.T) {
 			t.Errorf("automatic hold close timeline must contain %q, got: %s", want, body)
 		}
 	}
-	for _, absent := range []string{
-		`<strong class="timeline-actor">system</strong>`,
-		`<strong class="timeline-actor">System</strong>`,
-	} {
-		if strings.Contains(body, absent) {
-			t.Errorf("automatic events must render no actor text, got %q in: %s", absent, body)
-		}
+	if strings.Contains(body, `<strong class="timeline-actor">system</strong>`) {
+		t.Errorf("the stored automatic sentinel must not render as the actor, got: %s", body)
 	}
 
 	goldenFile(t, "ticket_detail_hold_closed", body)

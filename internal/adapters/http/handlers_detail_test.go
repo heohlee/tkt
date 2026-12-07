@@ -176,7 +176,7 @@ func TestTicketTimelineDifferentiatesCommentsAndAuditEvents(t *testing.T) {
 	}
 
 	body := h.get(t, "/tickets/1", false).Body.String()
-	for _, want := range []string{`class="timeline-entry timeline-comment`, `class="timeline-entry timeline-event`, "moved the ticket to in progress", "st-in_progress"} {
+	for _, want := range []string{`class="timeline-entry timeline-comment`, `class="timeline-entry timeline-event`, `moved the ticket to <strong class="timeline-value">in progress</strong>`, "st-in_progress"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("timeline must contain %q, got: %s", want, body)
 		}

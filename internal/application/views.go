@@ -221,8 +221,8 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 			continue
 		}
 		item.ActionLabel = humanizeIdentifier(item.Event.Action)
-		// Audit-log spec: the persisted automatic actors render no actor text at
-		// all (never a `Workflow` or `System` label); human events keep their
+		// The persisted automatic actors carry no ActorLabel: the template signs
+		// their entries "System" (issue #542), while human events keep their
 		// attributed names.
 		if !IsAutomaticActor(item.Event.Actor) {
 			item.ActorLabel = item.Event.Actor
@@ -230,6 +230,9 @@ func (b *ViewBuilder) enrichTimeline(ctx context.Context, view *TicketView) erro
 		item.Narrative = eventSummary(item.Event)
 		item.NarrativeMsg = eventSummaryMsg(item.Event)
 		item.Summary = legacyEventSummary(item.Event)
+		// A state named inside a sentence is a value, emphasised like a name
+		// (issue #542): "moved the ticket to **resolved**".
+		item.EmphasizeArgs = isMoveTo(item.Event)
 		if item.Event.Action == domain.ActionTransition && item.Event.ToValue != nil {
 			item.StateClass = *item.Event.ToValue
 		} else if item.Event.Action == domain.ActionCreated {
@@ -428,7 +431,7 @@ func legacyEventSummary(e *domain.AuditEvent) string {
 	case domain.ActionWorkflowRequesterForm:
 		return "Submitted request details"
 	case domain.ActionWorkflowAssigneeForm:
-		return "Submitted work details"
+		return "Completed step"
 	case domain.ActionHold:
 		return "Put on hold"
 	case domain.ActionResume:
@@ -472,7 +475,7 @@ func eventSummary(e *domain.AuditEvent) string {
 	case domain.ActionWorkflowRequesterForm:
 		return "submitted request details"
 	case domain.ActionWorkflowAssigneeForm:
-		return "submitted work details"
+		return "completed the step"
 	case domain.ActionHold:
 		return "put the ticket on hold"
 	case domain.ActionResume:
@@ -516,7 +519,8 @@ func eventSummaryMsg(e *domain.AuditEvent) Msg {
 	case domain.ActionWorkflowRequesterForm:
 		return MsgRef("tickets.timeline.narrative.submitted_request")
 	case domain.ActionWorkflowAssigneeForm:
-		return MsgRef("tickets.timeline.narrative.submitted_work")
+		// The assignee did the step (issue #542): no "work details" jargon.
+		return MsgRef("tickets.timeline.narrative.completed_step")
 	case domain.ActionHold:
 		// The hold's reason is the body of its card (issue #541), never part
 		// of the sentence.
@@ -529,6 +533,13 @@ func eventSummaryMsg(e *domain.AuditEvent) Msg {
 		}
 		return MsgRef("tickets.timeline.narrative.changed", Text(strings.ToLower(humanizeIdentifier(e.Action))))
 	}
+}
+
+// isMoveTo reports the plain transition sentence "moved the ticket to <state>",
+// the one narrative that names a state inside it; reopen, cancel and the
+// automatic hold close read as their own verbs.
+func isMoveTo(e *domain.AuditEvent) bool {
+	return eventSummaryMsg(e).Key == "tickets.timeline.narrative.moved_to"
 }
 
 // labelMsg maps a resolved reference label to a catalogue message: the degrade

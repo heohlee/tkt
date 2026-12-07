@@ -164,6 +164,15 @@ test.describe("Agent claim — winner and stale journey", () => {
     await expect(page.locator("details.agent-fold")).toHaveCount(0);
     await page.goto(base() + `/tickets/${ticketId}`);
     await expect(page.locator("#ticket-detail")).toContainText(agent.name);
+    // Issue #542: the claim is the agent's, and the move to In Progress it sets
+    // off is signed "System", with the state emphasised; no entry is unsigned.
+    const started = page.locator("#timeline .timeline-event.st-in_progress");
+    await expect(started.locator(".narrative")).toHaveText(
+      "System moved the ticket to in progress",
+    );
+    await expect(started.locator(".timeline-actor")).toHaveText("System");
+    await expect(started.locator(".timeline-action strong")).toHaveText("in progress");
+    await expect(page.locator("#timeline .narrative:not(:has(.timeline-actor))")).toHaveCount(0);
     await pageB.reload();
     await expect(queueHeading(pageB, "Assigned to me · 1")).toBeVisible();
     await contextB.close();

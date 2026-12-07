@@ -25,56 +25,46 @@ func requesterTicketFixture(t *testing.T, h *harness) (*domain.User, *domain.Ses
 	return requester, seedSession(t, h.store, requester.ID), tkt
 }
 
-// TestRequesterStateLabelSingleSource covers issue #334 S2: one state label
-// per audience, from a single source. The requester reads "Received" for a new
-// ticket in their list AND their detail, and the same in_progress label in
-// both; staff keep the shared "New" / "In Progress".
+// TestRequesterStateLabelSingleSource covers issue #542 (superseding #334 S2):
+// one state vocabulary for every role. The requester reads "New" for a new
+// ticket in their list AND their detail, and "In Progress" once it is worked,
+// exactly as staff do; the retired "Received" and "In progress" never render.
 func TestRequesterStateLabelSingleSource(t *testing.T) {
 	h := newHarness(t)
 	_, sess, tkt := requesterTicketFixture(t, h)
 	detailPath := "/tickets/" + strconv.FormatInt(tkt.ID, 10)
 	cookie := map[string]string{"Cookie": sessionCookie + "=" + sess.ID}
-
-	newList := doRequest(h.mux, h.mw, http.MethodGet, "/tickets", cookie)
-	if newList.Code != http.StatusOK {
-		t.Fatalf("requester list status = %d, want 200", newList.Code)
+	expect := func(label, path string, body string, want string) {
+		t.Helper()
+		if !strings.Contains(body, want) {
+			t.Errorf("%s %s must contain %s: %.600s", label, path, want, body)
+		}
+		for _, gone := range []string{">Received</span>", ">In progress</span>"} {
+			if strings.Contains(body, gone) {
+				t.Errorf("%s %s must not use the retired label %s", label, path, gone)
+			}
+		}
 	}
-	if !strings.Contains(newList.Body.String(), `<span class="badge new">Received</span>`) {
-		t.Errorf("requester list must label a new ticket Received: %.600s", newList.Body.String())
-	}
-	newDetail := doRequest(h.mux, h.mw, http.MethodGet, detailPath, cookie)
-	if newDetail.Code != http.StatusOK {
-		t.Fatalf("requester detail status = %d, want 200", newDetail.Code)
-	}
-	if !strings.Contains(newDetail.Body.String(), `<span class="badge new">Received</span>`) {
-		t.Errorf("requester detail must label a new ticket Received: %.600s", newDetail.Body.String())
-	}
-	if strings.Contains(newDetail.Body.String(), `<span class="badge new">New</span>`) {
-		t.Errorf("requester detail must not name a new ticket New: %.600s", newDetail.Body.String())
-	}
-	if staffDetail := h.get(t, detailPath, false); !strings.Contains(staffDetail.Body.String(), `<span class="badge new">New</span>`) {
-		t.Errorf("staff detail must keep the shared New label: %.600s", staffDetail.Body.String())
-	}
-
-	if _, err := h.tickets.Transition(t.Context(), *h.admin, tkt.ID, domain.StateInProgress, ""); err != nil {
-		t.Fatalf("transition ticket: %v", err)
-	}
-	progressList := doRequest(h.mux, h.mw, http.MethodGet, "/tickets", cookie)
-	if progressList.Code != http.StatusOK {
-		t.Fatalf("requester list status = %d, want 200", progressList.Code)
-	}
-	if !strings.Contains(progressList.Body.String(), `<span class="badge in_progress">In progress</span>`) {
-		t.Errorf("requester list must label in_progress In progress: %.600s", progressList.Body.String())
-	}
-	progressDetail := doRequest(h.mux, h.mw, http.MethodGet, detailPath, cookie)
-	if progressDetail.Code != http.StatusOK {
-		t.Fatalf("requester detail status = %d, want 200", progressDetail.Code)
-	}
-	if !strings.Contains(progressDetail.Body.String(), `<span class="badge in_progress">In progress</span>`) {
-		t.Errorf("requester detail must label in_progress In progress: %.600s", progressDetail.Body.String())
-	}
-	if staffDetail := h.get(t, detailPath, false); !strings.Contains(staffDetail.Body.String(), `<span class="badge in_progress">In Progress</span>`) {
-		t.Errorf("staff detail must keep the shared In Progress label: %.600s", staffDetail.Body.String())
+	for _, step := range []struct {
+		move domain.State
+		want string
+	}{
+		{"", `<span class="badge new">New</span>`},
+		{domain.StateInProgress, `<span class="badge in_progress">In Progress</span>`},
+	} {
+		if step.move != "" {
+			if _, err := h.tickets.Transition(t.Context(), *h.admin, tkt.ID, step.move, ""); err != nil {
+				t.Fatalf("transition ticket: %v", err)
+			}
+		}
+		for _, path := range []string{"/tickets", detailPath} {
+			rec := doRequest(h.mux, h.mw, http.MethodGet, path, cookie)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("requester %s status = %d, want 200", path, rec.Code)
+			}
+			expect("requester", path, rec.Body.String(), step.want)
+		}
+		expect("staff", detailPath, h.get(t, detailPath, false).Body.String(), step.want)
 	}
 }
 

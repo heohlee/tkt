@@ -854,3 +854,25 @@ func TestMCPStructuredContentWireNumbers(t *testing.T) {
 		t.Fatalf("structuredContent.id = %s, want the bare JSON number %s", got, want)
 	}
 }
+
+// TestMCPReopenRequiresReason pins issue #542 through the MCP tool: reopening a
+// resolved ticket without a reason is refused like the API refuses it, and a
+// reason reopens it.
+func TestMCPReopenRequiresReason(t *testing.T) {
+	f := newMCPFixture(t)
+	agent := seedUserRole(t, f.h.store, "Ava", "ava@tkt.test", domain.RoleAgent)
+	ticket := f.h.seedTicket(t, "Printer jam", nil)
+	f.h.assignTicket(t, ticket.ID, agent.ID)
+	f.h.seedTransition(t, ticket.ID, domain.StateResolved, "")
+	token, _ := f.mint(t, agent, "")
+	cs := f.session(t, token)
+
+	toolProblem(t, callTool(t, cs, "transition_ticket", map[string]any{"ticket_id": ticket.ID, "state": "in_progress"}), problemRejected)
+	if got := mustTicket(t, f.h, ticket.ID).State; got != domain.StateResolved {
+		t.Fatalf("a refused reopen must keep the ticket resolved, got %s", got)
+	}
+	moved := toolObject(t, callTool(t, cs, "transition_ticket", map[string]any{"ticket_id": ticket.ID, "state": "in_progress", "reason": "Still jams"}))
+	if moved["state"] != "in_progress" {
+		t.Fatalf("reopen = %#v", moved)
+	}
+}
