@@ -363,3 +363,77 @@ func TestTicketsIndexAgentTimestampsStayFocusableWithTheFullDate(t *testing.T) {
 		}
 	}
 }
+
+// Issue #545, S3: a claim re-renders the agent's sections in the order the
+// agent chose in "Default sorting", as GET /tickets does: an explicit sort in
+// the page URL wins, otherwise the stored preference applies. The search swap
+// already reads the same order and must keep it.
+func TestAgentClaimKeepsTheChosenSort(t *testing.T) {
+	h := newHarness(t)
+	agent := seedUserRole(t, h.store, "Ava", "ava@example.com", domain.RoleAgent)
+	sess := seedSession(t, h.store, agent.ID)
+	seedStoredQueueOrder(t, h, agent.ID, sortPriority)
+	desk, err := h.desks.Create(t.Context(), *h.admin, "Sort desk")
+	if err != nil {
+		t.Fatalf("create desk: %v", err)
+	}
+	if err := h.desks.AddMember(t.Context(), *h.admin, desk.ID, agent.ID); err != nil {
+		t.Fatalf("add desk member: %v", err)
+	}
+	cat, err := h.categories.Create(t.Context(), "Sort claims")
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	h.publishWorkflow(t, cat.ID, domain.WorkflowDefinition{{
+		Type:         domain.StepAssignToDesk,
+		AssignToDesk: &domain.AssignToDeskStep{DeskID: desk.ID, Strategy: domain.StrategyClaim},
+	}, personStep("Continue")})
+	// Created high, low, then the one to claim: newest-first lists the low
+	// ticket before the high one, priority order the other way round.
+	var claimID int64
+	for _, seed := range []struct {
+		title    string
+		priority domain.Priority
+	}{{"Sort high", domain.PriorityHigh}, {"Sort low", domain.PriorityLow}, {"Sort claim", domain.PriorityMedium}} {
+		tk, err := h.tickets.Create(t.Context(), *h.admin, application.CreateTicketInput{Title: seed.title, CategoryID: cat.ID, Priority: seed.priority})
+		if err != nil {
+			t.Fatalf("create %s: %v", seed.title, err)
+		}
+		claimID = tk.ID
+	}
+	claimPath := "/tickets/" + strconv.FormatInt(claimID, 10) + "/workflow/steps/1/complete"
+	claim := func(t *testing.T, currentURL string) string {
+		t.Helper()
+		rec := doRequest(h.mux, h.mw, http.MethodPost, claimPath, map[string]string{
+			"Cookie": sessionCookie + "=" + sess.ID, "HX-Request": "true", "HX-Target": "agent-ticket-list", "HX-Current-URL": currentURL,
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("claim = %d: %s", rec.Code, rec.Body.String())
+		}
+		return between(t, rec.Body.String(), `id="claimable-tickets-title"`, `</section>`)
+	}
+
+	search := doRequest(h.mux, h.mw, http.MethodGet, "/tickets?q=Sort", map[string]string{
+		"Cookie": sessionCookie + "=" + sess.ID, "HX-Request": "true", "HX-Target": "tickets-screen",
+	})
+	if section := between(t, search.Body.String(), `id="claimable-tickets-title"`, `</section>`); !appearsBefore(section, ">Sort high<", ">Sort low<") {
+		t.Errorf("the search swap must list by priority, got: %s", section)
+	}
+
+	section := claim(t, "http://example.test/tickets")
+	if !strings.Contains(section, agentHeading("Available to claim", 2)) || !appearsBefore(section, ">Sort high<", ">Sort low<") {
+		t.Errorf("after a claim the section must keep the priority order, got: %s", section)
+	}
+
+	// Unclaim is not a route, so an explicit newest-first URL is checked on
+	// the refused second claim, which re-renders the same sections.
+	rec := doRequest(h.mux, h.mw, http.MethodPost, claimPath, map[string]string{
+		"Cookie": sessionCookie + "=" + sess.ID, "HX-Request": "true", "HX-Target": "agent-ticket-list", "HX-Current-URL": "http://example.test/tickets?sort=newest",
+	})
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("second claim = %d, want 422", rec.Code)
+	}
+	if section := between(t, rec.Body.String(), `id="claimable-tickets-title"`, `</section>`); !appearsBefore(section, ">Sort low<", ">Sort high<") {
+		t.Errorf("an explicit sort in the page URL must win over the preference, got: %s", section)
+	}
+}

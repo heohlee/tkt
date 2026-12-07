@@ -123,6 +123,13 @@ test.describe("Desks", () => {
 
     const deskID = await selectCatalogDesk(page, "General Support");
     const deskRow = page.locator(`tr[data-desk-id="${deskID}"]`);
+    // Issue #545, S1: each saved member change refreshes the Desks table behind
+    // the drawer, so the Agents cell reads the new count when the drawer closes.
+    const agentsCell = deskRow.locator('td[data-label="Agents"]');
+    const agentsBefore = (await agentsCell.innerText()).trim();
+    const countBefore = agentsBefore === "No agents" ? 0 : Number(agentsBefore);
+    if (!Number.isInteger(countBefore))
+      throw new Error(`unexpected Agents cell "${agentsBefore}" at ${page.url()}`);
     await catalogRowMenu(deskRow).click();
     await deskRow
       .locator(".category-overflow-menu:not([hidden])")
@@ -195,6 +202,7 @@ test.describe("Desks", () => {
     await expect(drawer.locator(".desk-member-list li").filter({ hasText: uname })).toHaveCount(1);
     await expect(name).toHaveValue(inFlightName);
     await expect(description).toHaveValue(inFlightDescription);
+    await expect(agentsCell).toHaveText(String(countBefore + 1));
 
     const memberRow = drawer.locator(".desk-member-list li").filter({ hasText: uname });
     const removeForm = memberRow.locator("form");
@@ -229,6 +237,8 @@ test.describe("Desks", () => {
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole("button", { name: "Discard changes", exact: true }).click();
     await expect(drawer).toHaveCount(0);
+    await expect(agentsCell).toBeVisible();
+    await expect(agentsCell).toHaveText(agentsBefore);
 
     await assertCanonicalScreen(page, {
       viewport: 1280,

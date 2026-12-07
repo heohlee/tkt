@@ -1121,22 +1121,31 @@ func (h *TicketHandlers) requesterListData(r *http.Request, f filterState, openP
 	return data, nil
 }
 
+// withDefaultQueueOrder applies the actor's stored default queue order only
+// when the request carries no explicit `sort` (an explicit parameter always
+// wins) and only on the staff queue surfaces: the requester's list is
+// deliberately fixed to its active-work view, so the preference never applies
+// to it. A store failure propagates like every other list read.
+func (h *TicketHandlers) withDefaultQueueOrder(r *http.Request, actor domain.User, f filterState) (filterState, error) {
+	if actor.Role == domain.RoleUser || h.preferences == nil || f.SortExplicit {
+		return f, nil
+	}
+	order, err := h.preferences.GetDefaultQueueOrder(r.Context(), actor)
+	if err != nil {
+		return f, err
+	}
+	f.Sort = order
+	return f, nil
+}
+
 // listData builds the full list payload for the given filters and page.
 // The search is scoped to the session actor (ticket-access spec): the
 // list shows only tickets within the actor's scope.
 func (h *TicketHandlers) listData(r *http.Request, f filterState, page int) (listData, error) {
 	actor := *userFromContext(r.Context())
-	// Apply the actor's stored default queue order only when the request
-	// carries no explicit `sort` (an explicit parameter always wins) and only
-	// on the staff queue surfaces: the requester's list is deliberately fixed
-	// to its active-work view, so the preference never applies to it. A store
-	// failure propagates like every other list read.
-	if actor.Role != domain.RoleUser && h.preferences != nil && !f.SortExplicit {
-		order, err := h.preferences.GetDefaultQueueOrder(r.Context(), actor)
-		if err != nil {
-			return listData{}, err
-		}
-		f.Sort = order
+	f, err := h.withDefaultQueueOrder(r, actor, f)
+	if err != nil {
+		return listData{}, err
 	}
 	if actor.Role == domain.RoleAgent {
 		f = simplifiedFilters(f)
@@ -3699,7 +3708,17 @@ func urlPageNumber(q url.Values, key string) int {
 
 func (h *TicketHandlers) renderAgentQueue(w http.ResponseWriter, r *http.Request, claimError string, status int) {
 	q, pages := agentQueueCurrentContext(r, claimError != "")
-	filters := simplifiedFilters(filterState{Q: q})
+	// Issue #545, S3: the sections keep the order GET /tickets used for the
+	// page the agent is on: its explicit sort, else the stored default.
+	current := filterState{Sort: sortNewest}
+	if u, err := url.Parse(r.Header.Get("HX-Current-URL")); err == nil {
+		current = parseFilters(&http.Request{URL: u})
+	}
+	filters, err := h.withDefaultQueueOrder(r, *userFromContext(r.Context()), simplifiedFilters(filterState{Q: q, Sort: current.Sort, SortExplicit: current.SortExplicit}))
+	if err != nil {
+		httpError(w, r, "error.internal_server", http.StatusInternalServerError)
+		return
+	}
 	sections, err := h.agentQueueSections(r, filters, pages)
 	if err != nil {
 		httpError(w, r, "error.internal_server", http.StatusInternalServerError)

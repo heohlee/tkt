@@ -168,6 +168,65 @@ func TestDesksPageDrawerManagesMembersOnTheDesksPage(t *testing.T) {
 	}
 }
 
+// Issue #545, S1: the drawer saves each member change at once, so the same
+// response refreshes the Desks table behind it out of band; closing the drawer
+// then shows the new agent count without a reload. A refused change leaves the
+// table alone.
+func TestDesksPageMemberChangeRefreshesTheTableBehindTheDrawer(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(context.Background(), *h.admin, "Service desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := seedUserRole(t, h.store, "Ana Gómez", "ana@tkt.test", domain.RoleAgent)
+	general := deskIDNamed(t, h, "General")
+	agentsCell := func(t *testing.T, body string, id int64) string {
+		t.Helper()
+		background := `<div id="categories-background" hx-swap-oob="outerHTML">`
+		start := strings.Index(body, background)
+		if start < 0 {
+			t.Fatalf("member change does not refresh the Desks table out of band: %s", body)
+		}
+		row := body[start:]
+		at := strings.Index(row, `data-desk-id="`+itoa(id)+`"`)
+		if at < 0 {
+			t.Fatalf("refreshed table has no row for desk %d: %s", id, row)
+		}
+		row = row[at:]
+		row = row[:strings.Index(row, "</tr>")]
+		cell := row[strings.Index(row, `data-label="Agents"`):]
+		return cell[:strings.Index(cell, "</td>")]
+	}
+
+	added := h.postForm(t, "/desks/"+itoa(desk.ID)+"/members", url.Values{"user_id": {itoa(agent.ID)}, "context": {"desks"}}, true)
+	body := added.Body.String()
+	if added.Code != http.StatusOK || added.Header().Get("HX-Retarget") != "#category-drawer-host" || !strings.Contains(body, `<div id="category-drawer-host"`) {
+		t.Fatalf("member added = %d %q: %s", added.Code, added.Header().Get("HX-Retarget"), body)
+	}
+	if got := agentsCell(t, body, desk.ID); got != `data-label="Agents">1` {
+		t.Errorf("Service desk agents after adding a member = %q, want 1", got)
+	}
+	if got := agentsCell(t, body, general); !strings.Contains(got, "No agents") {
+		t.Errorf("General agents changed with another desk's member: %q", got)
+	}
+	if strings.Count(body, `id="category-drawer-host"`) != 1 {
+		t.Errorf("the response must carry exactly one drawer: %s", body)
+	}
+
+	removed := h.postForm(t, "/desks/"+itoa(desk.ID)+"/members/"+itoa(agent.ID)+"/delete", url.Values{"context": {"desks"}}, true)
+	if removed.Code != http.StatusOK {
+		t.Fatalf("member removed = %d", removed.Code)
+	}
+	if got := agentsCell(t, removed.Body.String(), desk.ID); !strings.Contains(got, "No agents") {
+		t.Errorf("Service desk agents after removing its only member = %q, want No agents", got)
+	}
+
+	refused := h.postForm(t, "/desks/"+itoa(desk.ID)+"/members", url.Values{"user_id": {"0"}, "context": {"desks"}}, true)
+	if refused.Code != http.StatusBadRequest || strings.Contains(refused.Body.String(), "hx-swap-oob") {
+		t.Errorf("a refused member change = %d and must not touch the table: %s", refused.Code, refused.Body.String())
+	}
+}
+
 func TestDesksPageRefusesAgents(t *testing.T) {
 	h := newHarness(t)
 	agent := seedUserRole(t, h.store, "Agent", "agent@tkt.test", domain.RoleAgent)
