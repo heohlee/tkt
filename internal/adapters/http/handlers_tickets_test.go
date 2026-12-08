@@ -602,7 +602,7 @@ func TestTicketsSearchUserRoleDoesNotLeakMatchingTickets(t *testing.T) {
 	if strings.Contains(body, "Shared printer issue for admin") {
 		t.Errorf("user search must exclude another user's matching ticket, got: %s", body)
 	}
-	if !strings.Contains(body, "1 open ticket") || strings.Contains(body, "2 open tickets") {
+	if !strings.Contains(body, `id="open-tickets-title">Open · 1</h2>`) {
 		t.Errorf("user scoped result count must describe only the visible ticket, got: %s", body)
 	}
 }
@@ -888,6 +888,28 @@ func TestTicketCreateSuccessFullPage(t *testing.T) {
 	}
 	if view.Ticket.Title != "Login page down" {
 		t.Errorf("title = %q, want Login page down", view.Ticket.Title)
+	}
+}
+
+// TestTicketCreateNormalisesTheTitle is issue #544: creation stores a title
+// the way the detail edit does, line breaks as spaces, edges trimmed and runs
+// of spaces collapsed.
+func TestTicketCreateNormalisesTheTitle(t *testing.T) {
+	h := newHarness(t)
+	form := ticketForm(func(f url.Values) {
+		f.Set("category_id", strconv.FormatInt(h.bugCategory.ID, 10))
+		f.Set("title", "  Padded\ntitle  \n")
+	})
+
+	rec := h.postForm(t, "/tickets", form, false)
+
+	wantRedirect(t, rec, http.StatusSeeOther, "/tickets")
+	view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
+	if err != nil {
+		t.Fatalf("created ticket must be readable: %v", err)
+	}
+	if view.Ticket.Title != "Padded title" {
+		t.Errorf("title = %q, want %q", view.Ticket.Title, "Padded title")
 	}
 }
 

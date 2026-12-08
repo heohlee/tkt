@@ -39,7 +39,7 @@
 {{range .Tickets}}          <tr class="queue-row" data-href="/tickets/{{.ID}}">
             {{template "agent_row_cells" .}}
             <td class="cell-muted queue-updated" data-label="{{t "tickets.agent.created"}}"><time class="card-timestamp" tabindex="0" datetime="{{formatDatetime .CreatedAt}}" aria-label="{{formatTime .CreatedAt}}" data-full-date="{{formatTime .CreatedAt}}" title="{{formatTime .CreatedAt}}">{{relativeTime .CreatedAt $.Now}}</time></td>
-            <td class="cell-actions">{{if .Context.Position}}<form class="agent-claim-form" method="post" action="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-post="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit">{{t "tickets.agent.claim_ticket"}}</button></form>{{end}}</td>
+            <td class="cell-actions">{{if .Context.Position}}<form class="agent-claim-form" method="post" action="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-post="/tickets/{{.ID}}/workflow/steps/{{.Context.Position}}/complete" hx-target="#agent-ticket-list" hx-swap="outerHTML"><button class="btn small" type="submit" aria-label="{{tf "tickets.agent.claim_named" (ticketNumber .Number) .Title}}">{{t "tickets.agent.claim"}}</button></form>{{end}}</td>
           </tr>
 {{else}}          <tr><td colspan="8"><div class="empty queue-empty">{{if .HasActiveQuery}}<p>{{t "tickets.agent.no_match"}}</p><a class="agent-clear-search" href="/tickets" hx-get="/tickets" hx-target="#tickets-screen" hx-swap="outerHTML" hx-push-url="true">{{t "tickets.agent.clear_search"}}</a>{{else}}<p>{{t "tickets.agent.none_available"}}</p>{{end}}</div></td></tr>
 {{end}}        </tbody>
@@ -48,7 +48,8 @@
 {{/* agent_teammates_table is the third queue (issue #543): the open tickets
      of the agent's desks that a teammate holds. It reads like the personal
      queue, with the assignee in place of the claim control; the step line names
-     the step the holder is on, never "your" step. */}}
+     the step the holder is on, never "your" step. A long holder's name ends in
+     an ellipsis, whole in its title (issue #544). */}}
 {{define "agent_teammates_table"}}    <div class="queue-shell">
       <table class="queue agent-table agent-table-teammates">
         <thead>
@@ -58,7 +59,7 @@
 {{range .Tickets}}          <tr class="queue-row" data-href="/tickets/{{.ID}}">
             <td class="num" data-label="{{t "tickets.list.col_id"}}">{{ticketNumber .Number}}</td>
             <td class="cell-title" data-label="{{t "tickets.list.col_ticket"}}">{{if .Changed}}<span class="visually-hidden">{{t "tickets.list.changed"}}</span>{{end}}<a class="queue-title{{if .Changed}} queue-title-changed{{end}}" href="/tickets/{{.ID}}">{{.Title}}</a><span class="queue-requester">{{.RequesterName}}</span>{{if .Context.CurrentTask}}<span class="agent-task">{{tf "tickets.agent.task.step" .Context.CurrentTask}}</span>{{else if and (eq .Context.CurrentStepKind "claim") .Context.DeskName}}<span class="agent-task">{{tf "tickets.agent.task.claim" .Context.DeskName}}</span>{{end}}</td>
-            <td data-label="{{t "tickets.list.col_assignee"}}"><span class="queue-assignee"><span class="queue-mark" aria-hidden="true">{{initials .Context.AssigneeName}}</span>{{.Context.AssigneeName}}</span></td>
+            <td data-label="{{t "tickets.list.col_assignee"}}"><span class="queue-assignee"><span class="queue-mark" aria-hidden="true">{{initials .Context.AssigneeName}}</span><span class="queue-assignee-name" title="{{.Context.AssigneeName}}">{{.Context.AssigneeName}}</span></span></td>
             {{template "agent_row_tail" .}}
             <td class="cell-muted queue-updated" data-label="{{t "tickets.list.col_updated"}}"><time class="card-timestamp" tabindex="0" datetime="{{formatDatetime .UpdatedAt}}" aria-label="{{formatTime .UpdatedAt}}" data-full-date="{{formatTime .UpdatedAt}}" title="{{formatTime .UpdatedAt}}">{{relativeTime .UpdatedAt $.Now}}</time></td>
           </tr>
@@ -66,11 +67,11 @@
 {{end}}        </tbody>
       </table>
     </div>{{template "pagination" .}}{{end}}
-{{/* The count summary lives INSIDE the swapped fragment (issue #410, S6): the
-     claim control swaps only #agent-ticket-list, so a summary outside it would
-     keep showing the counts from before the claim. */}}
-{{define "agent_ticket_list"}}<div id="agent-ticket-list" class="agent-ticket-list">
-  <p class="page-subtitle agent-summary">{{tp "tickets.agent.open_count" .Assigned.Total}} · {{tp "tickets.agent.claimable_count" .Claimable.Total}} · {{tp "tickets.agent.teammates_count" .Teammates.Total}}</p>{{if .ClaimError}}
+{{/* The section headings carry their own counts, so no summary line repeats
+     them (issue #544). They live INSIDE the swapped fragment (issue #410, S6):
+     the claim control swaps only #agent-ticket-list. Each row's Claim reads
+     short on screen and names its ticket to assistive technology. */}}
+{{define "agent_ticket_list"}}<div id="agent-ticket-list" class="agent-ticket-list">{{if .ClaimError}}
   <p class="agent-claim-error" role="alert">{{.ClaimError}}</p>{{end}}
   <section class="agent-queue" aria-labelledby="assigned-tickets-title">
     <h2 id="assigned-tickets-title" class="agent-queue-title">{{t "tickets.agent.assigned"}} <span class="agent-queue-count">· {{.Assigned.Total}}</span></h2>

@@ -72,14 +72,14 @@ Los mismos nombres aparecen en tu lista, en el ticket, en las notificaciones y e
 
 - **Asignados a mí**
 - **Disponibles para tomar**: tickets que esperan en una mesa tuya, cuando el flujo usa
-  **Autoasignación**. Elegí **Tomar ticket** para tomar uno.
+  **Autoasignación**. Elegí **Tomar** en la fila de un ticket para tomarlo.
 - **Asignados a compañeros**: los tickets abiertos de tus mesas que tiene otra persona, con quién
   lo tiene y en qué paso está. Si estás en varias mesas, lista todas.
 - **Resueltos y cerrados**: tus propios tickets terminados. El ticket terminado de un compañero no
   aparece aquí, pero puedes abrirlo desde su enlace.
 
-La cabecera cuenta cada sección: "2 abiertos · 5 disponibles · 1 con compañeros". La búsqueda y el
-orden se aplican a todas las secciones.
+El título de cada sección muestra cuántos tickets tiene. La búsqueda y el orden se aplican a todas
+las secciones.
 
 En Tickets, el equipo puede elegir **Orden predeterminado**: más recientes, prioridad o urgencia.
 Con JavaScript la elección se guarda al cambiarla; sin JavaScript, elegí **Guardar preferencias**. En la cola del equipo, **Ordenar por** cambia el orden para la URL actual
@@ -97,8 +97,10 @@ espera en la lista de disponibles.
 
 - **Estado** avanza por **Empezar**, **Resolver**, **Cancelar ticket** y **Reabrir**, y ofrece
   solo las acciones válidas para ese ticket.
-- **Responder** es público: el solicitante lo lee y recibe una notificación. **Nota interna** es
-  solo para el personal y nunca se muestra al solicitante, tampoco sus adjuntos.
+- **Responder** es público: el solicitante lo lee y recibe una notificación. Marcá **Comentario interno**
+  para escribir una nota interna: la caja de respuesta toma el color de los comentarios internos y
+  su botón dice **Agregar nota interna**. Una nota interna es solo para el personal y nunca se
+  muestra al solicitante, tampoco sus adjuntos.
 - **Archivos adjuntos** siguen la regla del comentario al que pertenecen: un archivo de una nota
   interna es solo para el personal y cualquier otro archivo lo ve quien pueda ver el ticket.
 - **Propiedades** cambia la prioridad y permite reasignar cuando hay permiso. Elegir a otra
@@ -133,7 +135,7 @@ Un agente de otra mesa no puede ver el ticket. Salir de una mesa, o ser desactiv
 acceso en el momento.
 
 En un ticket que todavía espera que su mesa lo tome, cualquier miembro de la mesa puede responder
-antes de tomarlo; **Tomar ticket** sigue disponible.
+antes de tomarlo; **Tomar** sigue disponible.
 
 ### Poner en espera, resolver y cerrar
 

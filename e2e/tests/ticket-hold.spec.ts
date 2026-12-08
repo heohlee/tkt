@@ -38,6 +38,7 @@ import {
   assertNoHorizontalOverflow,
   assertNothingClipped,
   collectObservability,
+  expectClearOfChrome,
   measureContrast,
 } from "./helpers/layout.js";
 import { createTicketViaUi } from "./helpers/navigation.js";
@@ -417,6 +418,18 @@ test.describe("Ticket on hold", () => {
     await expect(page).toHaveURL(new RegExp(`${detailPath}#reply$`));
     await expect(page.locator("#reply")).toBeVisible();
     await expect(page.locator("#reply").getByLabel(/comment body/i)).toBeVisible();
+    // Issue #544: the reply block lands whole below the sticky top bar and
+    // above the phone's tab bar, on a phone and on a wide screen.
+    for (const width of [390, 1440]) {
+      // A fresh document per width: the same URL would only scroll, and the
+      // phone drawer would still be sliding off canvas from the wide layout.
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      await page.goto(base() + `${detailPath}#reply`);
+      await expect(page.locator("#reply")).toBeVisible();
+      await expectClearOfChrome(page.locator("#reply"), `#reply @ ${width}px`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     await page.goto(base() + detailPath);
     await expect(page.locator("#ticket-detail")).toBeVisible();

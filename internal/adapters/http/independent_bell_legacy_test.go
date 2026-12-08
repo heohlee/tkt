@@ -221,7 +221,7 @@ func TestIndependentBellLegacyPublic(t *testing.T) {
 		`<div id="ticket-detail"`,
 		`<span class="num">TKT-1</span>`,
 		`<h1 class="visually-hidden">Printer on the third floor</h1>`,
-		`value="Printer on the third floor" required`,
+		`class="title-input">Printer on the third floor</textarea>`,
 	)
 
 	// The six observations are the frozen record of this slice's legacy surface.

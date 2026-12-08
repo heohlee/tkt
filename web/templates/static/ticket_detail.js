@@ -146,6 +146,85 @@
     return titleState;
   };
 
+  // The title is a <textarea> so a long title wraps instead of clipping (issue
+  // #544), but it keeps the one-line contract of the input it replaced: Enter
+  // saves the form the way an input's implicit submission did, and a newline,
+  // typed or pasted, becomes a space before any listener reads the value. A
+  // browser without field-sizing grows the field to its content here.
+  const isTitleField = (target) =>
+    target instanceof HTMLTextAreaElement && target.id === "ticket-title";
+
+  const fitTitle = (field) => {
+    if (!field || (window.CSS && CSS.supports("field-sizing", "content"))) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight}px`;
+  };
+
+  // normalizeTitle mirrors the server's normalizeTitle (issue #544): line
+  // breaks become spaces, runs of spaces one, and the edges are trimmed. It runs
+  // before every save, ahead of constraint validation, so a title of blanks is
+  // an empty required field and the browser refuses it at the field.
+  const normalizeTitle = (field) => {
+    field.value = field.value
+      .replace(/\r\n?|\n/g, " ")
+      .replace(/ {2,}/g, " ")
+      .trim();
+  };
+
+  // Enter saves; Escape restores the last saved title and hides Save, keeping
+  // the focus in the field.
+  document.addEventListener("keydown", (event) => {
+    if (!isTitleField(event.target) || event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      normalizeTitle(event.target);
+      event.target.form.requestSubmit();
+      return;
+    }
+    if (event.key !== "Escape") return;
+    const state = titleGuard();
+    if (!state || state.input.value === state.initial) return;
+    event.preventDefault();
+    state.input.value = state.initial;
+    if (state.saveButton) state.saveButton.hidden = true;
+    fitTitle(state.input);
+  });
+
+  // The pencil after the title (issue #544) only says the title is editable:
+  // it focuses the field with the caret at the end, ready to type.
+  document.addEventListener("click", (event) => {
+    const pencil = event.target instanceof Element && event.target.closest("[data-title-edit]");
+    const field = pencil && pencil.form && pencil.form.querySelector("#ticket-title");
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  });
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      const save =
+        event.target instanceof Element && event.target.closest(".title-edit .title-save");
+      if (save) normalizeTitle(save.form.querySelector("#ticket-title"));
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "input",
+    (event) => {
+      const field = event.target;
+      if (!isTitleField(field)) return;
+      if (/[\r\n]/.test(field.value)) {
+        const caret = field.selectionStart;
+        field.value = field.value.replace(/\r\n?|\n/g, " ");
+        field.setSelectionRange(caret, caret);
+      }
+      fitTitle(field);
+    },
+    true,
+  );
+
   const titleDirty = () => {
     const state = titleGuard();
     return state ? state.input.value !== state.initial : false;
@@ -486,6 +565,7 @@
     // Validate BEFORE arming the replay listener: requestSubmit() runs
     // constraint validation, so an invalid title would issue no request and
     // leave the one-shot listener armed for a later, unrelated save.
+    normalizeTitle(state.input);
     if (!state.form.checkValidity()) {
       closeTitleDialog(false);
       state.input.focus();
@@ -1137,9 +1217,14 @@
     if (toggle) placeMentions(popover, toggle.getBoundingClientRect());
   });
 
+  document.addEventListener("htmx:afterSettle", () =>
+    fitTitle(document.getElementById("ticket-title")),
+  );
+
   const initialize = () => {
     syncAfterSwap();
     foldProperties();
+    fitTitle(document.getElementById("ticket-title"));
   };
   foldProperties();
   narrow.addEventListener("change", foldProperties);

@@ -133,16 +133,18 @@ test.describe("Agent claim — winner and stale journey", () => {
       expectedStatus: 200,
       hxTarget: "#agent-ticket-list",
     };
-    const claimBtn = (row: typeof rowA) => row.getByRole("button", { name: "Claim ticket" });
+    // Issue #544: the row's control reads "Claim" and names its ticket.
+    const claimBtn = (row: typeof rowA) =>
+      row.getByRole("button", { name: new RegExp(`^Claim TKT-\\d+: ${ticketTitle}$`) });
+    await expect(claimBtn(rowA)).toHaveText("Claim");
     await assertHtmxSwap(page, () => claimBtn(rowA).click(), claimOpts);
     await expect(queueHeading(page, "Assigned to me · 1")).toBeVisible();
     await expect(queueHeading(page, "Available to claim · 0")).toBeVisible();
     const winnerRow = assignedRow(page, ticketTitle);
     await expect(winnerRow).toHaveCount(1);
     await expect(winnerRow.locator(".badge")).toBeVisible();
-    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveText(
-      "1 open · 0 available · 0 with teammates",
-    );
+    // The section headings carry the counts; no summary line repeats them.
+    await expect(page.locator("#tickets-screen .page-subtitle")).toHaveCount(0);
     await expect(page.locator(".agent-claim-error")).toHaveCount(0);
     await expect(page).toHaveURL(/\/tickets$/);
 

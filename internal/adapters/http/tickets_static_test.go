@@ -83,7 +83,7 @@ func TestTicketsStaticAssetAndAgentGating(t *testing.T) {
 	if !strings.Contains(body, claimForm) {
 		t.Error("claimable ticket omits the workflow completion form")
 	}
-	if strings.Index(body, `<a class="queue-title"`) > strings.Index(body, "Claim ticket") {
+	if strings.Index(body, `<a class="queue-title"`) > strings.Index(body, ">Claim</button>") {
 		t.Error("the row title must precede the Claim control in DOM order")
 	}
 }

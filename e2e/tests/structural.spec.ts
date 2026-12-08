@@ -11,13 +11,20 @@
  * Uses the shared layout helper — no copy-pasted viewport assertions.
  *
  * Seeded profile covers all canonical screens (anonymous + authenticated) at both viewports.
+ * The screens a person's name reaches (the agent's My work, the staff queue and ticket detail)
+ * are also measured at 768, 1024 and 1440px with a 50-character name (issue #544), that name
+ * also being a desk teammate (issue #543) with a populated Assigned to teammates section.
  * Empty profile covers ONLY /login, /setup, and / (onboarding redirects and bootstrap).
  * Add a new route by adding one entry to the data table — not by copying a block.
  */
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { startServer, stopServer } from "../server-lifecycle.js";
-import { assertCanonicalScreen, collectObservability } from "./helpers/layout.js";
+import {
+  assertCanonicalScreen,
+  assertNoHorizontalOverflow,
+  collectObservability,
+} from "./helpers/layout.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
 import {
   base,
@@ -33,6 +40,13 @@ import {
   resolveWorkflowHref,
 } from "./helpers/navigation.js";
 import { deskFixture, fixtureTicketId, loginAsDeskAgent, seedDeskFixture } from "./helpers/desk.js";
+import {
+  joinLongNameToDeskFixture,
+  longAgentName,
+  prepareLongNameFixture,
+  type LongNameFixture,
+  type LongNameTeammates,
+} from "./helpers/long-name.js";
 
 const viewports = [
   { width: 390, height: 844, label: "390px" },
@@ -617,6 +631,346 @@ test.describe("Structural — requester list (issue #411)", () => {
       }
     } finally {
       await stopServer();
+    }
+  });
+});
+
+test.describe("Structural — a 50-character name at every width (issue #544)", () => {
+  /**
+   * The agent's My work turned into cards only on phones, so between 641 and 999px its fixed
+   * columns squeezed the Ticket column to nothing; and a 50-character assignee pushed the
+   * Properties picker 100px past the page. These screens are measured at the five widths the
+   * issue names, in both themes, with that name assigned, requesting and commenting: no
+   * horizontal page scroll, nothing clipped (the assignee picker's ellipsis is the one
+   * declared affordance), and the shell at each width. The long name is also a desk teammate
+   * (issue #543, the opt-in desk fixture): its My work carries a populated Assigned to teammates
+   * section, it views Bruno's ticket in the teammate tier, and Eva lists it as a holder.
+   */
+  const widths = [390, 768, 1024, 1280, 1440] as const;
+  let fx: LongNameFixture;
+  let mates: LongNameTeammates;
+
+  test.beforeAll(async ({ browser }) => {
+    test.setTimeout(120_000);
+    await startServer({ seed: true });
+    const page = await browser.newPage();
+    try {
+      fx = await prepareLongNameFixture(page, seededCredentials);
+      mates = await joinLongNameToDeskFixture(page, seededCredentials, fx);
+    } finally {
+      await page.close();
+    }
+  });
+  test.afterAll(async () => {
+    await stopServer();
+  });
+
+  async function sweep(
+    page: Page,
+    role: string,
+    screens: { label: string; path: string; ready: (page: Page) => Locator }[],
+  ) {
+    const obs = collectObservability(page);
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      for (const width of widths) {
+        // Each pass loads the page AT its viewport: the phone drawer slides off canvas
+        // with a transition, so a resized page would be measured mid-animation.
+        await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+        for (const screen of screens) {
+          await page.goto(base() + screen.path);
+          await expect(screen.ready(page).first()).toBeVisible();
+          await assertCanonicalScreen(page, {
+            viewport: width,
+            label: `${screen.label} (${theme}) @ ${width}px`,
+            url: page.url(),
+            role,
+            consoleErrors: obs.consoleErrors,
+            pageErrors: obs.pageErrors,
+            failedRequests: obs.failedRequests,
+            failedResponses: obs.failedResponses,
+          });
+        }
+      }
+    }
+  }
+
+  test("the agent's My work and ticket", async ({ page }) => {
+    await loginAs(page, fx.agent.email, fx.agent.password);
+    await sweep(page, "agent", [
+      {
+        label: "My work",
+        path: "/tickets",
+        ready: (p) => p.getByRole("heading", { name: "Assigned to teammates · 1", exact: true }),
+      },
+      {
+        label: "assigned ticket",
+        path: `/tickets/${fx.assignedId}`,
+        ready: (p) => p.locator("#ticket-detail"),
+      },
+      {
+        label: "a teammate's ticket",
+        path: `/tickets/${mates.teammateTicketId}`,
+        ready: (p) => p.locator(".detail-actions").getByRole("button", { name: "Reassign to me" }),
+      },
+    ]);
+  });
+
+  test("My work's sections are cards below 1100px, teammates below 1200px, and tables from there", async ({
+    page,
+  }) => {
+    // Issue #544 turned My work into cards below 1100px; issue #543 added Assigned to
+    // teammates, whose Assignee column the card must carry too. The long name sees all three
+    // sections populated: two tickets assigned, two to claim, Bruno's with a teammate.
+    // 1100px is the first table width, where the sections take their tight columns; the
+    // teammates table, one column wider, starts at 1200px with a Ticket column of 260px.
+    await loginAs(page, fx.agent.email, fx.agent.password);
+    for (const width of [...widths, 1100, 1199, 1200]) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      await expect(page.locator("#agent-ticket-list h2.agent-queue-title")).toHaveText([
+        "Assigned to me · 2",
+        "Available to claim · 2",
+        "Assigned to teammates · 1",
+      ]);
+      await assertNoHorizontalOverflow(page, width);
+      for (const [table, firstTable] of [
+        ["table.agent-table:not(.agent-table-claimable):not(.agent-table-teammates)", 1100],
+        ["table.agent-table-claimable", 1100],
+        ["table.agent-table-teammates", 1200],
+      ] as const) {
+        const cards = width < firstTable;
+        const fit = await page
+          .locator(table)
+          .first()
+          .evaluate((el) => {
+            const shell = el.closest(".queue-shell") as HTMLElement;
+            const row = el.querySelector("tbody tr.queue-row") as HTMLElement;
+            const rowBox = row.getBoundingClientRect();
+            const cells = [...row.querySelectorAll("td")].map((td) => {
+              const box = td.getBoundingClientRect();
+              return {
+                label: td.dataset.label ?? "",
+                left: box.left,
+                right: box.right,
+                width: box.width,
+                // Content wider than its cell spills into the next column (the Desk cell's
+                // ellipsis is a declared affordance, not a spill).
+                spills:
+                  getComputedStyle(td).textOverflow !== "ellipsis" &&
+                  td.scrollWidth > td.clientWidth + 1,
+              };
+            });
+            return {
+              display: getComputedStyle(el).display,
+              frame: shell.clientWidth,
+              content: shell.scrollWidth,
+              row: { left: rowBox.left, right: rowBox.right },
+              cells,
+            };
+          });
+        const where = `${table} @ ${width}px at ${page.url()}`;
+        expect(fit.display, `cards below ${firstTable}px, a table from there: ${where}`).toBe(
+          cards ? "block" : "table",
+        );
+        expect(fit.content, `the section fits its frame: ${where}`).toBeLessThanOrEqual(fit.frame);
+        for (const cell of fit.cells) {
+          if (!cell.label) continue; // the claim control has no label
+          expect(cell.width, `${cell.label} is not squeezed: ${where}`).toBeGreaterThanOrEqual(
+            cards ? 120 : 40,
+          );
+          expect(cell.right, `${cell.label} ends inside its row: ${where}`).toBeLessThanOrEqual(
+            fit.row.right + 0.5,
+          );
+          expect(cell.spills, `${cell.label} fits its cell: ${where}`).toBe(false);
+        }
+        if (!cards) {
+          const ticket = fit.cells.find((c) => c.label === "Ticket");
+          expect(
+            ticket?.width ?? 0,
+            `the Ticket column is readable: ${where}`,
+          ).toBeGreaterThanOrEqual(width === firstTable && firstTable === 1200 ? 260 : 100);
+        }
+      }
+      // The teammates card carries every fact of its row, Step and Assignee included.
+      const row = page
+        .locator("table.agent-table-teammates tr.queue-row")
+        .filter({ has: page.getByRole("link", { name: "Production server down", exact: true }) });
+      await expect(row, `@ ${width}px at ${page.url()}`).toHaveCount(1);
+      await expect(row.locator("td[data-label]")).toHaveCount(8);
+      for (const label of ["ID", "Assignee", "Desk", "Priority", "State", "SLA", "Updated"]) {
+        await expect(
+          row.locator(`td[data-label="${label}"]`),
+          `${label} @ ${width}px`,
+        ).toBeVisible();
+      }
+      await expect(row.locator(".queue-requester")).toBeVisible();
+      await expect(row.locator(".agent-task")).toHaveText("Step: Handle the ticket");
+      await expect(row.locator(".queue-assignee")).toHaveText("BDBruno Desk");
+    }
+  });
+
+  test("a teammate's long name ends in an ellipsis in Assigned to teammates", async ({ page }) => {
+    // Eva, the long name's desk-mate, lists the ticket the long name claimed: the holder's
+    // name ends in an ellipsis inside its column or card at every width, whole in its title.
+    await page.context().clearCookies();
+    await loginAsDeskAgent(page, "eva");
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      const row = page
+        .locator("table.agent-table-teammates tr.queue-row")
+        .filter({ has: page.getByRole("link", { name: mates.claimedTitle, exact: true }) });
+      await expect(row, `@ ${width}px at ${page.url()}`).toHaveCount(1);
+      const name = row.locator(".queue-assignee-name");
+      await expect(name).toHaveText(longAgentName);
+      await expect(name).toHaveAttribute("title", longAgentName);
+      const fit = await name.evaluate((el) => {
+        const cell = el.closest("td") as HTMLElement;
+        const box = el.getBoundingClientRect();
+        return {
+          ellipsis: getComputedStyle(el).textOverflow,
+          cut: el.scrollWidth > el.clientWidth,
+          right: box.right,
+          cellRight: cell.getBoundingClientRect().right,
+        };
+      });
+      expect(fit.ellipsis, `the name ends in an ellipsis @ ${width}px`).toBe("ellipsis");
+      if (width <= 640 || width >= 1100) {
+        expect(fit.cut, `a 50-character name is cut @ ${width}px`).toBe(true);
+      }
+      expect(fit.right, `the name stays inside its cell @ ${width}px`).toBeLessThanOrEqual(
+        fit.cellRight + 0.5,
+      );
+      await assertNoHorizontalOverflow(page, width);
+    }
+  });
+
+  test("the staff queue's long assignee ends in an ellipsis in its cell and card", async ({
+    page,
+  }) => {
+    // The staff queue's Assignee cell cut the 50-character name mid-letter at 1100px and up
+    // (issue #544): like Assigned to teammates, the name ends in an ellipsis, whole in its title.
+    await loginAsSeeded(page);
+    for (const width of [...widths, 1100]) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      const row = page
+        .locator("#queue-results tr.queue-row")
+        .filter({ has: page.getByRole("link", { name: fx.assignedTitle, exact: true }) });
+      await expect(row, `@ ${width}px at ${page.url()}`).toHaveCount(1);
+      const name = row.locator(".queue-assignee-name");
+      await expect(name).toHaveText(longAgentName);
+      await expect(name).toHaveAttribute("title", longAgentName);
+      const fit = await name.evaluate((el) => {
+        const holder = el.closest(".queue-assignee") as HTMLElement;
+        const cell = el.closest("td") as HTMLElement;
+        return {
+          ellipsis: getComputedStyle(el).textOverflow,
+          // The holder clips nothing itself: the name shrinks and ends in its ellipsis.
+          clipped: holder.scrollWidth > holder.clientWidth + 1,
+          right: el.getBoundingClientRect().right,
+          cellRight: cell.getBoundingClientRect().right,
+        };
+      });
+      expect(fit.ellipsis, `the name ends in an ellipsis @ ${width}px`).toBe("ellipsis");
+      expect(fit.clipped, `the cell clips no letter @ ${width}px`).toBe(false);
+      expect(fit.right, `the name stays inside its cell @ ${width}px`).toBeLessThanOrEqual(
+        fit.cellRight + 0.5,
+      );
+      await assertNoHorizontalOverflow(page, width);
+    }
+  });
+
+  test("a teammate's header at 390px is Reassign to me and Follow side by side", async ({
+    page,
+  }) => {
+    // Issue #544's two-column header grid covers issue #543's teammate tier: two equal
+    // 44px buttons on one row, in DOM order, inside the viewport.
+    await loginAs(page, fx.agent.email, fx.agent.password);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base() + `/tickets/${mates.teammateTicketId}`);
+    const actions = page.locator("#ticket-detail .detail-actions");
+    await expect(actions.getByRole("button")).toHaveText(["Reassign to me", "Follow"]);
+    const boxes = await actions.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((b) => {
+        const r = b.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, width: r.width, height: r.height };
+      }),
+    );
+    const [reassign, follow] = boxes;
+    expect(Math.abs(reassign.top - follow.top), "side by side on one row").toBeLessThanOrEqual(1);
+    expect(follow.left, "Follow after Reassign to me").toBeGreaterThan(reassign.right);
+    expect(Math.abs(reassign.width - follow.width), "equal widths").toBeLessThanOrEqual(1);
+    for (const box of boxes) {
+      expect(box.height, "44px tall").toBeGreaterThanOrEqual(44);
+      expect(box.height, "44px tall").toBeLessThanOrEqual(45);
+      expect(box.right, "inside the viewport").toBeLessThanOrEqual(390);
+    }
+    await assertNoHorizontalOverflow(page, 390);
+  });
+
+  test("the staff queue and the details the name reaches", async ({ page }) => {
+    await loginAsSeeded(page);
+    await sweep(page, "root", [
+      {
+        label: "staff queue",
+        path: "/tickets",
+        ready: (p) => p.getByRole("link", { name: fx.assignedTitle, exact: true }),
+      },
+      {
+        label: "assigned to the long name",
+        path: `/tickets/${fx.assignedId}`,
+        ready: (p) => p.locator("#ticket-detail"),
+      },
+      {
+        label: "opened by the long name",
+        path: `/tickets/${fx.requestedId}`,
+        ready: (p) =>
+          p.locator("#ticket-detail .detail-meta-requester").filter({ hasText: longAgentName }),
+      },
+    ]);
+  });
+
+  test("the assignee picker cuts the name inside Properties and the list shows all of it", async ({
+    page,
+  }) => {
+    await loginAsSeeded(page);
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + `/tickets/${fx.assignedId}`);
+      const properties = page.locator("#detail-properties");
+      if (!(await properties.evaluate((el) => (el as HTMLDetailsElement).open))) {
+        await properties.locator("summary").click();
+      }
+      const button = page.locator("#assign-user");
+      await expect(button, `@ ${width}px`).toHaveAttribute("title", longAgentName);
+      const fit = await button.evaluate((el) => {
+        const name = el.querySelector(".listbox-current") as HTMLElement;
+        const panel = el.closest(".detail-properties") as HTMLElement;
+        return {
+          ellipsis: getComputedStyle(name).textOverflow,
+          cut: name.scrollWidth > name.clientWidth,
+          right: el.getBoundingClientRect().right,
+          panelRight: panel.getBoundingClientRect().right,
+        };
+      });
+      expect(fit.ellipsis, `the name ends in an ellipsis @ ${width}px`).toBe("ellipsis");
+      expect(fit.cut, `a 50-character name is cut @ ${width}px`).toBe(true);
+      expect(fit.right, `the picker stays inside Properties @ ${width}px`).toBeLessThanOrEqual(
+        fit.panelRight,
+      );
+      await button.click();
+      const option = page
+        .locator("#assign-user-options .listbox-option-label")
+        .filter({ hasText: longAgentName });
+      await expect(option).toHaveText(longAgentName);
+      const whole = await option.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis",
+      );
+      expect(whole, `the open list shows the whole name @ ${width}px`).toBe(true);
+      await page.keyboard.press("Escape");
     }
   });
 });

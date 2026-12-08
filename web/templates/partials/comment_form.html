@@ -12,6 +12,11 @@
   The mention picker sits beside the saved replies for the same actor, under
   the same rule: one more button and one more popover, no field, no reordering
   of what was already here.
+
+  Checking Internal (issue #544) tints the card and its field with the
+  instance's internal-comment colour and swaps the button's label to "Add
+  internal note". Both are the stylesheet reading the checkbox, so the switch
+  needs no script and the post is the same form either way.
 */}}
 {{define "comment_form"}}
 <form class="card comment-form" method="post" action="/tickets/{{.View.Ticket.ID}}/comments" enctype="multipart/form-data">
@@ -31,7 +36,7 @@
 {{end}}{{if .CanCommentInternal}}    <div class="checkbox-field comment-internal">
       <label for="comment-internal"><input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true"> {{t "tickets.comment.internal"}}</label>{{/* #308: the visibility control is preserved under the same id handle as the draft, so a swap keeps text and intent together. Guarded by CanCommentInternal: the preserve handle only exists when the server renders the control. */}}
     </div>
-{{end}}    <button class="btn primary comment-submit" type="submit">{{t "tickets.comment.submit"}}</button>
+{{end}}    <button class="btn primary comment-submit" type="submit">{{if .CanCommentInternal}}<span class="comment-submit-public">{{t "tickets.comment.submit"}}</span><span class="comment-submit-internal">{{t "tickets.comment.submit_internal"}}</span>{{else}}{{t "tickets.comment.submit"}}{{end}}</button>
   </div>
 {{if .Mentions}}  <p class="help comment-mentions-hint">{{t "tickets.mentions.hint"}}</p>
 {{end}}  <p class="help comment-attachment-hint">{{t "tickets.attachments.hint"}}</p>

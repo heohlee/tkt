@@ -198,13 +198,13 @@
 .tickets-screen .queue-chips-clear:hover{color:var(--ink)}
 .tickets-screen .queue-shell{overflow:hidden}
 .tickets-screen .queue{table-layout:fixed}
-.tickets-screen .queue th:nth-child(1),.tickets-screen .queue td:nth-child(1){width:84px}
-.tickets-screen .queue th:nth-child(3),.tickets-screen .queue td:nth-child(3){width:140px}
-.tickets-screen .queue th:nth-child(4),.tickets-screen .queue td:nth-child(4){width:170px}
-.tickets-screen .queue th:nth-child(5),.tickets-screen .queue td:nth-child(5){width:96px}
-.tickets-screen .queue th:nth-child(6),.tickets-screen .queue td:nth-child(6){width:150px}
-.tickets-screen .queue th:last-child,.tickets-screen .queue td:last-child{width:110px}
-.tickets-screen .queue-with-sla th:nth-child(7),.tickets-screen .queue-with-sla td:nth-child(7){width:120px}
+.tickets-screen .queue th:nth-child(1),.tickets-screen .queue td:nth-child(1){width:74px}
+.tickets-screen .queue th:nth-child(3),.tickets-screen .queue td:nth-child(3){width:92px}
+.tickets-screen .queue th:nth-child(4),.tickets-screen .queue td:nth-child(4){width:132px}
+.tickets-screen .queue th:nth-child(5),.tickets-screen .queue td:nth-child(5){width:80px}
+.tickets-screen .queue th:nth-child(6),.tickets-screen .queue td:nth-child(6){width:108px}
+.tickets-screen .queue th:last-child,.tickets-screen .queue td:last-child{width:90px}
+.tickets-screen .queue-with-sla th:nth-child(7),.tickets-screen .queue-with-sla td:nth-child(7){width:88px}
 .tickets-screen .queue-row{cursor:pointer}
 .tickets-screen .queue-row:focus-within td{background:var(--hover)}
 .tickets-screen .queue .num{color:var(--muted)}
@@ -215,6 +215,7 @@
 .tickets-screen .queue-requester{display:block;margin-top:2px;color:var(--muted);font-size:12px;font-weight:400}
 .tickets-screen .queue-category{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tickets-screen .queue-assignee{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;color:var(--ink);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tickets-screen .queue-assignee-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tickets-screen .queue-mark{display:inline-flex;align-items:center;justify-content:center;flex:0 0 24px;width:24px;height:24px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:10px;font-weight:600}
 .tickets-screen .queue-unassigned{color:var(--muted)}
 .tickets-screen .queue-updated{white-space:nowrap}
@@ -302,6 +303,24 @@
   .tickets-screen .queue-filters-controls select{min-width:0;width:100%}
   .tickets-screen .queue-sort{margin-left:0;flex:1 1 100%}
   .tickets-screen .queue-sort select{flex:1}
+  .tickets-screen .pagination{align-items:flex-start;gap:10px;flex-direction:column}
+  .ticket-create-detail .selected-catalog-path{max-width:60%}
+}
+@media(max-width:999px){
+  .tickets-header .page-header{flex-wrap:wrap}
+  .tickets-header .page-header > div:first-child{flex:1 1 100%}
+  .tickets-header .page-actions{width:100%;flex-wrap:wrap}
+  .tickets-header .ticket-search{flex:1 1 220px;min-width:0}
+  .tickets-header .ticket-search input[type=search]{width:100%;min-width:0}
+}
+/* Every ticket queue table stacks into cards below 1100px (issue #544): below
+   that width the fixed columns, the SLA one included, left the Ticket column
+   too narrow to read or pushed the table past its frame. Each row becomes a
+   12px card and each cell a label and value grid; a value hugs its content,
+   and the on-hold chip sits beside the state badge on the State row. My work's
+   Assigned to teammates, one column wider, repeats these cards up to 1199px in
+   styles.html so its Ticket column starts at 260px. */
+@media(max-width:1099px){
   .tickets-screen .queue-shell{overflow:visible;background:transparent;padding:0}
   .tickets-screen .queue,.tickets-screen .queue tbody,.tickets-screen .queue tr,.tickets-screen .queue td{display:block;width:100%}
   .tickets-screen .queue td:nth-child(n),.tickets-screen .queue td:last-child{width:auto}
@@ -310,6 +329,8 @@
   .tickets-screen .queue tr{margin-bottom:10px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 14px}
   .tickets-screen .queue td{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;min-height:0;height:auto;padding:6px 0;border:0;overflow-wrap:anywhere}
   .tickets-screen .queue td::before{content:attr(data-label);color:var(--muted);font-size:12px;font-weight:500}
+  .tickets-screen .queue td > .badge,.tickets-screen .queue td > .chip,.tickets-screen .queue td > .sla-state{justify-self:start}
+  .tickets-screen .queue td:has(> .badge + .chip){grid-template-columns:78px auto minmax(0,1fr)}
   .tickets-screen .queue td.num{color:var(--muted);font-size:12px}
   .tickets-screen .queue td.cell-title{display:block;padding:4px 0 8px}
   .tickets-screen .queue td.cell-title::before{content:none}
@@ -319,8 +340,16 @@
   .tickets-screen .queue-row:focus-within,.tickets-screen .queue-row:hover{border-color:var(--line-strong)}
   .tickets-screen .queue-row:hover td{background:transparent}
   .tickets-screen .empty{padding:20px 0}
-  .tickets-screen .pagination{align-items:flex-start;gap:10px;flex-direction:column}
-  .ticket-create-detail .selected-catalog-path{max-width:60%}
+}
+/* From 1100px the staff queue is a table on one set of tight columns at every
+   width (issue #544), so it fits its frame with the SLA column on and the
+   flexible Ticket column only grows as the window grows. */
+@media(min-width:1100px){
+  .tickets-screen .queue-shell{overflow-x:auto}
+  .tickets-screen .queue .card-timestamp::after{left:auto;right:0}
+  .tickets-screen .queue th,.tickets-screen .queue td{padding-left:8px;padding-right:8px}
+  .tickets-screen .queue th:first-child,.tickets-screen .queue td:first-child{padding-left:14px}
+  .tickets-screen .queue th:last-child,.tickets-screen .queue td:last-child{padding-right:14px}
 }
 
 @media(max-width:640px){
@@ -333,7 +362,6 @@
 .tickets-screen .card-timestamp{position:relative;z-index:5;cursor:help}
 .tickets-screen .card-timestamp::after{content:attr(data-full-date);position:absolute;left:0;bottom:calc(100% + 6px);z-index:30;padding:4px 8px;border-radius:8px;background:var(--ink-strong);color:var(--surface);font-size:12px;line-height:1.4;white-space:nowrap;box-shadow:var(--elevation-raised);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s ease}
 .tickets-screen .card-timestamp:hover::after,.tickets-screen .card-timestamp:focus::after,.tickets-screen .card-timestamp:focus-visible::after{opacity:1;visibility:visible}
-@media (min-width:641px){.tickets-screen .queue td:last-child .card-timestamp::after{left:auto;right:0}}
 
 /* Structured Categories workspace (#482): reuse the existing tree, drawer and
    workflow controls without changing Users, SLA or the shared page panels. */

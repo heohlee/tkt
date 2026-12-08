@@ -25,6 +25,7 @@ import {
 import {
   assertCanonicalScreen,
   collectObservability,
+  expectClearOfChrome,
   expectHairlineBorder,
 } from "./helpers/layout.js";
 import { assertHtmxSwap } from "./helpers/htmx.js";
@@ -50,6 +51,7 @@ import {
   pickerOption,
   ticketId,
   transitionAction,
+  transitionTo,
 } from "./helpers/ticket.js";
 
 /** The staff-only SLA panel of the ticket detail page. */
@@ -542,11 +544,44 @@ test.describe("Ticket detail", () => {
     // an administrator configures the organization.
     await expect(page).toHaveTitle(`${number} · ${title} · Help desk`);
 
-    // The editable title never clips silently: it carries an ellipsis
-    // affordance and the whole value in its title attribute.
+    // The editable title never clips silently: since issue #544 it is a
+    // textarea that wraps a long title, and it keeps the whole value in its
+    // title attribute.
     const input = page.locator("#ticket-title");
-    await expect(input).toHaveCSS("text-overflow", "ellipsis");
+    await expect(input).toHaveJSProperty("tagName", "TEXTAREA");
+    await expect(input).toHaveValue(title);
     await expect(input).toHaveAttribute("title", title);
+    const fits = await input.evaluate(
+      (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+    );
+    expect(fits, "the whole title shows inside its field").toBe(true);
+    // The wrapped title keeps its pencil at the top right of the title block.
+    const titleBox = await input.boundingBox();
+    const pencilBox = await page.getByRole("button", { name: "Edit title" }).boundingBox();
+    if (!titleBox || !pencilBox) throw new Error(`no title or pencil box at ${page.url()}`);
+    expect(titleBox.height, "the long title wraps").toBeGreaterThan(40);
+    expect(
+      pencilBox.x - (titleBox.x + titleBox.width),
+      "the pencil follows the title",
+    ).toBeLessThanOrEqual(12);
+    expect(
+      pencilBox.x - (titleBox.x + titleBox.width),
+      "the pencil follows the title",
+    ).toBeGreaterThanOrEqual(0);
+    expect(pencilBox.y, "the pencil sits on the title's first line").toBeLessThan(titleBox.y + 20);
+
+    // Issue #544: the first keystroke reveals Save in a place kept for it, so
+    // the field keeps its width and nothing below the title moves.
+    const below = page.locator("#ticket-detail .detail-meta");
+    const field = await input.boundingBox();
+    const meta = await below.boundingBox();
+    await input.press("End");
+    await input.pressSequentially("x");
+    await expect(page.locator("#ticket-detail .title-save")).toBeVisible();
+    expect(await input.boundingBox(), "the title field keeps its box").toEqual(field);
+    expect(await below.boundingBox(), "the line under the title stays put").toEqual(meta);
+    await input.press("Escape");
+    await expect(input).toHaveValue(title);
 
     // S3: the description keeps the breaks the author typed.
     const rendered = page.locator("#ticket-detail .ticket-description");
@@ -567,6 +602,108 @@ test.describe("Ticket detail", () => {
       metrics.height,
       `three authored lines must occupy at least three line boxes, got ${metrics.height}px at ${metrics.lineHeight}px each`,
     ).toBeGreaterThanOrEqual(metrics.lineHeight * 2.5);
+  });
+
+  test("a short title keeps its pencil and state pill beside it, and Save takes no room on its row", async ({
+    page,
+    browser,
+  }) => {
+    // Issue #544: the hidden Save once kept its width inline, leaving a gap of about 60px
+    // between a short title and its state pill. Save now sits at the end of the line above
+    // the title, so the pill follows the title at every width and the first keystroke
+    // moves neither the title's row, the pill's nor the line under them. The pencil that
+    // says the title is editable sits between them: title, pencil, pill, each 0-12px
+    // after the previous one, and it focuses the field with the caret at the end.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+    const title = "Battery swollen " + Date.now().toString(36).slice(-4);
+    const id = await createTicketViaUi(page, {
+      title,
+      description: "short title probe",
+      category: "General",
+      priority: "high",
+    });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + `/tickets/${id}`);
+      const field = page.locator("#ticket-title");
+      const pencil = page.getByRole("button", { name: "Edit title", exact: true });
+      const pill = page.locator("#ticket-detail .detail-state");
+      const save = page.locator("#ticket-detail .title-save");
+      await expect(field).toHaveValue(title);
+      await expect(save).toBeHidden();
+      const fieldBox = await field.boundingBox();
+      const pencilBox = await pencil.boundingBox();
+      const pillBox = await pill.boundingBox();
+      if (!fieldBox || !pencilBox || !pillBox) {
+        throw new Error(`no title, pencil or pill box @ ${width}px`);
+      }
+      const hit = width <= 640 ? 44 : 24;
+      expect(pencilBox.width, `the pencil's hit area @ ${width}px`).toBeGreaterThanOrEqual(hit);
+      expect(pencilBox.height, `the pencil's hit area @ ${width}px`).toBeGreaterThanOrEqual(hit);
+      for (const [name, gap] of [
+        ["the pencil follows the title", pencilBox.x - (fieldBox.x + fieldBox.width)],
+        ["the pill follows the pencil", pillBox.x - (pencilBox.x + pencilBox.width)],
+      ] as const) {
+        expect(gap, `${name} @ ${width}px`).toBeGreaterThanOrEqual(0);
+        expect(gap, `${name} @ ${width}px`).toBeLessThanOrEqual(12);
+      }
+      for (const [name, box] of [
+        ["pencil", pencilBox],
+        ["pill", pillBox],
+      ] as const) {
+        const middle = box.y + box.height / 2;
+        expect(middle, `the ${name} shares the title's row @ ${width}px`).toBeGreaterThan(
+          fieldBox.y,
+        );
+        expect(middle, `the ${name} shares the title's row @ ${width}px`).toBeLessThan(
+          fieldBox.y + fieldBox.height,
+        );
+      }
+      await pencil.click();
+      await expect(field).toBeFocused();
+      expect(
+        await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+        `the pencil puts the caret at the end @ ${width}px`,
+      ).toEqual([title.length, title.length]);
+
+      const meta = await page.locator("#ticket-detail .detail-meta").boundingBox();
+      await field.press("End");
+      await field.pressSequentially("x");
+      await expect(save, `Save shows on the first keystroke @ ${width}px`).toBeVisible();
+      // The field grows by one letter and the pill with it; neither changes row.
+      const typed = await field.boundingBox();
+      expect(typed?.y, `the title keeps its row @ ${width}px`).toBe(fieldBox.y);
+      expect(typed?.height, `the title keeps its height @ ${width}px`).toBe(fieldBox.height);
+      expect((await pill.boundingBox())?.y, `the pill keeps its row @ ${width}px`).toBe(pillBox.y);
+      expect(
+        await page.locator("#ticket-detail .detail-meta").boundingBox(),
+        `the line under the title stays put @ ${width}px`,
+      ).toEqual(meta);
+      const saveBox = await save.boundingBox();
+      expect(
+        saveBox && saveBox.x + saveBox.width,
+        `Save inside the viewport @ ${width}px`,
+      ).toBeLessThanOrEqual(width);
+      expect(
+        saveBox && saveBox.y + saveBox.height,
+        `Save stays above the title text @ ${width}px`,
+      ).toBeLessThanOrEqual(fieldBox.y + 8);
+      await field.press("Escape");
+      await expect(save).toBeHidden();
+    }
+
+    // Without scripting the pencil would do nothing, so it is not drawn; the
+    // field is still reachable by itself.
+    const noScript = await browser.newContext({
+      javaScriptEnabled: false,
+      storageState: await page.context().storageState(),
+    });
+    const plain = await noScript.newPage();
+    await plain.goto(base() + `/tickets/${id}`);
+    await expect(plain.locator("#ticket-title")).toBeVisible();
+    await expect(plain.locator("#ticket-detail .title-pencil")).toBeHidden();
+    await noScript.close();
   });
 
   test("comment form hidden on closed states; requester-owned close blocked", async ({ page }) => {
@@ -1030,7 +1167,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal comment");
+    const internal = page.getByLabel("Internal comment", { exact: true });
     await expect(comment).toBeVisible();
     // The form defaults to public and re-renders unchecked; the author opts in.
     await expect(internal).not.toBeChecked();
@@ -1054,7 +1191,7 @@ test.describe("Ticket detail", () => {
     await expect(page.locator("#ticket-detail")).toContainText(/critical/i);
     // #261 preserved the typed text; #308 preserves the selected visibility too.
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal comment")).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
     // Applying a property is not posting the comment: nothing was stored.
     await expect(page.locator("#timeline")).not.toContainText(draft);
   });
@@ -1304,7 +1441,7 @@ test.describe("Ticket detail", () => {
 
     await expect(pickerButton(page, "assign-user")).toBeVisible();
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal comment");
+    const internal = page.getByLabel("Internal comment", { exact: true });
     const draft = "internal draft " + Date.now().toString(36);
     await internal.check();
     await comment.fill(draft);
@@ -1327,7 +1464,7 @@ test.describe("Ticket detail", () => {
     // Re-resolve after the swap: the fragment was replaced in place.
     await expect(pickerButton(page, "assign-user")).toContainText(target);
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal comment")).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
     await expect(page.locator("#timeline")).not.toContainText(draft);
   });
 
@@ -1343,7 +1480,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal comment");
+    const internal = page.getByLabel("Internal comment", { exact: true });
     const draft = "internal draft " + Date.now().toString(36);
     await internal.check();
     await comment.fill(draft);
@@ -1366,7 +1503,7 @@ test.describe("Ticket detail", () => {
     }
 
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal comment")).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
   });
 
   test("a public draft stays public after an unrelated apply", async ({ page }) => {
@@ -1381,7 +1518,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal comment");
+    const internal = page.getByLabel("Internal comment", { exact: true });
     await expect(internal).not.toBeChecked();
     const draft = "public draft " + Date.now().toString(36);
     await comment.fill(draft);
@@ -1401,7 +1538,7 @@ test.describe("Ticket detail", () => {
 
     // The author never changed visibility: the draft stays public.
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal comment")).not.toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).not.toBeChecked();
 
     const submitted = waitForExactPost(page, `/tickets/${id}/comments`);
     await Promise.all([
@@ -1439,7 +1576,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal comment");
+    const internal = page.getByLabel("Internal comment", { exact: true });
     await expect(internal).toBeVisible();
     const draft = "internal note " + Date.now().toString(36);
     await internal.check();
@@ -1458,13 +1595,16 @@ test.describe("Ticket detail", () => {
         hxTarget: "#ticket-detail",
       },
     );
-    await expect(page.getByLabel("Internal comment")).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
 
     const submitted = waitForExactPost(page, `/tickets/${id}/comments`);
     await Promise.all([
       submitted,
-      page.locator("form:has(#comment-body)").getByRole("button", { name: "Reply" }).click(),
+      page
+        .locator("form:has(#comment-body)")
+        .getByRole("button", { name: "Add internal note" })
+        .click(),
     ]);
     expect((await submitted).status()).toBe(303);
     await expect(page.locator("#timeline .timeline-comment.internal")).toContainText(draft);
@@ -1716,6 +1856,24 @@ test.describe("Ticket detail", () => {
         editResponses.push(response.status());
       }
     });
+
+    // Issue #544: Escape restores the last saved title and hides Save, and the
+    // focus stays in the field.
+    await titleInput.press("Escape");
+    await expect(titleInput).toHaveValue(originalTitle);
+    await expect(saveButton).toBeHidden();
+    await expect(titleInput).toBeFocused();
+    // A save normalises the title the way the server does: a title of blanks is
+    // an empty required field, refused at the field with no request (the POST
+    // log is checked empty below); padding is trimmed before it is sent.
+    await titleInput.fill("   ");
+    await titleInput.press("Enter");
+    await expect(titleInput).toHaveValue("");
+    expect(
+      await titleInput.evaluate((el) => (el as HTMLTextAreaElement).validity.valueMissing),
+      "a title of blanks is refused as missing at the field",
+    ).toBe(true);
+    await titleInput.fill(`  ${editedTitle}  `);
 
     // A sibling pick must not silently destroy the typed title: the click is
     // intercepted and no request is issued until the user answers.
@@ -2644,6 +2802,245 @@ test.describe("Ticket detail", () => {
     await expect(page.locator("#ticket-detail .prop-followers")).toHaveCount(1);
     await expect(page.locator('.sidebar-link[href="/replies"]')).toHaveCount(1);
   });
+
+  test("checking Internal tints the composer with each internal-comment colour and says Add internal note", async ({
+    page,
+  }) => {
+    // Issue #544: the composer looked the same whether the comment was public
+    // or staff-only. Checking Internal paints the card and its field with the
+    // instance's internal-comment colour — the very token a published internal
+    // comment wears — for each of the five colours and in both themes, and the
+    // submit reads "Add internal note"; unchecking restores the card and Reply.
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await loginAsSeeded(page);
+    const id = await createTicketViaUi(page, {
+      title: "Internal composer " + Date.now().toString(36),
+      category: "General",
+    });
+    const detailPath = `/tickets/${id}`;
+    await page.goto(base() + detailPath);
+    const internal = page.getByLabel("Internal comment", { exact: true });
+    const submit = page.locator("#ticket-detail .comment-submit");
+    await expect(submit).toHaveText("Reply", { useInnerText: true });
+    // The button keeps room for its longer label, so switching labels never
+    // rewraps the action row: the composer keeps its height either way.
+    const composerHeight = () =>
+      page
+        .locator("#ticket-detail form.comment-form")
+        .evaluate((form) => form.getBoundingClientRect().height);
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const reply = await composerHeight();
+      await internal.check();
+      await expect(submit).toHaveText("Add internal note", { useInnerText: true });
+      expect(await composerHeight(), `the composer keeps its height @ ${width}px`).toBe(reply);
+      await internal.uncheck();
+    }
+    await page.getByLabel(/comment body/i).fill("Published internal reference");
+    await internal.check();
+    await expect(submit).toHaveText("Add internal note", { useInnerText: true });
+    await expect(page.getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
+    const posted = waitForExactPost(page, `${detailPath}/comments`);
+    await page.getByRole("button", { name: "Add internal note", exact: true }).click();
+    expect((await posted).status(), "the internal note is the same native 303 POST").toBe(303);
+    await expect(page.locator("#timeline .timeline-comment.internal")).toHaveCount(1);
+
+    const read = () =>
+      page.evaluate(() => {
+        const probe = document.createElement("div");
+        probe.style.background = "var(--card)";
+        document.body.append(probe);
+        const card = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        const style = (selector: string) =>
+          getComputedStyle(document.querySelector(selector) as Element);
+        return {
+          card,
+          form: style("#ticket-detail form.comment-form").backgroundColor,
+          border: style("#ticket-detail form.comment-form").borderTopColor,
+          field: style("#comment-body").backgroundColor,
+          published: style("#timeline .timeline-comment.internal").backgroundColor,
+        };
+      });
+
+    await page.goto(base() + "/settings/tickets");
+    const original = await page
+      .locator('input[name="internal_comment_bg"]:checked')
+      .getAttribute("value");
+    const colours = await page
+      .locator('input[name="internal_comment_bg"]')
+      .evaluateAll((inputs) => inputs.map((input) => (input as HTMLInputElement).value));
+    expect(colours).toHaveLength(5);
+    const choose = async (colour: string) => {
+      await page.goto(base() + "/settings/tickets");
+      const radio = page.locator(`input[name="internal_comment_bg"][value="${colour}"]`);
+      if (await radio.isChecked()) return;
+      await page.locator(`label.swatch:has(input[value="${colour}"])`).click();
+      await page.getByRole("button", { name: /save appearance/i }).click();
+      await expect(page).toHaveURL(/\/settings\/tickets$/);
+      await expect(radio).toBeChecked();
+    };
+    try {
+      for (const colour of colours) {
+        await choose(colour);
+        await page.goto(base() + detailPath);
+        for (const theme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme: theme });
+          const label = `${colour} (${theme})`;
+          await expect(internal).not.toBeChecked();
+          const plain = await read();
+          expect(plain.form, `${label}: an unchecked composer keeps the card`).toBe(plain.card);
+          expect(plain.published, `${label}: the published note wears the colour`).not.toBe(
+            plain.card,
+          );
+          await expect(submit).toHaveText("Reply", { useInnerText: true });
+          await internal.check();
+          const tinted = await read();
+          expect(tinted.form, `${label}: the card takes the note colour`).toBe(tinted.published);
+          expect(tinted.field, `${label}: the field takes the note colour`).toBe(tinted.published);
+          expect(tinted.border, `${label}: the card keeps a visible edge`).not.toBe(tinted.form);
+          await expect(submit).toHaveText("Add internal note", { useInnerText: true });
+          await expect(
+            page.getByRole("button", { name: "Add internal note", exact: true }),
+          ).toBeVisible();
+          await internal.uncheck();
+          expect((await read()).form, `${label}: unchecking restores the card`).toBe(plain.card);
+          await expect(page.getByRole("button", { name: "Reply", exact: true })).toBeVisible();
+        }
+      }
+    } finally {
+      await page.emulateMedia({ colorScheme: "light" });
+      if (original) await choose(original);
+    }
+  });
+
+  test("on a phone the tab bar never covers the composer's controls", async ({ page }) => {
+    // Issue #544: a control that took focus while sitting under the fixed tab
+    // bar stayed there, because it was inside the viewport. The scroll area
+    // now reserves the bar, so focusing Saved replies, Mention, Internal comment or
+    // Reply brings it clear of both bars and nothing is drawn over it.
+    await loginAsSeeded(page);
+    const id = await createTicketViaUi(page, {
+      title: "Composer above the tab bar " + Date.now().toString(36),
+      category: "General",
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base() + `/tickets/${id}`);
+    const form = page.locator("#ticket-detail form.comment-form");
+    const controls: [string, ReturnType<Page["locator"]>][] = [
+      ["Saved replies", form.locator(".comment-saved-replies-open")],
+      ["Mention", form.locator(".comment-mentions-open")],
+      ["Internal comment", form.locator("#comment-internal")],
+      ["Reply", form.locator(".comment-submit")],
+    ];
+    for (const [label, control] of controls) {
+      await expect(control, `${label} at ${page.url()}`).toHaveCount(1);
+      // Park the control inside the viewport, under the tab bar, then focus it.
+      await control.evaluate((el) => {
+        window.scrollBy(0, el.getBoundingClientRect().bottom - (window.innerHeight - 4));
+      });
+      const parked = await control.evaluate((el) => el.getBoundingClientRect().bottom);
+      expect(parked, `${label} starts under the tab bar`).toBeGreaterThan(844 - 56);
+      await control.focus();
+      await expect(control).toBeFocused();
+      await expectClearOfChrome(control, `${label} @ 390px`);
+    }
+  });
+
+  test("at 390px the header actions are a two-column grid of equal 44px buttons under the wrapped title", async ({
+    page,
+  }) => {
+    // Issue #544: the header actions wrapped unevenly, Follow sat alone on a
+    // full-width row and every label was off-centre. On a phone they are a
+    // two-column grid in DOM order: equal widths, centred labels, 44px tall;
+    // an odd count leaves the last one at half width. The title wraps above.
+    await loginAsSeeded(page);
+    const title = `A ticket title long enough to wrap onto more lines on a phone ${Date.now().toString(36)}`;
+    const id = await createTicketViaUi(page, { title, category: "General" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(base() + `/tickets/${id}`);
+
+    const actions = page.locator("#ticket-detail .detail-actions");
+    const expectGrid = async (labels: string[], state: string) => {
+      await expect(actions.locator(".btn")).toHaveText(labels);
+      const grid = await actions.evaluate((root) => {
+        const area = root.getBoundingClientRect();
+        const buttons = [...root.querySelectorAll<HTMLElement>(".btn")].map((button) => {
+          const box = button.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const text = range.getBoundingClientRect();
+          return {
+            left: box.left,
+            top: box.top,
+            width: box.width,
+            height: box.height,
+            offCentre: Math.abs(text.left + text.width / 2 - (box.left + box.width / 2)),
+          };
+        });
+        return { width: area.width, top: area.top, buttons };
+      });
+      const widths = grid.buttons.map((b) => b.width);
+      expect(
+        Math.max(...widths) - Math.min(...widths),
+        `${state}: equal widths`,
+      ).toBeLessThanOrEqual(1);
+      for (const [index, button] of grid.buttons.entries()) {
+        const name = `${state}: ${labels[index]}`;
+        expect(button.height, `${name} is 44px tall`).toBeGreaterThanOrEqual(44);
+        expect(button.offCentre, `${name} has a centred label`).toBeLessThanOrEqual(1.5);
+        expect(button.width, `${name} never fills a row alone`).toBeLessThanOrEqual(grid.width / 2);
+        // DOM order is reading order: left to right, then down.
+        const column = index % 2;
+        const row = Math.floor(index / 2);
+        expect(button.left, `${name} column`).toBeCloseTo(grid.buttons[column].left, 0);
+        expect(button.top, `${name} row`).toBeCloseTo(grid.buttons[row * 2].top, 0);
+      }
+      const field = page.locator("#ticket-title");
+      if (await field.count()) {
+        const wrap = await field.evaluate((el) => ({
+          bottom: el.getBoundingClientRect().bottom,
+          lines: el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight),
+          fits: el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1,
+        }));
+        expect(wrap.bottom, `${state}: the title sits above the actions`).toBeLessThanOrEqual(
+          grid.top,
+        );
+        expect(wrap.lines, `${state}: the long title wraps`).toBeGreaterThanOrEqual(2);
+        expect(wrap.fits, `${state}: the whole title shows`).toBe(true);
+      }
+      await assertCanonicalScreen(page, {
+        viewport: 390,
+        label: `header grid ${state}`,
+        url: page.url(),
+        role: "root",
+        consoleErrors: [],
+        pageErrors: [],
+        failedRequests: [],
+        failedResponses: [],
+      });
+    };
+
+    await expectGrid(
+      ["Start", "Resolve", "Put on hold", "Cancel ticket", "Claim", "Follow"],
+      "new",
+    );
+    await assertHtmxSwap(
+      page,
+      () => actions.getByRole("button", { name: "Claim", exact: true }).click(),
+      {
+        endpoint: `/tickets/${id}/assign`,
+        method: "POST",
+        expectedStatus: 200,
+        hxTarget: "#ticket-detail",
+      },
+    );
+    await transitionTo(page, "in_progress");
+    await expectGrid(["Resolve", "Put on hold", "Cancel ticket", "Follow"], "assigned");
+    await transitionTo(page, "resolved");
+    await expectGrid(["Reopen", "Follow"], "resolved");
+  });
 });
 
 test.describe("Ticket detail SLA panel (seeded)", () => {
@@ -2953,7 +3350,7 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
     await expect(
       detail.locator(".detail-steps").getByRole("button", { name: "Complete" }),
     ).toHaveCount(0);
-    await expect(detail.getByLabel("Internal comment")).toBeVisible();
+    await expect(detail.getByLabel("Internal comment", { exact: true })).toBeVisible();
 
     // Follow swaps the detail in place.
     await assertHtmxSwap(page, () => actions.getByRole("button", { name: "Follow" }).click(), {
@@ -2970,9 +3367,9 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
     // An internal note is an ordinary native submission.
     const noteText = `db01 /var is full ${Date.now().toString(36).slice(2, 6)}`;
     await page.locator("#comment-body").fill(noteText);
-    await detail.getByLabel("Internal comment").check();
+    await detail.getByLabel("Internal comment", { exact: true }).check();
     const posted = waitForExactPost(page, `/tickets/${id}/comments`);
-    await detail.getByRole("button", { name: "Reply", exact: true }).click();
+    await detail.getByRole("button", { name: "Add internal note", exact: true }).click();
     expect((await posted).status()).toBe(303);
     await expect(page.locator("#timeline")).toContainText(noteText);
 
@@ -3042,7 +3439,9 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
     await expect(page.locator("#timeline")).toContainText(question);
     await expect(page.locator("#ticket-detail .error-banner")).toHaveCount(0);
     await expect(
-      page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Assign to me" }),
+      page
+        .locator("#ticket-detail .detail-actions")
+        .getByRole("button", { name: "Claim", exact: true }),
     ).toBeVisible();
     await expect(
       page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Start" }),

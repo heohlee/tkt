@@ -131,9 +131,10 @@ func TestTicketsIndexAgentSplitsOpenFromDoneSections(t *testing.T) {
 
 	body := agentSectionsBody(t, h, sess.ID, "")
 
-	// S6: the page summary carries the open and available counts.
-	if want := `class="page-subtitle agent-summary">2 open · 1 available · 0 with teammates<`; !strings.Contains(body, want) {
-		t.Errorf("page summary must contain %q, got: %s", want, body)
+	// Issue #544: the section headings carry the counts, so no summary line
+	// repeats them.
+	if strings.Contains(body, "agent-summary") || strings.Contains(body, "2 open · 1 available") {
+		t.Errorf("the page must not repeat the section counts in a summary line, got: %s", body)
 	}
 	// Two stacked sections with their counts (S2, S4).
 	for _, want := range []string{
@@ -280,9 +281,6 @@ func TestTicketsIndexAgentSearchSpansOpenDoneAndClaimable(t *testing.T) {
 
 	body := agentSectionsBody(t, h, sess.ID, "?q=printer")
 
-	if want := `class="page-subtitle agent-summary">1 open · 0 available · 0 with teammates<`; !strings.Contains(body, want) {
-		t.Errorf("search summary must contain %q, got: %s", want, body)
-	}
 	if want := `>Assigned to me <span class="agent-queue-count">· 1</span></h2>`; !strings.Contains(body, want) {
 		t.Errorf("open section must count the search matches, missing %q", want)
 	}

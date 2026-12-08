@@ -108,9 +108,10 @@ func TestTicketsIndexUserSplitsNeedsYourActionOpenAndClosed(t *testing.T) {
 		body := ticketsIndexAs(t, h, sess.ID, "", hx)
 		action, openSection, closedSection := requesterSections(t, body)
 
-		// S5/S8: the header counts every row the Needs-your-action section
-		// carries plus the open work: one held, one resolved, one open.
-		mustContain(t, body, "3 open tickets")
+		// Issue #544: no header line repeats the section counts.
+		if strings.Contains(body, "open tickets") {
+			t.Errorf("hx=%t the header must not repeat the section counts: %s", hx, body)
+		}
 		// S4/S8: every section names itself and its own count.
 		mustContain(t, action, "Needs your action · 2")
 		mustContain(t, openSection, "Open · 1")
@@ -248,7 +249,6 @@ func TestTicketsIndexUserSectionsPageIndependently(t *testing.T) {
 	// section's next link keeps no closed cursor because none was chosen yet.
 	body := ticketsIndexAs(t, h, sess.ID, "?q=probe", false)
 	action, openSection, closedSection := requesterSections(t, body)
-	mustContain(t, body, "33 open tickets")
 	mustContain(t, action, "Needs your action · 22", "action_page=2")
 	mustContain(t, openSection, "Open · 11", "page=2")
 	mustContain(t, closedSection, "Closed · 11", "closed_page=2")
@@ -320,9 +320,6 @@ func TestTicketsIndexUserSearchReadsEverySection(t *testing.T) {
 		mustContain(t, action, held.Title, resolved.Title, "Needs your action · 2")
 		mustContain(t, openSection, open.Title, "Open · 1")
 		mustContain(t, closedSection, closed.Title, "Closed · 1")
-		if !strings.Contains(body, "3 open tickets") {
-			t.Errorf("hx=%t the header must count the filtered open work: %s", hx, body)
-		}
 		for _, absent := range []string{unrelated.Title, unrelatedClosed.Title, otherResolved.Title} {
 			if strings.Contains(body, absent) {
 				t.Errorf("hx=%t search must drop the non-matching %q: %s", hx, absent, body)
@@ -333,7 +330,7 @@ func TestTicketsIndexUserSearchReadsEverySection(t *testing.T) {
 	// No match anywhere: the empty state keeps the requester's own copy and
 	// offers the primary New ticket action, and no empty section survives.
 	body := ticketsIndexAs(t, h, sess.ID, "?q=zzzabsent", false)
-	mustContain(t, body, "No requests match your search", `href="/tickets/new"`, "0 open tickets")
+	mustContain(t, body, "No requests match your search", `href="/tickets/new"`)
 	for _, title := range []string{held.Title, open.Title, resolved.Title, closed.Title} {
 		if strings.Contains(body, title) {
 			t.Errorf("a search with no match must render no row %q: %s", title, body)
@@ -345,7 +342,7 @@ func TestTicketsIndexUserSearchReadsEverySection(t *testing.T) {
 	empty := seedUserRole(t, h.store, "Nora", "nora@example.com", domain.RoleUser)
 	emptySess := seedSession(t, h.store, empty.ID)
 	body = ticketsIndexAs(t, h, emptySess.ID, "", false)
-	mustContain(t, body, "No requests yet", `href="/tickets/new"`, "0 open tickets")
+	mustContain(t, body, "No requests yet", `href="/tickets/new"`)
 	for _, absent := range []string{"Needs your action", `id="closed-tickets-title"`} {
 		if strings.Contains(body, absent) {
 			t.Errorf("an empty requester list must not render %q: %s", absent, body)

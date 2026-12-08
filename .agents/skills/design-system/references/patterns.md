@@ -134,6 +134,36 @@ same composition. Preserve each screen's domain and interaction contract.
   without a countdown.
 - Under 640px every comment-shaped card drops its action phrase onto its own line under
   the name and keeps the time at the top right.
+- At 640px and below the header actions are a two-column grid in DOM order: equal widths,
+  centred labels, 44px tall; an odd count leaves the last button at half width, and no button
+  sits alone on a full-width row; every tier follows it, a desk teammate's **Reassign to me**
+  and **Follow** side by side included. The editable title is a `textarea` with one-line semantics
+  (Enter saves, Escape restores the last saved title, the Save button shows without
+  scripting) that grows to its content through field-sizing, so a long title wraps above the
+  actions at every width instead of clipping. A save normalises the title in the browser and
+  on the server alike (line breaks become spaces, runs of spaces one, the edges trimmed), so a
+  title of blanks is refused at the field as missing. Save takes no room on the title's row:
+  it sits at the right end of the back-link line above (`position:absolute` in `.detail-head`,
+  `visibility:hidden` until the title changes), so the state pill follows the title at every
+  width and the first keystroke reveals Save without moving anything (issue #544). A pencil
+  `.title-pencil` (`Edit title`, the muted 30px icon button of `.workflow-icon`, 44px at
+  ≤640px with negative block margins so the row keeps its height) follows the field inside the
+  title form, only where the title is editable; it focuses the field with the caret at the end
+  and is not drawn without scripting. Title, pencil and pill read in that order; a wrapped
+  title keeps the pencil at its top right and the pill wraps below.
+- The composer's Internal comment checkbox switches the composer's state without script: the card and
+  its field take `--internal-comment-bg` with a `--line-strong` edge, and the submit swaps
+  its visible label from Reply to Add internal note (two spans stacked in one grid cell, one
+  `visibility:hidden` by the stylesheet reading the checkbox), so the accessible name follows
+  and the button is always as wide as its longer label: switching never rewraps the action
+  row. The post is the same form either way.
+- In-page anchors (`#resolution`, `#reply`, `#hold-notice`) and focused controls land clear
+  of the chrome through the root's `scroll-padding`: the top bar plus 16px at the top, and on
+  a phone the tab bar plus 16px and the safe area at the bottom. Do not add a per-element
+  `scroll-margin-top` for the bar; it would count twice.
+- The assignee picker in Properties fits the room the label leaves: the name ends in an
+  ellipsis, the full name is in the button's `title` and in the open list, whose option
+  labels wrap instead of truncating.
 - Secondary actions (Put on hold, Resume) are visible header buttons. An overflow menu is
   used only when it would hold two or more secondary actions, never for a single one.
   Actions needing a reason or confirmation open a dialog; Escape and the dialog's own
@@ -156,18 +186,44 @@ same composition. Preserve each screen's domain and interaction contract.
   `web/templates/partials/agent_ticket_list.html`). An agent's **My work** stacks three
   sections, each with its own count heading, page cursor and empty state, all following the
   search box and the sort control: **Assigned to me** (with its folded **Resolved and closed**, which has its own cursor),
-  **Available to claim** (Claim ticket as the row action), and **Assigned to teammates**
+  **Available to claim** (a small `Claim` as the row action, named `Claim TKT-n: title` for
+  assistive technology), and **Assigned to teammates**
   (`.agent-table-teammates`: the assignee with its `.queue-mark` in place of the action, the
   step line "Step: <name>", and Updated). The rows share `agent_row_cells` / `agent_row_tail`;
-  the summary counts open, available and "with teammates". `web/templates/static/queue.js` makes
+  the section headings carry the counts, with no summary line (issue #544).
+  `web/templates/static/queue.js` makes
   the whole row open its ticket while leaving links, controls, selections and modified
   clicks to the browser, and folds the filters behind a disclosure under 640px.
-- Under 640px the queue stacks (`web/templates/static/users.css`): each row becomes a 12px
-  card and each cell a label and value grid whose label comes from the cell's data-label.
-  A new column needs its data-label and must read in that stacked form.
-- A row's relative time (`.card-timestamp`) shows its full date in a tooltip; in a table's
-  last column the tooltip opens leftwards (`right:0`, wide layouts only) so it never widens
-  the clipped `.queue-shell`.
+- Below 1100px every ticket queue table stacks (`web/templates/static/users.css`, the agent
+  sections' extras in `web/templates/partials/styles.html`): each row becomes a 12px card and
+  each cell a label and value grid whose label comes from the cell's data-label; a badge, chip
+  or SLA state hugs its content, the On hold chip sits beside the state badge on the State row,
+  and the agent's Claim fills the card's width. A new column needs its data-label and must read
+  in that stacked form. The breakpoint is the table's, not the phone's (issue #544): below
+  1100px the fixed columns, the staff SLA column included, left the Ticket column too narrow
+  or pushed the table past its frame. From 1100px the staff queue uses one set of tight
+  columns (8px cell padding) at every width, so it fits its frame with SLA on and the Ticket
+  column only grows with the window. The agent's sections are tighter from 1100 to 1279px and
+  take their wider widths from 1280px; a new section reuses the `agent-table` class and
+  inherits those ranges. `Assigned to teammates` (issue #543, `agent-table-teammates`) adds an
+  Assignee column, so it sets its own widths in both ranges and stays cards up to 1199px (a
+  scoped copy of the card rules in `styles.html`): at 1100px its Ticket column got 162px, from
+  1200px it gets at least 260px. A long assignee name (`.queue-assignee-name` inside
+  `.queue-assignee`, in the teammates section and the staff queue alike) ends in an ellipsis in
+  the column and on the card, whole in its `title`.
+- A row's relative time (`.card-timestamp`) shows its full date in a tooltip; in the table
+  layout (from 1100px) the tooltip opens leftwards (`right:0`) so it never widens the clipped
+  `.queue-shell`.
+- The queue header (title, search, Default sorting) wraps below 1000px: the title takes its
+  own line and the search flexes beside the sorting control. The section headings carry the
+  counts; no summary line repeats them.
+
+## Shell on a phone
+
+- At 640px and below the sidebar is an off-canvas drawer. Closed, it is `visibility:hidden`
+  once its slide ends, which takes it out of the tab order and the accessibility tree without
+  script; opening it makes it visible at once, and the shell script keeps moving focus into it
+  and back to the opener. Reduced motion drops the slide.
 
 ## Polling and overlays
 

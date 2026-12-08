@@ -25,7 +25,7 @@
     <div class="checkbox-field comment-internal">
       <label for="comment-internal"><input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true"> Internal comment</label>
     </div>
-    <button class="btn primary comment-submit" type="submit">Reply</button>
+    <button class="btn primary comment-submit" type="submit"><span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>
   </div>
   <p class="help comment-mentions-hint">Type @ to mention someone who can view this ticket.</p>
   <p class="help comment-attachment-hint">Up to 5 files, 10 MB each</p>

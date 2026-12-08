@@ -724,11 +724,12 @@ func TestTicketComposer(t *testing.T) {
 		`<form class="card comment-form" method="post" action="/tickets/1/comments" enctype="multipart/form-data">`,
 		`<textarea name="body" id="comment-body" hx-preserve="true"`,
 		`<input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true">`,
-		`Internal comment`,
+		`hx-preserve="true"> Internal comment</label>`,
 		`<label class="comment-dropzone" id="comment-dropzone" hx-preserve="true" for="comment-attachments">`,
 		`<input type="file" id="comment-attachments" name="attachments" multiple`,
 		`<span class="comment-dropzone-files" data-dropzone-files></span>`,
-		`>Reply</button>`,
+		// Issue #544: checking Internal swaps the label the stylesheet shows.
+		`<button class="btn primary comment-submit" type="submit"><span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("composer must contain %q, got: %s", want, body)
@@ -991,7 +992,7 @@ func TestTicketEditErrorRerenderPreservesUncarriedValues(t *testing.T) {
 	if !strings.Contains(body, domain.ErrMsgInvalidPriority) {
 		t.Errorf("re-render must show %q, got: %s", domain.ErrMsgInvalidPriority, body)
 	}
-	if !strings.Contains(body, `id="ticket-title" name="title" value="Login page down"`) {
+	if !strings.Contains(body, `title="Login page down" aria-label="Ticket title" class="title-input">Login page down</textarea>`) {
 		t.Errorf("error re-render must keep the persisted title, got: %s", body)
 	}
 	selected := `name="user_id" value="` + strconv.FormatInt(beto.ID, 10) + `" aria-selected="true"`
@@ -1124,6 +1125,60 @@ func TestTicketDetailEditControlsRequireExplicitSubmit(t *testing.T) {
 }
 
 // --- #232: the inline title guard against a sibling Apply ------------------
+
+// TestTicketTitleEditNormalisesTheTitle is issue #544: the detail title is a
+// wrapping textarea with one-line semantics, so a line break that reaches the
+// edit route (a browser without scripts, a forged post) is stored as a space,
+// the edges are trimmed and a run of spaces becomes one; the re-rendered field
+// shows the stored title. A title that normalises to nothing is refused as a
+// missing title and leaves the stored one unchanged.
+func TestTicketTitleEditNormalisesTheTitle(t *testing.T) {
+	for _, tc := range []struct{ name, posted, want string }{
+		{"line breaks", "Login\r\npage\ndown\ragain", "Login page down again"},
+		{"padding and runs", "  Padded\ntitle  \n", "Padded title"},
+		{"inner runs", "Login   page \r\n down", "Login page down"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.seedTicket(t, "Login page down", nil)
+
+			rec := h.postForm(t, "/tickets/1/edit", url.Values{"title": {tc.posted}}, true)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
+			if err != nil {
+				t.Fatalf("read ticket: %v", err)
+			}
+			if view.Ticket.Title != tc.want {
+				t.Errorf("stored title = %q, want %q", view.Ticket.Title, tc.want)
+			}
+			if want := `class="title-input">` + tc.want + `</textarea>`; !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("the re-rendered title must read %q, got: %s", want, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("nothing left", func(t *testing.T) {
+		h := newHarness(t)
+		h.seedTicket(t, "Login page down", nil)
+
+		rec := h.postForm(t, "/tickets/1/edit", url.Values{"title": {" \r\n  \n "}}, true)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), domain.ErrMsgTitleRequired) {
+			t.Errorf("the refusal must say %q, got: %s", domain.ErrMsgTitleRequired, rec.Body.String())
+		}
+		view, err := h.tickets.GetByID(t.Context(), *h.admin, 1)
+		if err != nil {
+			t.Fatalf("read ticket: %v", err)
+		}
+		if view.Ticket.Title != "Login page down" {
+			t.Errorf("stored title = %q, want it unchanged", view.Ticket.Title)
+		}
+	})
+}
 
 // TestTicketDetailTitleFormAndGuard proves the rendered detail ships the
 // explicit title Save button (hidden until the title is dirty) and the title
@@ -1401,33 +1456,68 @@ func TestTicketDetailHeaderTransitionActions(t *testing.T) {
 	})
 }
 
-// TestTicketDetailAssignToMe proves S1's header shortcut posts the EXISTING
+// TestTicketDetailClaimShortcut proves S1's header shortcut posts the EXISTING
 // assign route for the acting user, and only where it can succeed: an open,
 // unassigned ticket. The workflow claim keeps its own route and wins when it
-// applies, so one ticket never shows two "Assign to me" actions.
-func TestTicketDetailAssignToMe(t *testing.T) {
+// applies, so one ticket never shows two claim actions. Issue #544 names it
+// "Claim", the verb of the list row and the Steps panel.
+func TestTicketDetailClaimShortcut(t *testing.T) {
 	h := newHarness(t)
 	tkt := h.seedTicket(t, "Shortcut", nil)
 	self := strconv.FormatInt(h.admin.ID, 10)
-	want := `<form class="detail-action" method="post" action="/tickets/1/assign" hx-post="/tickets/1/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="` + self + `"><button class="btn" type="submit">Assign to me</button></form>`
+	want := `<form class="detail-action" method="post" action="/tickets/1/assign" hx-post="/tickets/1/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="` + self + `"><button class="btn" type="submit">Claim</button></form>`
 	body := h.get(t, "/tickets/1", true).Body.String()
 	if !strings.Contains(body, want) {
-		t.Fatalf("an unassigned open ticket must offer Assign to me for the acting user, want %q, got: %s", want, body)
+		t.Fatalf("an unassigned open ticket must offer Claim for the acting user, want %q, got: %s", want, body)
+	}
+	if strings.Contains(body, "Assign to me") {
+		t.Errorf("the header must not say Assign to me any more, got: %s", body)
 	}
 
 	// Once assigned, the shortcut is gone (the picker is the way to change it).
 	agent := h.createUser(t, "Agent", "agent-shortcut@tkt.test", "s3cret-pass-12")
 	h.assignTicket(t, tkt.ID, agent.ID)
-	if body := h.get(t, "/tickets/1", true).Body.String(); strings.Contains(body, ">Assign to me</button>") {
-		t.Errorf("an assigned ticket must not offer Assign to me, got: %s", body)
+	if body := h.get(t, "/tickets/1", true).Body.String(); strings.Contains(body, ">Claim</button>") {
+		t.Errorf("an assigned ticket must not offer Claim, got: %s", body)
 	}
 
 	// A requester never gets the staff shortcut.
 	requester := seedUserRole(t, h.store, "Rosa", "rosa-shortcut@tkt.test", domain.RoleUser)
 	sess := seedSession(t, h.store, requester.ID)
 	ownTicket := createTicketFor(t, h, requester, "Printer jam")
-	if body := getDetailAs(t, h, ticketPath(ownTicket.ID), sess.ID, true).Body.String(); strings.Contains(body, "Assign to me") {
-		t.Errorf("a requester must not be offered Assign to me, got: %s", body)
+	if body := getDetailAs(t, h, ticketPath(ownTicket.ID), sess.ID, true).Body.String(); strings.Contains(body, ">Claim</button>") {
+		t.Errorf("a requester must not be offered Claim, got: %s", body)
+	}
+}
+
+// TestTicketTitlePencilFollowsTitleEditing proves issue #544's pencil: it sits
+// inside the title form, after the field and before the state pill, for exactly
+// the viewers the title is editable for (the assignee, an administrator, root)
+// and for nobody once the state makes the title read-only. A desk teammate and
+// the requester read a plain heading and get no pencil.
+func TestTicketTitlePencilFollowsTitleEditing(t *testing.T) {
+	d := newDeskHTTP(t)
+	const pencil = `<button class="title-pencil" type="button" data-title-edit aria-label="Edit title">`
+	for _, kind := range []string{"assignee", "admin", "root"} {
+		body := d.get(t, kind, d.path("")).Body.String()
+		form := between(t, body, `<form class="title-inline title-edit"`, `</form>`)
+		if !strings.Contains(form, pencil) || strings.Index(form, `id="ticket-title"`) > strings.Index(form, pencil) {
+			t.Errorf("%s: the title form must carry the pencil after the field, got: %s", kind, form)
+		}
+		if strings.Index(body, pencil) > strings.Index(body, `<span class="detail-state">`) {
+			t.Errorf("%s: the pencil must come before the state pill", kind)
+		}
+	}
+	for _, kind := range []string{"teammate", "requester"} {
+		if body := d.get(t, kind, d.path("")).Body.String(); strings.Contains(body, `class="title-pencil"`) || strings.Contains(body, `id="ticket-title"`) {
+			t.Errorf("%s: a read-only title carries no pencil, got: %s", kind, between(t, body, `<div class="detail-title">`, `<p class="detail-meta">`))
+		}
+	}
+	d.h.seedTransition(t, d.ticket, domain.StateCancelled, "duplicate")
+	for _, kind := range []string{"assignee", "admin", "root"} {
+		if body := d.get(t, kind, d.path("")).Body.String(); strings.Contains(body, `class="title-pencil"`) {
+			t.Errorf("%s: a cancelled ticket's title is read-only and carries no pencil", kind)
+		}
 	}
 }
 
@@ -1556,7 +1646,7 @@ func TestTicketDetailListboxProperties(t *testing.T) {
 		`<div class="prop-heading">Details</div>`,
 		// The two pickers: a button with the listbox affordances.
 		`<button id="ticket-priority" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="ticket-priority-options">`,
-		`<button id="assign-user" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="assign-user-options">`,
+		`<button id="assign-user" type="button" class="listbox-button" aria-haspopup="listbox" aria-expanded="false" aria-controls="assign-user-options" title="` + agent.Name + `">`,
 		// Options are submit buttons of the existing forms.
 		`<button type="submit" role="option" class="listbox-option" name="priority" value="critical" aria-selected="false">`,
 		`<button type="submit" role="option" class="listbox-option" name="priority" value="medium" aria-selected="true">`,

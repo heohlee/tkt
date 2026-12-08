@@ -451,7 +451,7 @@ func TestReassigningToATeammateKeepsTheActorOnTheTicket(t *testing.T) {
 
 // TestCommentOnAnUnclaimedTicketOfTheDesk: a member of the desk a claim waits
 // on comments without claiming (issue #543: it used to answer "ticket not
-// found"), and Claim ticket stays offered. The header offers no state change,
+// found"), and Claim stays offered. The header offers no state change,
 // because only the holder changes a ticket.
 func TestCommentOnAnUnclaimedTicketOfTheDesk(t *testing.T) {
 	d := newDeskHTTP(t)
@@ -469,7 +469,7 @@ func TestCommentOnAnUnclaimedTicketOfTheDesk(t *testing.T) {
 	}
 	page := d.get(t, "teammate", path).Body.String()
 	header := between(t, page, `<div class="command-actions detail-actions">`, `<div class="cards">`)
-	if !strings.Contains(header, "Claim ticket") && !strings.Contains(header, "Assign to me") {
+	if !strings.Contains(header, ">Claim</button>") {
 		t.Error("the claim must stay offered")
 	}
 	if strings.Contains(header, "/transition") || strings.Contains(header, "Reassign to me") {
@@ -487,21 +487,23 @@ func mustCategoryOf(t *testing.T, d *deskHTTP) int64 {
 }
 
 // TestMyWorkListsTheTicketsTeammatesHold: the third section lists the desk's
-// open ticket Bruno holds, with its holder, its step and the counter; it follows
+// open ticket Bruno holds, with its holder, its step and its heading's count; it follows
 // the search box like the other sections; Hugo, of another desk, gets its empty
 // state; and the holder's own list does not repeat it there.
 func TestMyWorkListsTheTicketsTeammatesHold(t *testing.T) {
 	d := newDeskHTTP(t)
 	body := agentSectionsBody(t, d.h, d.sessions["teammate"], "")
-	if want := `class="page-subtitle agent-summary">0 open · 0 available · 1 with teammates<`; !strings.Contains(body, want) {
-		t.Errorf("summary must read %q", want)
+	// Issue #544: the section headings carry the counts, so no summary line
+	// repeats them, the teammates' count included.
+	if strings.Contains(body, "agent-summary") || strings.Contains(body, "with teammates") {
+		t.Errorf("the page must not repeat the section counts in a summary line, got: %s", body)
 	}
 	section := between(t, body, `id="teammates-tickets-title"`, `</section>`)
 	for _, want := range []string{
 		agentHeading("Assigned to teammates", 1),
 		`<th>Assignee</th>`,
 		`href="` + d.path("") + `">Production server down</a><span class="queue-requester">Rita Requester</span><span class="agent-task">Step: Handle the ticket</span>`,
-		`<span class="queue-mark" aria-hidden="true">BH</span>Bruno Holder</span>`,
+		`<span class="queue-mark" aria-hidden="true">BH</span><span class="queue-assignee-name" title="Bruno Holder">Bruno Holder</span></span>`,
 		`data-label="Desk">Front desk</td>`,
 	} {
 		if !strings.Contains(section, want) {
@@ -634,7 +636,7 @@ func TestOutsideDeskAssigneeDoesNotOpenTheTicketToTheirDesk(t *testing.T) {
 		t.Fatalf("Eva views the Front desk's ticket Hugo holds = %s", got)
 	}
 	eva := between(t, agentSectionsBody(t, d.h, d.sessions["teammate"], ""), `id="teammates-tickets-title"`, `</section>`)
-	if !strings.Contains(eva, `href="`+d.path("")+`"`) || !strings.Contains(eva, `</span>Hugo Networks</span>`) {
+	if !strings.Contains(eva, `href="`+d.path("")+`"`) || !strings.Contains(eva, `title="Hugo Networks">Hugo Networks</span>`) {
 		t.Errorf("Eva's teammates section must list the ticket Hugo holds, got: %s", eva)
 	}
 

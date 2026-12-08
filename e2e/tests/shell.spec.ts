@@ -9,7 +9,9 @@
  *  - the user menu is a real popup: toggle state, Escape closes it and returns
  *    focus, Preferences and Log out live inside it;
  *  - on a phone the sidebar is a drawer opened from the top bar or the tab
- *    bar's More, closed by Escape, the scrim and its close button.
+ *    bar's More, closed by Escape, the scrim and its close button; while
+ *    closed it is inert: out of the tab order and the accessibility tree
+ *    (issue #544).
  */
 
 import { expect, test } from "@playwright/test";
@@ -122,16 +124,60 @@ test.describe("Shell — collapsible sidebar", () => {
     await expect(opener).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".tabbar")).toBeVisible();
 
+    // Issue #544: the closed drawer is inert. Tab from the top of the page goes
+    // from the skip link to the top bar and on into the page, never into the
+    // drawer, and the drawer is not in the accessibility tree.
+    const tabStops = async (count: number) => {
+      const stops: string[] = [];
+      for (let step = 0; step < count; step += 1) {
+        await page.keyboard.press("Tab");
+        stops.push(
+          await page.evaluate(() => {
+            const active = document.activeElement;
+            if (!active || active === document.body) return "body";
+            const where = active.closest("#sidebar") ? "sidebar" : "page";
+            return `${where}:${active.getAttribute("aria-label") ?? active.textContent?.trim()}`;
+          }),
+        );
+      }
+      return stops;
+    };
+    const expectInert = async (when: string, stops: string[]) => {
+      await expect(
+        page.getByRole("complementary", { name: "Sidebar" }),
+        `${when}: the closed drawer is out of the accessibility tree`,
+      ).toHaveCount(0);
+      expect(
+        stops.filter((stop) => stop.startsWith("sidebar:")),
+        `${when}: Tab never lands in the closed drawer (${stops.join(" → ")})`,
+      ).toEqual([]);
+    };
+    const fromTop = await tabStops(8);
+    expect(fromTop.slice(0, 2), "Tab starts at the skip link, then the menu button").toEqual([
+      "page:Skip to main content",
+      "page:Open menu",
+    ]);
+    await expectInert("on load", fromTop);
+
     await opener.click();
     await expect(opener).toHaveAttribute("aria-expanded", "true");
     await expect(scrim).toBeVisible();
     await expect(sidebar.locator('a.sidebar-link[href="/tickets"]')).toBeVisible();
     await expect.poll(offCanvas, { message: "the drawer transition settles" }).toBe(false);
 
+    await expect(page.getByRole("complementary", { name: "Sidebar" })).toBeVisible();
+    await expect(sidebar.locator("[data-sidebar-close]")).toBeFocused();
+
     await page.keyboard.press("Escape");
     await expect(scrim).toBeHidden();
     await expect.poll(offCanvas, { message: "the drawer transition settles" }).toBe(true);
     await expect(opener).toBeFocused();
+    // Focus went back to the menu button. The drawer sits between the skip
+    // link and that button in the document, so Shift+Tab from it must reach the
+    // skip link directly, and Tab on from there never enters the drawer.
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator("a.skip-link")).toBeFocused();
+    await expectInert("after closing", await tabStops(6));
 
     // The tab bar's More opens the same drawer; the scrim closes it.
     await page.locator(".tabbar [data-sidebar-open]").click();

@@ -176,8 +176,9 @@ func TestS1EveryRouteNamesItsScreen(t *testing.T) {
 
 // TestS2TicketDetailHasOneHeadingNamingTheTicket is S2: the detail page always
 // has exactly one h1, it names the ticket in every state, and the editable
-// title never clips silently — it carries the full value and an ellipsis
-// affordance the layout baseline recognises.
+// title never clips silently — it carries the full value, and since issue #544
+// it is a textarea that wraps a long title onto more lines instead of cutting
+// it with an ellipsis.
 func TestS2TicketDetailHasOneHeadingNamingTheTicket(t *testing.T) {
 	longTitle := "VPN drops every ten minutes on the corporate network at home"
 	editable := fixtureDetailData()
@@ -205,11 +206,14 @@ func TestS2TicketDetailHasOneHeadingNamingTheTicket(t *testing.T) {
 			if !strings.Contains(heading, longTitle) {
 				t.Errorf("the h1 must name the ticket, got %q", heading)
 			}
-			if !strings.Contains(stylesheet, ".title-edit .title-input{") {
+			if !strings.Contains(stylesheet, ".title-edit textarea.title-input{") {
 				t.Fatalf("the editable title needs its own style rule, got:\n%s", stylesheet)
 			}
-			if !cssRuleDeclares(stylesheet, ".title-edit .title-input{", "text-overflow:ellipsis") {
-				t.Errorf("the editable title must show an ellipsis instead of clipping silently")
+			if !cssRuleDeclares(stylesheet, ".title-edit textarea.title-input{", "overflow-wrap:anywhere") {
+				t.Errorf("the editable title must wrap a long title instead of clipping it silently")
+			}
+			if tc.name == "editable" && !strings.Contains(page, `class="title-input">`+longTitle+`</textarea>`) {
+				t.Errorf("the editable title must be a textarea carrying the whole title")
 			}
 		})
 	}

@@ -1852,7 +1852,7 @@ func (h *TicketHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := application.CreateTicketInput{
-		Title:       r.Form.Get("title"),
+		Title:       normalizeTitle(r.Form.Get("title")),
 		Description: r.Form.Get("description"),
 		CategoryID:  categoryID,
 		Priority:    domain.Priority(r.Form.Get("priority")),
@@ -2084,7 +2084,7 @@ type detailData struct {
 	// (every golden fixture) renders the absolute instant so fixtures stay
 	// frozen.
 	Now time.Time
-	// CanAssignToMe reports whether the header offers the "Assign to me"
+	// CanAssignToMe reports whether the header offers the "Claim"
 	// shortcut through the ordinary assign route: staff holding CapAssignTicket
 	// on an open, unassigned ticket (S1). The workflow claim keeps its own route
 	// and wins when it applies, so one ticket never shows two shortcuts.
@@ -2684,7 +2684,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	teammate := actor.Role == domain.RoleAgent && view.AssignedUser != nil && !holder
 	if teammate {
 		canAssign = false
-		// A claim the reader can act on already offers "Assign to me" in the header.
+		// A claim the reader can act on already offers "Claim" in the header.
 		if !closed && !claim.CanAct {
 			canReassignToMe = true
 			reassignFrom, reassignTo = newDialogPerson(*view.AssignedUser), newDialogPerson(actor)
@@ -3590,7 +3590,11 @@ func (h *TicketHandlers) update(w http.ResponseWriter, r *http.Request) {
 	// actually carries them, so each detail control can post its own field
 	// without a sibling edit riding along.
 	if r.Form.Has("title") {
-		title := r.Form.Get("title")
+		// The detail title is a wrapping textarea with one-line semantics
+		// (issue #544): a line break that reaches the server, from a browser
+		// without scripts or a forged post, is stored as a space, and the
+		// edges and runs of spaces are normalised.
+		title := normalizeTitle(r.Form.Get("title"))
 		u.Title = &title
 	}
 	if r.Form.Has("priority") {
@@ -3614,6 +3618,18 @@ func (h *TicketHandlers) update(w http.ResponseWriter, r *http.Request) {
 		saveFeedback(w, r, saveFeedbackSaved, saveFeedbackSuccess)
 	}
 	h.afterMutation(w, r, id, "ticket_detail")
+}
+
+// titleLineBreaks turns every line break of a title into a space.
+var titleLineBreaks = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
+
+// normalizeTitle is the one-line form of a submitted title (issue #544): line
+// breaks become spaces, a run of spaces becomes one and the edges are trimmed.
+// The detail's script mirrors it before a save, so a title of nothing but
+// blanks is refused at the field as a missing title.
+func normalizeTitle(raw string) string {
+	words := strings.FieldsFunc(titleLineBreaks.Replace(raw), func(r rune) bool { return r == ' ' })
+	return strings.TrimSpace(strings.Join(words, " "))
 }
 
 // renderEditError re-renders the inline detail editor with submitted values.

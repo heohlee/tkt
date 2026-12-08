@@ -70,14 +70,14 @@ you. The same names appear in your list, on the ticket, in notifications and in 
 
 - **Assigned to me**
 - **Available to claim**: tickets waiting on a desk you belong to, when the workflow uses
-  **Claim**. Choose **Claim ticket** to take one.
+  **Claim**. Choose **Claim** on a ticket's row to take it.
 - **Assigned to teammates**: the open tickets of your desks that someone else holds, with who
   holds each one and the step it is on. If you belong to several desks, it lists all of them.
 - **Resolved and closed**: your own finished tickets. A teammate's finished ticket is not listed
   here, but you can still open it from its link.
 
-The header counts each section: "2 open · 5 available · 1 with teammates". The search box and
-the sort order apply to every section.
+Each section heading shows how many tickets it holds. The search box and the sort order apply to
+every section.
 
 Staff can choose **Default sorting** on Tickets to save their default order: newest, priority, or urgency. With scripting, the choice saves immediately; without it, choose **Save preferences**.
 On the staff queue, **Order by** changes the order for the current URL without changing that
@@ -95,8 +95,10 @@ waits in the claimable list.
 
 - **State** moves through **Start**, **Resolve**, **Cancel ticket**, and **Reopen**, offering
   only the actions legal for that ticket.
-- **Reply** is public: the requester reads it and is notified. **Internal note** is staff-only
-  and never shown to the requester, including its attachments.
+- **Reply** is public: the requester reads it and is notified. Check **Internal comment** to write an
+  internal note instead: the reply box takes the internal-comment colour and its button reads
+  **Add internal note**. An internal note is staff-only and never shown to the requester,
+  including its attachments.
 - **Attachments** follow the comment they belong to: a file on an internal note is staff-only,
   any other file is visible to whoever can view the ticket.
 - **Properties** changes the priority and reassigns the ticket when you have permission.
@@ -132,7 +134,7 @@ An agent of another desk cannot view the ticket at all. Leaving a desk, or being
 removes that access at once.
 
 On a ticket still waiting for its desk to claim it, any member of the desk can reply before
-claiming it; **Claim ticket** stays available.
+claiming it; **Claim** stays available.
 
 ### Hold, resolve and close
 

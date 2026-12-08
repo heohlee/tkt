@@ -49,12 +49,11 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 	body := rec.Body.String()
 	// The triage queue's visual language (issue #410, S2): one table per
 	// section, rows that open their ticket, the state/hold/SLA facts beside
-	// the priority, and a live count summary in the page subtitle.
+	// the priority, and the counts in the section headings only (issue #544).
 	// The agent has never opened these tickets and the administrator arranged
 	// them, so every row carries the last-visit mark (issue #415).
 	for _, want := range []string{
 		`<h1 class="page-title">My work</h1>`,
-		`class="page-subtitle agent-summary">1 open · 1 available · 0 with teammates<`,
 		agentHeading("Assigned to me", 1),
 		agentHeading("Available to claim", 1),
 		`id="role-ticket-search"`,
@@ -79,6 +78,7 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 		}
 	}
 	for _, absent := range []string{
+		`agent-summary`, "1 open · 1 available",
 		`name="state"`, `name="priority"`, `name="category_id"`, `name="user_id"`,
 		"Open ticket", "View ticket", "Requester:", "Desk:",
 	} {
@@ -95,11 +95,12 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 	// none, and View stays before Claim in DOM/tab order.
 	completion := "/tickets/" + strconv.FormatInt(claimable.ID, 10) + "/workflow/steps/1/complete"
 	wantForm := `<form class="agent-claim-form" method="post" action="` + completion + `" hx-post="` + completion + `" hx-target="#agent-ticket-list" hx-swap="outerHTML">`
-	if !strings.Contains(body, wantForm) || !strings.Contains(body, ">Claim ticket</button>") {
+	if !strings.Contains(body, wantForm) || !strings.Contains(body, ">Claim</button>") {
 		t.Errorf("claimable row must render the claim control with endpoint %s, got: %s", completion, body)
 	}
 	// S5: Claim is a secondary small control, never the primary accent action.
-	if !strings.Contains(body, `<button class="btn small" type="submit">Claim ticket</button>`) {
+	// Issue #544: it reads "Claim" and names its ticket to assistive technology.
+	if want := `<button class="btn small" type="submit" aria-label="Claim TKT-` + strconv.Itoa(claimable.Number) + `: Claim me now">Claim</button>`; !strings.Contains(body, want) {
 		t.Errorf("claim control must be the secondary small button, got: %s", body)
 	}
 	if strings.Contains(between(t, body, `id="agent-ticket-list"`, `class="tabbar"`), "btn primary") {
@@ -109,11 +110,11 @@ func TestTicketsIndexAgentUsesPersonalAndClaimSections(t *testing.T) {
 		t.Errorf("exactly one claim form expected (assigned rows carry none), got %d", n)
 	}
 	assignedSection := body[strings.Index(body, `id="assigned-tickets-title"`):strings.Index(body, `id="claimable-tickets-title"`)]
-	if strings.Contains(assignedSection, `class="agent-claim-form"`) || strings.Contains(assignedSection, "Claim ticket") {
+	if strings.Contains(assignedSection, `class="agent-claim-form"`) || strings.Contains(assignedSection, ">Claim</button>") {
 		t.Error("assigned row must not render a claim control")
 	}
 	titleIndex := strings.Index(body, `class="queue-title queue-title-changed" href="/tickets/`+strconv.FormatInt(claimable.ID, 10)+`"`)
-	claimIndex := strings.Index(body, ">Claim ticket</button>")
+	claimIndex := strings.Index(body, ">Claim</button>")
 	if titleIndex < 0 || claimIndex < 0 || titleIndex > claimIndex {
 		t.Error("the row title must precede the Claim control in DOM/tab order")
 	}
