@@ -142,8 +142,10 @@ same composition. Preserve each screen's domain and interaction contract.
   scripting) that grows to its content through field-sizing, so a long title wraps above the
   actions at every width instead of clipping. A save normalises the title in the browser and
   on the server alike (line breaks become spaces, runs of spaces one, the edges trimmed), so a
-  title of blanks is refused at the field as missing. The hidden Save keeps its place
-  (`visibility:hidden`), so the first keystroke reveals it without moving anything.
+  title of blanks is refused at the field as missing. Save takes no room on the title's row:
+  it sits at the right end of the back-link line above (`position:absolute` in `.detail-head`,
+  `visibility:hidden` until the title changes), so the state pill follows the title at every
+  width and the first keystroke reveals Save without moving anything (issue #544).
 - The composer's Internal checkbox switches the composer's state without script: the card and
   its field take `--internal-comment-bg` with a `--line-strong` edge, and the submit swaps
   its visible label from Reply to Add internal note (two spans stacked in one grid cell, one
@@ -199,9 +201,11 @@ same composition. Preserve each screen's domain and interaction contract.
   column only grows with the window. The agent's sections are tighter from 1100 to 1279px and
   take their wider widths from 1280px; a new section reuses the `agent-table` class and
   inherits those ranges. `Assigned to teammates` (issue #543, `agent-table-teammates`) adds an
-  Assignee column, so it sets its own widths in both ranges; its holder's name
-  (`.queue-assignee-name` inside the staff queue's `.queue-assignee`) ends in an ellipsis in the
-  column and on the card, whole in its `title`.
+  Assignee column, so it sets its own widths in both ranges and stays cards up to 1199px (a
+  scoped copy of the card rules in `styles.html`): at 1100px its Ticket column got 162px, from
+  1200px it gets at least 260px. A long assignee name (`.queue-assignee-name` inside
+  `.queue-assignee`, in the teammates section and the staff queue alike) ends in an ellipsis in
+  the column and on the card, whole in its `title`.
 - A row's relative time (`.card-timestamp`) shows its full date in a tooltip; in the table
   layout (from 1100px) the tooltip opens leftwards (`right:0`) so it never widens the clipped
   `.queue-shell`.

@@ -317,7 +317,9 @@
    that width the fixed columns, the SLA one included, left the Ticket column
    too narrow to read or pushed the table past its frame. Each row becomes a
    12px card and each cell a label and value grid; a value hugs its content,
-   and the on-hold chip sits beside the state badge on the State row. */
+   and the on-hold chip sits beside the state badge on the State row. My work's
+   Assigned to teammates, one column wider, repeats these cards up to 1199px in
+   styles.html so its Ticket column starts at 260px. */
 @media(max-width:1099px){
   .tickets-screen .queue-shell{overflow:visible;background:transparent;padding:0}
   .tickets-screen .queue,.tickets-screen .queue tbody,.tickets-screen .queue tr,.tickets-screen .queue td{display:block;width:100%}

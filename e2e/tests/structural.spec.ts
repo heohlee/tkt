@@ -716,15 +716,16 @@ test.describe("Structural — a 50-character name at every width (issue #544)", 
     ]);
   });
 
-  test("My work's three sections are cards below 1100px and tables from there", async ({
+  test("My work's sections are cards below 1100px, teammates below 1200px, and tables from there", async ({
     page,
   }) => {
     // Issue #544 turned My work into cards below 1100px; issue #543 added Assigned to
     // teammates, whose Assignee column the card must carry too. The long name sees all three
     // sections populated: two tickets assigned, two to claim, Bruno's with a teammate.
-    // 1100px is the first table width, where the sections take their tight columns.
+    // 1100px is the first table width, where the sections take their tight columns; the
+    // teammates table, one column wider, starts at 1200px with a Ticket column of 260px.
     await loginAs(page, fx.agent.email, fx.agent.password);
-    for (const width of [...widths, 1100]) {
+    for (const width of [...widths, 1100, 1199, 1200]) {
       await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
       await page.goto(base() + "/tickets");
       await expect(page.locator("#agent-ticket-list h2.agent-queue-title")).toHaveText([
@@ -733,11 +734,12 @@ test.describe("Structural — a 50-character name at every width (issue #544)", 
         "Assigned to teammates · 1",
       ]);
       await assertNoHorizontalOverflow(page, width);
-      for (const table of [
-        "table.agent-table:not(.agent-table-claimable):not(.agent-table-teammates)",
-        "table.agent-table-claimable",
-        "table.agent-table-teammates",
-      ]) {
+      for (const [table, firstTable] of [
+        ["table.agent-table:not(.agent-table-claimable):not(.agent-table-teammates)", 1100],
+        ["table.agent-table-claimable", 1100],
+        ["table.agent-table-teammates", 1200],
+      ] as const) {
+        const cards = width < firstTable;
         const fit = await page
           .locator(table)
           .first()
@@ -768,26 +770,26 @@ test.describe("Structural — a 50-character name at every width (issue #544)", 
             };
           });
         const where = `${table} @ ${width}px at ${page.url()}`;
-        expect(fit.display, `cards below 1100px, a table from there: ${where}`).toBe(
-          width < 1100 ? "block" : "table",
+        expect(fit.display, `cards below ${firstTable}px, a table from there: ${where}`).toBe(
+          cards ? "block" : "table",
         );
         expect(fit.content, `the section fits its frame: ${where}`).toBeLessThanOrEqual(fit.frame);
         for (const cell of fit.cells) {
           if (!cell.label) continue; // the claim control has no label
           expect(cell.width, `${cell.label} is not squeezed: ${where}`).toBeGreaterThanOrEqual(
-            width < 1100 ? 120 : 40,
+            cards ? 120 : 40,
           );
           expect(cell.right, `${cell.label} ends inside its row: ${where}`).toBeLessThanOrEqual(
             fit.row.right + 0.5,
           );
           expect(cell.spills, `${cell.label} fits its cell: ${where}`).toBe(false);
         }
-        if (width >= 1100) {
+        if (!cards) {
           const ticket = fit.cells.find((c) => c.label === "Ticket");
           expect(
             ticket?.width ?? 0,
             `the Ticket column is readable: ${where}`,
-          ).toBeGreaterThanOrEqual(100);
+          ).toBeGreaterThanOrEqual(width === firstTable && firstTable === 1200 ? 260 : 100);
         }
       }
       // The teammates card carries every fact of its row, Step and Assignee included.
@@ -837,6 +839,42 @@ test.describe("Structural — a 50-character name at every width (issue #544)", 
       if (width <= 640 || width >= 1100) {
         expect(fit.cut, `a 50-character name is cut @ ${width}px`).toBe(true);
       }
+      expect(fit.right, `the name stays inside its cell @ ${width}px`).toBeLessThanOrEqual(
+        fit.cellRight + 0.5,
+      );
+      await assertNoHorizontalOverflow(page, width);
+    }
+  });
+
+  test("the staff queue's long assignee ends in an ellipsis in its cell and card", async ({
+    page,
+  }) => {
+    // The staff queue's Assignee cell cut the 50-character name mid-letter at 1100px and up
+    // (issue #544): like Assigned to teammates, the name ends in an ellipsis, whole in its title.
+    await loginAsSeeded(page);
+    for (const width of [...widths, 1100]) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + "/tickets");
+      const row = page
+        .locator("#queue-results tr.queue-row")
+        .filter({ has: page.getByRole("link", { name: fx.assignedTitle, exact: true }) });
+      await expect(row, `@ ${width}px at ${page.url()}`).toHaveCount(1);
+      const name = row.locator(".queue-assignee-name");
+      await expect(name).toHaveText(longAgentName);
+      await expect(name).toHaveAttribute("title", longAgentName);
+      const fit = await name.evaluate((el) => {
+        const holder = el.closest(".queue-assignee") as HTMLElement;
+        const cell = el.closest("td") as HTMLElement;
+        return {
+          ellipsis: getComputedStyle(el).textOverflow,
+          // The holder clips nothing itself: the name shrinks and ends in its ellipsis.
+          clipped: holder.scrollWidth > holder.clientWidth + 1,
+          right: el.getBoundingClientRect().right,
+          cellRight: cell.getBoundingClientRect().right,
+        };
+      });
+      expect(fit.ellipsis, `the name ends in an ellipsis @ ${width}px`).toBe("ellipsis");
+      expect(fit.clipped, `the cell clips no letter @ ${width}px`).toBe(false);
       expect(fit.right, `the name stays inside its cell @ ${width}px`).toBeLessThanOrEqual(
         fit.cellRight + 0.5,
       );
