@@ -590,6 +590,67 @@ test.describe("Ticket detail", () => {
     ).toBeGreaterThanOrEqual(metrics.lineHeight * 2.5);
   });
 
+  test("a short title keeps its state pill beside it, and Save takes no room on its row", async ({
+    page,
+  }) => {
+    // Issue #544: the hidden Save once kept its width inline, leaving a gap of about 60px
+    // between a short title and its state pill. Save now sits at the end of the line above
+    // the title, so the pill follows the title at every width and the first keystroke
+    // moves neither the title's row, the pill's nor the line under them.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAsSeeded(page);
+    const title = "Battery swollen " + Date.now().toString(36).slice(-4);
+    const id = await createTicketViaUi(page, {
+      title,
+      description: "short title probe",
+      category: "General",
+      priority: "high",
+    });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
+      await page.goto(base() + `/tickets/${id}`);
+      const field = page.locator("#ticket-title");
+      const pill = page.locator("#ticket-detail .detail-state");
+      const save = page.locator("#ticket-detail .title-save");
+      await expect(field).toHaveValue(title);
+      await expect(save).toBeHidden();
+      const fieldBox = await field.boundingBox();
+      const pillBox = await pill.boundingBox();
+      if (!fieldBox || !pillBox) throw new Error(`no title or pill box @ ${width}px`);
+      const gap = pillBox.x - (fieldBox.x + fieldBox.width);
+      expect(gap, `the pill follows the title @ ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(gap, `the pill follows the title @ ${width}px`).toBeLessThanOrEqual(12);
+      expect(pillBox.y, `the pill shares the title's row @ ${width}px`).toBeLessThan(
+        fieldBox.y + fieldBox.height,
+      );
+
+      const meta = await page.locator("#ticket-detail .detail-meta").boundingBox();
+      await field.press("End");
+      await field.pressSequentially("x");
+      await expect(save, `Save shows on the first keystroke @ ${width}px`).toBeVisible();
+      // The field grows by one letter and the pill with it; neither changes row.
+      const typed = await field.boundingBox();
+      expect(typed?.y, `the title keeps its row @ ${width}px`).toBe(fieldBox.y);
+      expect(typed?.height, `the title keeps its height @ ${width}px`).toBe(fieldBox.height);
+      expect((await pill.boundingBox())?.y, `the pill keeps its row @ ${width}px`).toBe(pillBox.y);
+      expect(
+        await page.locator("#ticket-detail .detail-meta").boundingBox(),
+        `the line under the title stays put @ ${width}px`,
+      ).toEqual(meta);
+      const saveBox = await save.boundingBox();
+      expect(
+        saveBox && saveBox.x + saveBox.width,
+        `Save inside the viewport @ ${width}px`,
+      ).toBeLessThanOrEqual(width);
+      expect(
+        saveBox && saveBox.y + saveBox.height,
+        `Save stays above the title text @ ${width}px`,
+      ).toBeLessThanOrEqual(fieldBox.y + 8);
+      await field.press("Escape");
+      await expect(save).toBeHidden();
+    }
+  });
+
   test("comment form hidden on closed states; requester-owned close blocked", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const obs = collectObservability(page);

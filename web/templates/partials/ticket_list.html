@@ -9,7 +9,7 @@
           <td class="num" data-label="{{t "tickets.list.col_id"}}">{{ticketNumber .Number}}</td>
           <td class="cell-title" data-label="{{t "tickets.list.col_ticket"}}">{{if .Changed}}<span class="visually-hidden">{{t "tickets.list.changed"}}</span>{{end}}<a class="queue-title{{if .Changed}} queue-title-changed{{end}}" href="/tickets/{{.ID}}">{{.Title}}</a><span class="queue-requester">{{.RequesterName}}</span></td>
           <td class="cell-muted queue-category" data-label="{{t "tickets.list.col_category"}}">{{.CategoryName}}</td>
-          <td data-label="{{t "tickets.list.col_assignee"}}">{{if .AssigneeName}}<span class="queue-assignee"><span class="queue-mark" aria-hidden="true">{{initials .AssigneeName}}</span>{{.AssigneeName}}</span>{{else}}<span class="queue-assignee queue-unassigned">{{t "tickets.list.unassigned"}}</span>{{end}}</td>
+          <td data-label="{{t "tickets.list.col_assignee"}}">{{if .AssigneeName}}<span class="queue-assignee"><span class="queue-mark" aria-hidden="true">{{initials .AssigneeName}}</span><span class="queue-assignee-name" title="{{.AssigneeName}}">{{.AssigneeName}}</span></span>{{else}}<span class="queue-assignee queue-unassigned">{{t "tickets.list.unassigned"}}</span>{{end}}</td>
           <td class="priority {{.Priority}}" data-label="{{t "tickets.list.col_priority"}}"><span class="ticket-priority-value">{{priorityLabel .Priority}}</span></td>
           <td data-label="{{t "tickets.list.col_state"}}">{{template "state_badge" .State}}{{if .OnHoldSince}} {{template "hold_chip" .}}{{end}}</td>
 {{if $.ShowSLA}}          <td data-label="{{t "tickets.list.col_sla"}}">{{if .SLA}}{{template "sla_state_dot" .SLA.State}}{{end}}</td>
