@@ -2765,8 +2765,10 @@ test.describe("Ticket detail", () => {
   });
 
   // Issue #545, S5: the bell's own poll carries the page's activity mark, and the
-  // answer shows "New activity · Refresh" at the top of Activity; Refresh swaps
-  // the detail in place and keeps the composer's draft, Internal and files.
+  // answer shows "New activity · Refresh" under the ticket header, in view at
+  // 1440×900 and 390×844 in either Activity order; Refresh swaps the detail in
+  // place, keeps the composer's draft, Internal and files, and brings the
+  // newest entry into view.
   test("an open ticket says New activity when someone else changes it and Refresh keeps the draft", async ({
     page,
     browser,
@@ -2789,18 +2791,49 @@ test.describe("Ticket detail", () => {
     await expect(slot).toBeEmpty();
 
     // One bell poll, triggered by the event the bell already listens to.
-    const poll = async () => {
-      const answer = page.waitForResponse(
+    const poll = async (on: Page = page) => {
+      const answer = on.waitForResponse(
         (r) =>
           new URL(r.url()).pathname === "/notifications/count" && r.request().method() === "GET",
       );
-      await page.evaluate(() =>
+      await on.evaluate(() =>
         document.body.dispatchEvent(new CustomEvent("notifications:changed")),
       );
       const response = await answer;
       expect(response.status()).toBe(200);
       expect(await response.request().headerValue("HX-Request")).toBe("true");
       return new URL(response.url()).searchParams;
+    };
+
+    // Unscrolled, the shown notice lies inside the viewport under the header,
+    // and every header action is still the element drawn at its centre.
+    const noticeInView = async (on: Page, order: string) => {
+      for (const size of [
+        { width: 1440, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        await on.setViewportSize(size);
+        // The phone's sidebar slides off after the resize; wait for it.
+        if (size.width <= 640) await expect(on.locator("#sidebar")).toBeHidden();
+        await on.evaluate(() => window.scrollTo(0, 0));
+        const box = await on.locator("#activity-notice .activity-notice").boundingBox();
+        const header = await on.locator("#ticket-detail .detail-header").boundingBox();
+        if (!box || !header) throw new Error(`no notice or header box at ${on.url()}`);
+        expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+        expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+        const actions = await on.evaluate(() =>
+          [...document.querySelectorAll("#ticket-detail .detail-actions .btn")].map((b) => {
+            const r = b.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return { label: b.textContent?.trim(), clickable: !!hit && b.contains(hit) };
+          }),
+        );
+        expect(actions.length).toBeGreaterThan(0);
+        expect(actions.filter((a) => !a.clickable)).toEqual([]);
+      }
+      await on.setViewportSize({ width: 1280, height: 800 });
     };
 
     const draft = `Half a reply ${unique}`;
@@ -2836,9 +2869,12 @@ test.describe("Ticket detail", () => {
     await expect(notice).toHaveText("New activity·Refresh");
     await expect(notice).toHaveCSS("border-top-width", "0px");
     await expect(notice).toHaveCSS("box-shadow", "none");
-    // A plain row at the top of Activity, never the floating toast.
-    await expect(page.locator(".detail-activity > #activity-notice + #timeline")).toHaveCount(1);
+    // A plain row first in the main column, above Description, never the toast.
+    await expect(
+      page.locator(".cards > .conversation > #activity-notice:first-child + .card h2"),
+    ).toHaveText("Description");
     await expect(page.locator("#save-feedback")).not.toContainText("New activity");
+    await noticeInView(page, "newest-first");
     // The page never refreshes by itself, and a shown notice stops the mark.
     await expect(page.locator("#timeline")).not.toContainText(`Olga answers ${unique}`);
     expect((await poll()).has("activity_ticket")).toBe(false);
@@ -2853,6 +2889,12 @@ test.describe("Ticket detail", () => {
     await expect(page.locator("#timeline")).toContainText(`Olga answers ${unique}`);
     await expect(slot).toBeEmpty();
     await expect(page.locator("#ticket-detail .detail-activity h2")).toBeFocused();
+    await expect(
+      page
+        .locator("#timeline > .timeline-entry")
+        .first()
+        .filter({ hasText: `Olga answers ${unique}` }),
+    ).toBeInViewport();
     await expect(page.locator("#comment-body")).toHaveValue(draft);
     await expect(page.locator("#comment-internal")).toBeChecked();
     expect(
@@ -2907,6 +2949,40 @@ test.describe("Ticket detail", () => {
     await swapped;
     await page.unroute("**/notifications/count*");
     await expect(slot).toBeEmpty();
+
+    // Read oldest first (Olga's own preference, so no shared account changes):
+    // the notice keeps its place under the header, and Refresh scrolls down to
+    // the newest entry at the end of Activity.
+    const olgaContext = await browser.newContext();
+    try {
+      const olga = await olgaContext.newPage();
+      await olga.setViewportSize({ width: 1280, height: 800 });
+      await loginAs(olga, other.email, other.password);
+      await olga.goto(base() + path);
+      await olga.locator(".detail-order button").click();
+      await expect(olga.locator('.detail-order input[name="order"]')).toHaveValue("newest");
+      expect((await poll(olga)).get("activity_ticket")).toBe(ticketID);
+      await page.locator("#comment-body").fill(`Seeded closes in ${unique}`);
+      await page.locator("#comment-internal").uncheck();
+      await page.locator("#comment-attachments").setInputFiles([]);
+      await page.locator("#ticket-detail .comment-submit").click();
+      await expect(page.locator("#timeline")).toContainText(`Seeded closes in ${unique}`);
+      await poll(olga);
+      await expect(olga.locator("#activity-notice .activity-notice")).toHaveText(
+        "New activity·Refresh",
+      );
+      await noticeInView(olga, "oldest-first");
+      await olga.locator("#activity-notice").getByRole("button", { name: "Refresh" }).click();
+      await expect(olga.locator("#ticket-detail .detail-activity h2")).toBeFocused();
+      await expect(
+        olga
+          .locator("#timeline > .timeline-entry")
+          .last()
+          .filter({ hasText: `Seeded closes in ${unique}` }),
+      ).toBeInViewport();
+    } finally {
+      await olgaContext.close();
+    }
   });
 
   test("a requester's ticket offers no saved replies, mentions or following", async ({ page }) => {

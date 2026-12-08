@@ -168,12 +168,16 @@ same composition. Preserve each screen's domain and interaction contract.
   used only when it would hold two or more secondary actions, never for a single one.
   Actions needing a reason or confirmation open a dialog; Escape and the dialog's own
   Cancel both close it and return focus to the control that opened it.
-- The "New activity · Refresh" notice (`.activity-notice`, issue #545) is a plain row at the
-  top of the Activity card, on `--accent-soft` with an accent dot and no border, shadow or
-  dismiss, so it never reads as the `Saved` toast. Its slot is an empty `role="status"`
-  region rendered with the detail; Refresh re-renders `#ticket-detail` in place (the
-  composer's preserve handles keep the draft, Internal and the chosen files) and moves the
-  focus to the Activity heading. The page never refreshes by itself.
+- The "New activity · Refresh" notice (`.activity-notice`, issue #545) is a plain row
+  directly under the ticket header, first in the main column above Description, so it is
+  in view without scrolling at 1440×900 and 390×844 in either Activity order; it pushes the
+  content below it down and never overlays the header actions. It sits on `--accent-soft`
+  with an accent dot and no border, shadow or dismiss, so it never reads as the `Saved`
+  toast. Its slot is an empty, zero-height `role="status"` region rendered with the detail
+  for every reader; Refresh re-renders `#ticket-detail` in place (the composer's preserve
+  handles keep the draft, Internal comment and the chosen files), moves the focus to the
+  Activity heading and scrolls the newest entry into view (instantly under
+  `prefers-reduced-motion`). The page never refreshes by itself.
 - The requester's resolution confirmation is the `.resolution-confirmation` card with
   confirm and reject choices in one ordinary form.
 - The header has three tiers for staff (issue #543), decided by the change scope, not by

@@ -267,3 +267,27 @@ func TestTicketActivityNoticeAddsNoPollingLoop(t *testing.T) {
 		t.Fatalf("the slot is not empty on render: %.120s", rest)
 	}
 }
+
+var noticeUnderHeaderPattern = regexp.MustCompile(`<div class="cards">\s*<div class="conversation">\s*<div id="activity-notice" role="status"[^>]*></div>\s*<div class="card">\s*<h2>Description</h2>`)
+
+// The slot sits directly under the ticket header, first in the main column
+// above Description, so the notice shows without scrolling: the same place for
+// the administrator, the assignee reading Activity oldest first, a desk
+// teammate and the requester.
+func TestTicketActivityNoticeSlotSitsUnderTheHeader(t *testing.T) {
+	d := newDeskHTTP(t)
+	if err := d.h.store.TimelineOrderPreferences().SetTimelineOrder(t.Context(), d.people["assignee"].ID, application.TimelineOrderOldest); err != nil {
+		t.Fatalf("assignee reads oldest first: %v", err)
+	}
+	for _, kind := range []string{"admin", "assignee", "teammate", "requester"} {
+		rec := d.get(t, kind, d.path(""))
+		activityMark(t, rec)
+		body := rec.Body.String()
+		if !noticeUnderHeaderPattern.MatchString(body) {
+			t.Errorf("%s: the notice slot is not first in the main column, above Description: %.300s", kind, between(t, body, `<div class="cards">`, `<h2>`))
+		}
+		if n := strings.Count(body, `id="activity-notice"`); n != 1 {
+			t.Errorf("%s: %d notice slots, want 1", kind, n)
+		}
+	}
+}

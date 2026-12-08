@@ -1251,14 +1251,23 @@
   });
 
   // Refresh removes its own button with the swap, so the focus moves to the
-  // Activity heading instead of falling back to the page.
+  // Activity heading instead of falling back to the page, and the page scrolls
+  // to the newest entry: the notice sits under the header, far from Activity.
   document.addEventListener("htmx:afterSettle", (event) => {
     const source = event.detail.requestConfig && event.detail.requestConfig.elt;
     if (!(source instanceof Element) || !source.hasAttribute("data-activity-refresh")) return;
-    const heading = document.querySelector("#ticket-detail .detail-activity h2");
+    const activity = document.querySelector("#ticket-detail .detail-activity");
+    const heading = activity && activity.querySelector("h2");
     if (!heading) return;
     heading.tabIndex = -1;
-    heading.focus();
+    heading.focus({ preventScroll: true });
+    // The reader's order decides which end is newest; the entries' instants say it.
+    const entries = activity.querySelectorAll("#timeline > .timeline-entry");
+    const at = (entry) => Date.parse(entry?.querySelector("time[datetime]")?.dateTime ?? "");
+    const last = entries[entries.length - 1];
+    const newest = at(last) > at(entries[0]) ? last : entries[0];
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    (newest || heading).scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
   });
 
   const initialize = () => {

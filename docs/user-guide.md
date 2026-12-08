@@ -206,9 +206,10 @@ the ticket to **in progress** after a claim or to **resolved** when the last ste
 signed **System**.
 
 While a ticket is open, a change someone else makes that you can see (a comment, a state or hold
-change, an assignment, a step) shows **New activity · Refresh** at the top of the activity, within
-the bell's next check. The page never reloads by itself; **Refresh** brings the ticket up to date
-and keeps the reply you are writing, its **Internal** box and the files you chose.
+change, an assignment, a step) shows **New activity · Refresh** right under the ticket's title,
+within the bell's next check. The page never reloads by itself; **Refresh** brings the ticket up
+to date, takes you to the newest entry in the activity, and keeps the reply you are writing, its
+**Internal comment** box and the files you chose.
 
 ## Notifications and preferences
 
