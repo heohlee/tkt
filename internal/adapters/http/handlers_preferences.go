@@ -322,7 +322,7 @@ func queueOrderReturnHref(raw string) string {
 	if filters.SortExplicit && filters.Sort == sortNewest {
 		values.Set("sort", sortNewest)
 	}
-	for _, key := range []string{"assigned_page", "done_page", "claimable_page"} {
+	for _, key := range []string{"assigned_page", "done_page", "claimable_page", "teammates_page"} {
 		if page := parseID(query.Get(key)); page > 1 {
 			values.Set(key, strconv.FormatInt(page, 10))
 		}

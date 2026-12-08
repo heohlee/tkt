@@ -207,6 +207,13 @@ Cada entrada de la actividad nombra quién la hizo. Lo que un flujo hace por su 
 el ticket a **en curso** después de una toma o a **resuelto** cuando se completa el último paso,
 va firmado por **Sistema**.
 
+Mientras un ticket está abierto, un cambio que otra persona hace y que podés ver (un comentario,
+un cambio de estado o de espera, una asignación, un paso) muestra **Actividad nueva · Actualizar**
+justo debajo del título del ticket, en la próxima consulta de la campana. La página nunca se
+recarga sola; **Actualizar** pone el ticket al día, te lleva a la entrada más nueva de la
+actividad y conserva la respuesta que estás escribiendo, su casilla **Comentario interno** y los
+archivos que elegiste.
+
 ## Notificaciones y preferencias
 
 La campana reúne lo que pasó en los tickets que podés ver: asignaciones, comentarios nuevos,

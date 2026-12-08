@@ -2,12 +2,14 @@ package httpadapter
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/heohlee/tkt/internal/application"
 	"github.com/heohlee/tkt/internal/domain"
 )
 
@@ -168,6 +170,65 @@ func TestDesksPageDrawerManagesMembersOnTheDesksPage(t *testing.T) {
 	}
 }
 
+// Issue #545, S1: the drawer saves each member change at once, so the same
+// response refreshes the Desks table behind it out of band; closing the drawer
+// then shows the new agent count without a reload. A refused change leaves the
+// table alone.
+func TestDesksPageMemberChangeRefreshesTheTableBehindTheDrawer(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(context.Background(), *h.admin, "Service desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := seedUserRole(t, h.store, "Ana Gómez", "ana@tkt.test", domain.RoleAgent)
+	general := deskIDNamed(t, h, "General")
+	agentsCell := func(t *testing.T, body string, id int64) string {
+		t.Helper()
+		background := `<div id="categories-background" hx-swap-oob="outerHTML">`
+		start := strings.Index(body, background)
+		if start < 0 {
+			t.Fatalf("member change does not refresh the Desks table out of band: %s", body)
+		}
+		row := body[start:]
+		at := strings.Index(row, `data-desk-id="`+itoa(id)+`"`)
+		if at < 0 {
+			t.Fatalf("refreshed table has no row for desk %d: %s", id, row)
+		}
+		row = row[at:]
+		row = row[:strings.Index(row, "</tr>")]
+		cell := row[strings.Index(row, `data-label="Agents"`):]
+		return cell[:strings.Index(cell, "</td>")]
+	}
+
+	added := h.postForm(t, "/desks/"+itoa(desk.ID)+"/members", url.Values{"user_id": {itoa(agent.ID)}, "context": {"desks"}}, true)
+	body := added.Body.String()
+	if added.Code != http.StatusOK || added.Header().Get("HX-Retarget") != "#category-drawer-host" || !strings.Contains(body, `<div id="category-drawer-host"`) {
+		t.Fatalf("member added = %d %q: %s", added.Code, added.Header().Get("HX-Retarget"), body)
+	}
+	if got := agentsCell(t, body, desk.ID); got != `data-label="Agents">1` {
+		t.Errorf("Service desk agents after adding a member = %q, want 1", got)
+	}
+	if got := agentsCell(t, body, general); !strings.Contains(got, "No agents") {
+		t.Errorf("General agents changed with another desk's member: %q", got)
+	}
+	if strings.Count(body, `id="category-drawer-host"`) != 1 {
+		t.Errorf("the response must carry exactly one drawer: %s", body)
+	}
+
+	removed := h.postForm(t, "/desks/"+itoa(desk.ID)+"/members/"+itoa(agent.ID)+"/delete", url.Values{"context": {"desks"}}, true)
+	if removed.Code != http.StatusOK {
+		t.Fatalf("member removed = %d", removed.Code)
+	}
+	if got := agentsCell(t, removed.Body.String(), desk.ID); !strings.Contains(got, "No agents") {
+		t.Errorf("Service desk agents after removing its only member = %q, want No agents", got)
+	}
+
+	refused := h.postForm(t, "/desks/"+itoa(desk.ID)+"/members", url.Values{"user_id": {"0"}, "context": {"desks"}}, true)
+	if refused.Code != http.StatusBadRequest || strings.Contains(refused.Body.String(), "hx-swap-oob") {
+		t.Errorf("a refused member change = %d and must not touch the table: %s", refused.Code, refused.Body.String())
+	}
+}
+
 func TestDesksPageRefusesAgents(t *testing.T) {
 	h := newHarness(t)
 	agent := seedUserRole(t, h.store, "Agent", "agent@tkt.test", domain.RoleAgent)
@@ -190,3 +251,40 @@ func TestDesksPageRefusesAgents(t *testing.T) {
 		t.Errorf("an agent request wrote a desk")
 	}
 }
+
+// Issue #545: once a member change is saved, a failing re-read of the Desks
+// table must not turn the saved change into a 500; the drawer answers alone
+// and the table stays as it was.
+func TestDesksPageMemberChangeSurvivesAFailingTableRead(t *testing.T) {
+	h := newHarness(t)
+	desk, err := h.desks.Create(context.Background(), *h.admin, "Service desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := seedUserRole(t, h.store, "Ana Gómez", "ana@tkt.test", domain.RoleAgent)
+	mux := http.NewServeMux()
+	catalog := application.NewCatalogService(failingDeskTable{h.store.CatalogStore()}, h.store.CategoryStore(), h.clock)
+	NewDeskHandlers(h.desks, h.renderer).WithCatalog(catalog).Register(mux)
+	req := httptest.NewRequest(http.MethodPost, "/desks/"+itoa(desk.ID)+"/members", strings.NewReader(url.Values{"user_id": {itoa(agent.ID)}, "context": {"desks"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", sessionCookie+"="+h.adminSession.ID)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	h.mw.Wrap(mux).ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || strings.Contains(body, "hx-swap-oob") || !strings.Contains(body, "Ana Gómez") {
+		t.Fatalf("saved member change with a failing table read = %d: %s", rec.Code, body)
+	}
+	if n := scanOneInt(t, h.rawDB(t), `SELECT COUNT(*) FROM desk_members WHERE desk_id = ? AND user_id = ?`, desk.ID, agent.ID); n != 1 {
+		t.Fatalf("the member change must stay saved, got %d rows", n)
+	}
+}
+
+// failingDeskTable is the failure seam of the Desks table read.
+type failingDeskTable struct{ application.CatalogStore }
+
+func (failingDeskTable) ListTreeDesks(context.Context) ([]domain.CatalogDesk, error) {
+	return nil, errors.New("desk table read failed")
+}
+
+func (failingDeskTable) ListDefaultSLACategories(context.Context) ([]int64, error) { return nil, nil }

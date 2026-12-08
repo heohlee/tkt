@@ -5,7 +5,7 @@
   confirmation reuse the Categories screen's mechanics (categories.js), which
   is why the swapped region keeps the categories-background id.
 */}}
-{{define "desks_background"}}<div id="categories-background">
+{{define "desks_background"}}<div id="categories-background"{{if .SwapOOB}} hx-swap-oob="outerHTML"{{end}}>
   <header class="users-header command-header">
     <div>
       <h1 class="command-title">{{t "desks.title"}}</h1>
@@ -33,3 +33,7 @@
     </table>
   </section>
 </div>{{end}}
+{{/* desk_member_change answers a saved member change (issue #545, S1): the
+     drawer re-renders in place and the table behind it is refreshed out of
+     band, so closing the drawer shows the new agent count without a reload. */}}
+{{define "desk_member_change"}}{{template "category_drawer" .Drawer}}{{template "desks_background" .}}{{end}}

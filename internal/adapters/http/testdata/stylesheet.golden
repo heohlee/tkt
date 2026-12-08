@@ -974,6 +974,11 @@
   .detail-activity-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
   .detail-activity-head h2{margin:0}
   .detail-order{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+  .activity-notice{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px 0 12px;margin-bottom:12px;border-radius:8px;background:var(--accent-soft);font-size:13px;color:var(--ink)}
+  .activity-notice::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+  .activity-notice b{font-weight:600;color:var(--ink-strong)}
+  .activity-notice-sep{color:var(--ink-soft)}
+  .activity-notice-refresh{border:0;background:transparent;padding:3px 4px;margin-block:-3px;color:var(--accent-ink);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer;border-radius:8px}
   .detail-steps:has(.workflow-pending-action){border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   .detail-steps .workflow-pending{margin-top:0}
   .detail-steps .workflow-pending::before{content:none}

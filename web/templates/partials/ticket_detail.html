@@ -38,7 +38,8 @@
   </div>
   <div class="cards">
     <div class="conversation">
-      <div class="card">
+{{with .ActivityMark}}        <div id="activity-notice" role="status" data-activity-ticket="{{$.View.Ticket.ID}}" data-activity-audit="{{.AuditID}}" data-activity-comment="{{.CommentID}}"></div>
+{{end}}      <div class="card">
         <h2>{{t "tickets.detail.description"}}</h2>
         {{if .View.Ticket.Description}}<p class="ticket-description">{{.View.Ticket.Description}}</p>{{else}}<p class="empty">{{t "tickets.detail.no_description"}}</p>{{end}}
 {{if .Attachments}}        <ul class="attachments" aria-label="{{t "tickets.detail.attachments"}}">{{range .Attachments}}<li><a class="attachment-name" href="/attachments/{{.ID}}">{{.FileName}}</a> <span class="attachment-size">{{fileSize .Size}}</span></li>{{end}}</ul>

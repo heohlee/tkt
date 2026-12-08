@@ -3,6 +3,7 @@ package httpadapter
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -74,6 +75,13 @@ const notificationsPanelLimit = 20
 // number is never a "0" the reader has to interpret.
 type notificationBell struct {
 	Unread int
+	// ActivityTicket names the open ticket whose "New activity" notice the
+	// answer carries out of band (issue #545, S5); zero carries none, which is
+	// always the case for the shell's initial render. ActivityMark is the mark
+	// the answer was computed for, so the page drops a notice that arrives after
+	// its slot was re-rendered with a newer one.
+	ActivityTicket int64
+	ActivityMark   application.VisitMark
 }
 
 // notificationRow is ONE rendered notification: the ticket it is about, what
@@ -148,7 +156,37 @@ func (h *NotificationHandlers) count(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, mapErrorMsg(r, err), statusFor(err))
 		return
 	}
-	h.renderer.RenderFragment(w, r, "notification_bell", notificationBell{Unread: unread}, http.StatusOK)
+	// The notice is a hint riding the bell: a failed lookup answers the count
+	// with no notice instead of stopping the badge from updating.
+	activity, mark, err := h.ticketActivity(r, actor)
+	if err != nil {
+		log.Printf("httpadapter: ticket activity: %v (answering the bell without a notice)", err)
+		activity = 0
+	}
+	h.renderer.RenderFragment(w, r, "notification_bell", notificationBell{Unread: unread, ActivityTicket: activity, ActivityMark: mark}, http.StatusOK)
+}
+
+// ticketActivity answers the open ticket's "New activity" notice on the bell's
+// own poll (issue #545, S5), so an open ticket costs no request of its own: on a
+// ticket page the detail script adds the mark that page rendered
+// (activity_ticket, activity_audit, activity_comment) to this request, and it
+// costs ONE indexed query only while a mark is sent. The answer is the ticket
+// id when somebody else changed something the reader may see since, else zero.
+// A missing or malformed mark answers zero without a query.
+func (h *NotificationHandlers) ticketActivity(r *http.Request, actor domain.User) (int64, application.VisitMark, error) {
+	q := r.URL.Query()
+	id := parseID(q.Get("activity_ticket"))
+	audit, auditErr := strconv.ParseInt(q.Get("activity_audit"), 10, 64)
+	comment, commentErr := strconv.ParseInt(q.Get("activity_comment"), 10, 64)
+	if id == 0 || auditErr != nil || commentErr != nil || audit < 0 || comment < 0 {
+		return 0, application.VisitMark{}, nil
+	}
+	mark := application.VisitMark{AuditID: audit, CommentID: comment}
+	changed, err := application.TicketActivitySince(r.Context(), h.tickets, actor, id, mark)
+	if err != nil || !changed {
+		return 0, application.VisitMark{}, err
+	}
+	return id, mark, nil
 }
 
 // panel renders the notification center (S14): the newest notifications of the

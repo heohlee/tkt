@@ -329,8 +329,51 @@ func (h *TicketHandlers) renderMetricsDetail(w http.ResponseWriter, r *http.Requ
 	if data.Attainment.Cohort > 0 {
 		data.AttainmentChart = metricsAttainmentChart(h.metricsTranslator(r), data.Attainment)
 	}
-	detail := ticketMetricsDetailData{pageData: page, ticketMetricsData: data, BackHref: metricsReturnHref(r.URL.Query().Get("return"))}
+	backHref := metricsReturnHref(r.URL.Query().Get("return"))
+	if data.Error == "" {
+		// An applied filter becomes the page URL, so a reload, Back and a
+		// shared link show the same period (issue #545). A refused filter is
+		// not pushed, nor is the URL the page already shows: an unchanged
+		// Apply adds no history entry.
+		if href := metricsPageHref(data.Metrics, backHref); r.Header.Get("HX-Request") != "" && !isCurrentURL(r, href) {
+			w.Header().Set("HX-Push-Url", href)
+		}
+		// The service's End is the exclusive next midnight; the form speaks
+		// the inclusive last day, so echoing End verbatim moved "To" one day
+		// later on every Apply (issue #545). A refused filter already carries
+		// the submitted inclusive day.
+		data.Metrics.Filter.End = data.Metrics.Filter.End.AddDate(0, 0, -1)
+	}
+	detail := ticketMetricsDetailData{pageData: page, ticketMetricsData: data, BackHref: backHref}
 	h.renderer.Render(w, r, "ticket_metrics_detail", "ticket_metrics_detail_content", detail, status)
+}
+
+// isCurrentURL reports whether href (path + query) is the page's current URL
+// per HX-Current-URL, whatever its host.
+func isCurrentURL(r *http.Request, href string) bool {
+	current, err := url.Parse(r.Header.Get("HX-Current-URL"))
+	if err != nil {
+		return false
+	}
+	return current.RequestURI() == href
+}
+
+// metricsPageHref is the /tickets/metrics URL of an applied view: the period,
+// desk, agent, the groupings other than their defaults, and the list origin
+// other than "/tickets" (issue #545).
+func metricsPageHref(m application.TicketMetrics, backHref string) string {
+	v := metricsFilterValues(m.Filter, m.Attainment.GroupBy, m.WorkloadBy)
+	if v.Get("metrics_group") == "agent" {
+		v.Del("metrics_group")
+	}
+	if v.Get("metrics_attainment_group") == application.TicketMetricsGroupTotal {
+		v.Del("metrics_attainment_group")
+	}
+	if backHref != "/tickets" {
+		v.Set("return", backHref)
+	}
+	// An applied view always has its period, so the query is never empty.
+	return "/tickets/metrics?" + v.Encode()
 }
 
 // metricsView answers GET /tickets/metrics (issue #123): a normal request renders

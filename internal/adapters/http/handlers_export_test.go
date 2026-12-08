@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -378,6 +379,33 @@ func TestTicketExportLinkFollowsAnHTMXFilterChange(t *testing.T) {
 	tabs := body[start : start+strings.Index(body[start:], "</nav>")]
 	if !strings.Contains(tabs, `href="/tickets/export.csv?priority=high&amp;state=new"`) {
 		t.Fatalf("the tab row's download link does not carry the new filters: %s", tabs)
+	}
+}
+
+// Issue #545, S8: the download exports what the active tab shows, so its link
+// carries the tab's view beside the search, the filters and the sort; the All
+// tab, the default, adds nothing.
+func TestTicketExportLinkCarriesTheActiveTab(t *testing.T) {
+	h := newHarness(t)
+	h.seedTicket(t, "tabbed", nil)
+
+	body := h.get(t, "/tickets?view=unassigned&priority=high&sort=priority&q=tab", true).Body.String()
+	if !strings.Contains(body, `class="queue-export" href="/tickets/export.csv?priority=high&amp;q=tab&amp;sort=priority&amp;view=unassigned"`) {
+		t.Errorf("the download link does not carry the active tab: %s", body[strings.Index(body, `id="queue-tabs"`):][:1500])
+	}
+	if body := h.get(t, "/tickets", false).Body.String(); !strings.Contains(body, `class="queue-export" href="/tickets/export.csv"`) {
+		t.Error("the All tab's download link must stay bare")
+	}
+}
+
+// An explicit sort=newest beats the viewer's stored default order (#545), so
+// the download link keeps it the way the pager does.
+func TestTicketExportLinkKeepsAnExplicitNewestSort(t *testing.T) {
+	h := newHarness(t)
+	h.seedTicket(t, "sorted", nil)
+	wantRedirect(t, h.postForm(t, "/preferences/queue-order", url.Values{"queue_order": {"priority"}}, false), http.StatusSeeOther, "/tickets")
+	if body := h.get(t, "/tickets?sort=newest", false).Body.String(); !strings.Contains(body, `class="queue-export" href="/tickets/export.csv?sort=newest"`) {
+		t.Errorf("the download link drops the explicit newest sort: %s", body[strings.Index(body, `id="queue-tabs"`):][:1500])
 	}
 }
 

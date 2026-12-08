@@ -574,6 +574,21 @@ type TicketVisitStore interface {
 	Changed(ctx context.Context, userID int64, ticketIDs []int64, includeInternal bool) (map[int64]bool, error)
 }
 
+// TicketActivityStore is the OPTIONAL read behind an open ticket's "New
+// activity" notice (issue #545, S5). TicketActivitySince discovers it by type
+// assertion on the ticket store port, like AgentQueueContextStore, so no wiring
+// changes; a store without it simply never raises the notice.
+type TicketActivityStore interface {
+	// ActivitySince reports, in ONE query, whether the ticket is inside the
+	// access scope of q AND has an audit event past since.AuditID or a comment
+	// past since.CommentID made by someone other than viewerID (a NULL actor
+	// counts). Internal comments count only when includeInternal is true; the
+	// automatic resolution a closing note stands for never counts, because the
+	// ticket page shows only the note (WithoutNotedResolutions). A
+	// ticket outside the scope answers false, never an error.
+	ActivitySince(ctx context.Context, ticketID int64, q TicketQuery, since VisitMark, viewerID int64, includeInternal bool) (bool, error)
+}
+
 // UserStore persists managed users (user-management spec).
 type UserStore interface {
 	// Create stores u, assigning u.ID; ErrDuplicate when the email exists.

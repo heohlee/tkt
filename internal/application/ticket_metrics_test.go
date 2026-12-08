@@ -438,9 +438,10 @@ func TestBuildTicketMetricsWeeklyCreatedResolvedAndPartialBuckets(t *testing.T) 
 		{TicketID: 6, CreatedAt: end.Add(23*time.Hour + 59*time.Minute), CurrentState: domain.StateNew, AgentID: &alice, AgentName: "Alice"},
 	}
 
-	metrics := buildTicketMetrics(records, TicketMetricsFilter{Start: start, End: end, WorkloadBy: "agent"}, now)
+	// The service passes the normalized, exclusive End: the day after "To".
+	metrics := buildTicketMetrics(records, TicketMetricsFilter{Start: start, End: end.AddDate(0, 0, 1), WorkloadBy: "agent"}, now)
 
-	if metrics.Filter.Start != start || metrics.Filter.End != end || metrics.WorkloadBy != "agent" {
+	if metrics.Filter.Start != start || metrics.Filter.End != end.AddDate(0, 0, 1) || metrics.WorkloadBy != "agent" {
 		t.Fatalf("filter/workload = %+v/%q, want supplied filter/agent", metrics.Filter, metrics.WorkloadBy)
 	}
 	if metrics.Created != 4 || metrics.Resolved != 2 {
@@ -468,9 +469,25 @@ func TestBuildTicketMetricsWeeklyCreatedResolvedAndPartialBuckets(t *testing.T) 
 	if len(metrics.Workload) != 1 || metrics.Workload[0].Label != "Alice" || metrics.Workload[0].Count != 3 {
 		t.Fatalf("workload = %+v, want one Alice row with three pending tickets", metrics.Workload)
 	}
-	leftPartial := buildTicketMetrics(nil, TicketMetricsFilter{Start: start.AddDate(0, 0, 1), End: end, WorkloadBy: "agent"}, now)
+	leftPartial := buildTicketMetrics(nil, TicketMetricsFilter{Start: start.AddDate(0, 0, 1), End: end.AddDate(0, 0, 1), WorkloadBy: "agent"}, now)
 	if len(leftPartial.Weeks) == 0 || !leftPartial.Weeks[0].Partial {
 		t.Fatalf("left-edge week = %+v, want partial when period starts after Monday", leftPartial.Weeks)
+	}
+}
+
+// The service hands buildTicketMetrics the normalized, EXCLUSIVE End: a
+// Monday-to-Sunday period is two whole weeks, with no partial bucket for the
+// boundary Monday and no ticket of that Monday counted as created.
+func TestBuildTicketMetricsPeriodEndingOnAWeekBoundary(t *testing.T) {
+	now := time.Date(2026, 3, 20, 12, 0, 0, 0, time.UTC)
+	f, err := normalizeTicketMetricsFilter(TicketMetricsFilter{Start: time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC), End: time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)}, now)
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	boundary := time.Date(2026, 3, 16, 9, 0, 0, 0, time.UTC)
+	m := buildTicketMetrics([]TicketMetricsRecord{{TicketID: 1, CreatedAt: boundary, CurrentState: domain.StateNew}}, f, now)
+	if len(m.Weeks) != 2 || m.Weeks[0].Partial || m.Weeks[1].Partial || m.Created != 0 {
+		t.Fatalf("weeks = %+v, created = %d; want two whole weeks and nothing created", m.Weeks, m.Created)
 	}
 }
 

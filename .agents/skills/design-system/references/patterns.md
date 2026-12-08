@@ -168,6 +168,16 @@ same composition. Preserve each screen's domain and interaction contract.
   used only when it would hold two or more secondary actions, never for a single one.
   Actions needing a reason or confirmation open a dialog; Escape and the dialog's own
   Cancel both close it and return focus to the control that opened it.
+- The "New activity · Refresh" notice (`.activity-notice`, issue #545) is a plain row
+  directly under the ticket header, first in the main column above Description, so it is
+  in view without scrolling at 1440×900 and 390×844 in either Activity order; it pushes the
+  content below it down and never overlays the header actions. It sits on `--accent-soft`
+  with an accent dot and no border, shadow or dismiss, so it never reads as the `Saved`
+  toast. Its slot is an empty, zero-height `role="status"` region rendered with the detail
+  for every reader; Refresh re-renders `#ticket-detail` in place (the composer's preserve
+  handles keep the draft, Internal comment and the chosen files), moves the focus to the
+  Activity heading and scrolls the newest entry into view (instantly under
+  `prefers-reduced-motion`). The page never refreshes by itself.
 - The requester's resolution confirmation is the `.resolution-confirmation` card with
   confirm and reject choices in one ordinary form.
 - The header has three tiers for staff (issue #543), decided by the change scope, not by
@@ -230,6 +240,11 @@ same composition. Preserve each screen's domain and interaction contract.
 - The notification bell in `web/templates/base.html` polls its count with hx-trigger
   every 45s while the document is visible, and refreshes on notifications:changed.
   Poll only small fragments, never while hidden, and prefer an event when one exists.
+- An open ticket's "New activity · Refresh" notice rides that same poll (issue #545):
+  `web/templates/static/ticket_detail.js` adds the mark of the rendered detail (the
+  `#activity-notice` slot's data attributes) to the bell's request, and the count answer
+  fills the slot out of band. Add a page signal to the bell's poll this way rather than
+  starting a second timer.
 - Menus and popovers that must escape a clipped container use the shared positioning in
   `web/templates/static/overlay.js`; callers keep ownership of open, close and ARIA state.
 - Elevation follows the token ladder: raised for menus and popovers, drawer plus a scrim

@@ -516,7 +516,9 @@ func listHref(f filterState, page int) string {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
-	if f.Sort == sortPriority || f.Sort == sortUrgency {
+	// An explicit sort=newest must survive too: it beats a stored default
+	// order, and dropping it made "Next" fall back to that default (#545).
+	if f.Sort == sortPriority || f.Sort == sortUrgency || f.SortExplicit {
 		v.Set("sort", f.Sort)
 	}
 	if page > 1 {
@@ -578,7 +580,8 @@ func ticketFilterValues(f filterState) url.Values {
 	if f.Q != "" {
 		v.Set("q", f.Q)
 	}
-	if f.Sort == sortPriority || f.Sort == sortUrgency {
+	// An explicit sort=newest beats a stored default order, as in listHref.
+	if f.Sort == sortPriority || f.Sort == sortUrgency || f.SortExplicit {
 		v.Set("sort", f.Sort)
 	}
 	return v
@@ -1121,22 +1124,31 @@ func (h *TicketHandlers) requesterListData(r *http.Request, f filterState, openP
 	return data, nil
 }
 
+// withDefaultQueueOrder applies the actor's stored default queue order only
+// when the request carries no explicit `sort` (an explicit parameter always
+// wins) and only on the staff queue surfaces: the requester's list is
+// deliberately fixed to its active-work view, so the preference never applies
+// to it. A store failure propagates like every other list read.
+func (h *TicketHandlers) withDefaultQueueOrder(r *http.Request, actor domain.User, f filterState) (filterState, error) {
+	if actor.Role == domain.RoleUser || h.preferences == nil || f.SortExplicit {
+		return f, nil
+	}
+	order, err := h.preferences.GetDefaultQueueOrder(r.Context(), actor)
+	if err != nil {
+		return f, err
+	}
+	f.Sort = order
+	return f, nil
+}
+
 // listData builds the full list payload for the given filters and page.
 // The search is scoped to the session actor (ticket-access spec): the
 // list shows only tickets within the actor's scope.
 func (h *TicketHandlers) listData(r *http.Request, f filterState, page int) (listData, error) {
 	actor := *userFromContext(r.Context())
-	// Apply the actor's stored default queue order only when the request
-	// carries no explicit `sort` (an explicit parameter always wins) and only
-	// on the staff queue surfaces: the requester's list is deliberately fixed
-	// to its active-work view, so the preference never applies to it. A store
-	// failure propagates like every other list read.
-	if actor.Role != domain.RoleUser && h.preferences != nil && !f.SortExplicit {
-		order, err := h.preferences.GetDefaultQueueOrder(r.Context(), actor)
-		if err != nil {
-			return listData{}, err
-		}
-		f.Sort = order
+	f, err := h.withDefaultQueueOrder(r, actor, f)
+	if err != nil {
+		return listData{}, err
 	}
 	if actor.Role == domain.RoleAgent {
 		f = simplifiedFilters(f)
@@ -1335,6 +1347,22 @@ func (h *TicketHandlers) list(w http.ResponseWriter, r *http.Request) {
 	data, err := h.listData(r, f, pageNumber(r, "page"))
 	if err != nil {
 		httpError(w, r, "error.internal_server", http.StatusInternalServerError)
+		return
+	}
+	// A page beyond the last one (issue #545, S7) — typed, or left behind by a
+	// result that shrank — lands on the last page of the same query instead of
+	// rendering an empty page. Only the staff queue has this one cursor.
+	if data.ShowAdvancedFilters && data.Page > data.Pages {
+		query := r.URL.Query()
+		query.Del("page")
+		if data.Pages > 1 {
+			query.Set("page", strconv.Itoa(data.Pages))
+		}
+		to := "/tickets"
+		if len(query) > 0 {
+			to += "?" + query.Encode()
+		}
+		redirect(w, r, to)
 		return
 	}
 	if h.preferences != nil && userFromContext(r.Context()).Role != domain.RoleUser {
@@ -2079,6 +2107,11 @@ type detailData struct {
 	// error re-render (e.g. a blank reopen reason, 422) keeps the reason dialog
 	// armed for the same move instead of resetting the header.
 	SelectedTo string
+	// ActivityMark is how much history this render shows (issue #545, S5): the
+	// visit mark's audit id and the newest comment the reader may see, never a
+	// hidden comment's id. The detail script adds it to the bell's poll, which
+	// answers the "New activity" notice. Nil when visits are not wired.
+	ActivityMark *application.VisitMark
 	// Now is the render's clock snapshot (issue #386, S3). The header and the
 	// timeline phrase their instants relatively against it; a zero snapshot
 	// (every golden fixture) renders the absolute instant so fixtures stay
@@ -2693,6 +2726,13 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	if canAssign && !claim.Active && view.AssignedUser != nil {
 		reassignFrom = newDialogPerson(*view.AssignedUser)
 	}
+	var activity *application.VisitMark
+	if h.visits != nil {
+		activity = &application.VisitMark{AuditID: mark.AuditID}
+		for _, c := range view.Comments {
+			activity.CommentID = max(activity.CommentID, c.ID)
+		}
+	}
 	return detailData{
 		pageData:           page,
 		View:               view,
@@ -2729,6 +2769,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 		// The reader's own feed order (issue #438, S1), never a ticket fact.
 		TimelineOldestFirst: timelineOldestFirst,
 		CanOrderTimeline:    h.preferences != nil,
+		ActivityMark:        activity,
 	}, 0, nil
 }
 
@@ -3699,7 +3740,17 @@ func urlPageNumber(q url.Values, key string) int {
 
 func (h *TicketHandlers) renderAgentQueue(w http.ResponseWriter, r *http.Request, claimError string, status int) {
 	q, pages := agentQueueCurrentContext(r, claimError != "")
-	filters := simplifiedFilters(filterState{Q: q})
+	// Issue #545, S3: the sections keep the order GET /tickets used for the
+	// page the agent is on: its explicit sort, else the stored default.
+	current := filterState{Sort: sortNewest}
+	if u, err := url.Parse(r.Header.Get("HX-Current-URL")); err == nil {
+		current = parseFilters(&http.Request{URL: u})
+	}
+	filters, err := h.withDefaultQueueOrder(r, *userFromContext(r.Context()), simplifiedFilters(filterState{Q: q, Sort: current.Sort, SortExplicit: current.SortExplicit}))
+	if err != nil {
+		httpError(w, r, "error.internal_server", http.StatusInternalServerError)
+		return
+	}
 	sections, err := h.agentQueueSections(r, filters, pages)
 	if err != nil {
 		httpError(w, r, "error.internal_server", http.StatusInternalServerError)

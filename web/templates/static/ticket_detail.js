@@ -1221,6 +1221,55 @@
     fitTitle(document.getElementById("ticket-title")),
   );
 
+  // The "New activity" notice (issue #545, S5) rides the bell's own poll: the
+  // mark this render shows is added to that request, and the answer fills the
+  // empty #activity-notice slot out of band. Once the notice shows, the mark
+  // is no longer sent, so the reader is told once and nothing is re-announced;
+  // Refresh re-renders the detail, whose fresh slot carries the new mark.
+  document.addEventListener("htmx:configRequest", (event) => {
+    const slot = document.getElementById("activity-notice");
+    if (!slot || slot.firstElementChild || event.detail.elt.id !== "notification-bell") return;
+    event.detail.parameters.activity_ticket = slot.dataset.activityTicket;
+    event.detail.parameters.activity_audit = slot.dataset.activityAudit;
+    event.detail.parameters.activity_comment = slot.dataset.activityComment;
+  });
+
+  // The answer names the mark it was computed for. A poll still in flight when
+  // Refresh or another in-place render replaced the slot answers for the old
+  // mark, and the new render already shows that change: drop it.
+  document.addEventListener("htmx:oobBeforeSwap", (event) => {
+    const slot = event.detail.target;
+    if (!(slot instanceof Element) || slot.id !== "activity-notice") return;
+    const answer = event.detail.fragment.querySelector(".activity-notice");
+    if (
+      !answer ||
+      answer.dataset.activityTicket !== slot.dataset.activityTicket ||
+      answer.dataset.activityAudit !== slot.dataset.activityAudit ||
+      answer.dataset.activityComment !== slot.dataset.activityComment
+    )
+      event.detail.shouldSwap = false;
+  });
+
+  // Refresh removes its own button with the swap, so the focus moves to the
+  // Activity heading instead of falling back to the page, and the page scrolls
+  // to the newest entry: the notice sits under the header, far from Activity.
+  document.addEventListener("htmx:afterSettle", (event) => {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!(source instanceof Element) || !source.hasAttribute("data-activity-refresh")) return;
+    const activity = document.querySelector("#ticket-detail .detail-activity");
+    const heading = activity && activity.querySelector("h2");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    // The reader's order decides which end is newest; the entries' instants say it.
+    const entries = activity.querySelectorAll("#timeline > .timeline-entry");
+    const at = (entry) => Date.parse(entry?.querySelector("time[datetime]")?.dateTime ?? "");
+    const last = entries[entries.length - 1];
+    const newest = at(last) > at(entries[0]) ? last : entries[0];
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    (newest || heading).scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  });
+
   const initialize = () => {
     syncAfterSwap();
     foldProperties();

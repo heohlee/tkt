@@ -119,6 +119,7 @@ func TestQueueOrderSavePreservesSafeTicketContext(t *testing.T) {
 		{"/tickets?q=printer&sort=newest&view=mine&priority=high", "/tickets?priority=high&q=printer&sort=newest&view=mine"},
 		{"/tickets?q=printer&sort=urgency&page=2", "/tickets?page=2&q=printer&sort=urgency"},
 		{"/tickets?assigned_page=2&done_page=3&claimable_page=4", "/tickets?assigned_page=2&claimable_page=4&done_page=3"},
+		{"/tickets?teammates_page=2&claimable_page=3", "/tickets?claimable_page=3&teammates_page=2"},
 		{"//evil.example/tickets?sort=priority", "/tickets"},
 		{"https://evil.example/tickets?q=x", "/tickets"},
 		{"/tickets/42?q=x", "/tickets"},

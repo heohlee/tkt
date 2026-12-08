@@ -20,6 +20,7 @@ type ticketStore struct {
 
 var _ application.TicketStore = (*ticketStore)(nil)
 var _ application.AgentQueueContextStore = (*ticketStore)(nil)
+var _ application.TicketActivityStore = (*ticketStore)(nil)
 
 func newTicketStore(db *sql.DB) *ticketStore { return &ticketStore{db: db} }
 
@@ -165,6 +166,39 @@ func (st *ticketStore) GetByID(ctx context.Context, id int64, q application.Tick
 		return nil, err
 	}
 	return t, nil
+}
+
+// ActivitySince serves application.TicketActivityStore (issue #545): the
+// scope restriction of GetByID and the visit store's "somebody else's event or
+// visible comment" test, against the marks one rendered page carried. Both
+// subqueries are range reads on the ticket's own index. An audit event the
+// ticket page never shows does not count: the automatic resolution a closing
+// note stands for (application.WithoutNotedResolutions, the same pairing by
+// instant against a note the reader may read).
+func (st *ticketStore) ActivitySince(ctx context.Context, ticketID int64, q application.TicketQuery, since application.VisitMark, viewerID int64, includeInternal bool) (bool, error) {
+	where := "t.id = ?"
+	args := []any{ticketID}
+	if scope, scopeArgs := scopeClause(q); scope != "" {
+		where += " AND " + scope
+		args = append(args, scopeArgs...)
+	}
+	args = append(args, since.AuditID, viewerID, domain.AutomaticActorSystem, includeInternal, since.CommentID, viewerID, includeInternal)
+	var changed bool
+	if err := st.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM tickets t WHERE `+where+`
+		   AND (EXISTS (SELECT 1 FROM audit_events a
+		          WHERE a.ticket_id = t.id AND a.id > ?
+		            AND (a.actor_user_id IS NULL OR a.actor_user_id <> ?)
+		            AND NOT (a.action = 'transition' AND a.to_value = 'resolved' AND a.actor IN ('workflow', ?)
+		              AND EXISTS (SELECT 1 FROM comments n WHERE n.ticket_id = t.id AND n.closing_note = 1
+		                AND n.created_at = a.created_at AND (? OR n.visibility = 'public'))))
+		     OR EXISTS (SELECT 1 FROM comments c
+		          WHERE c.ticket_id = t.id AND c.id > ?
+		            AND (c.author_user_id IS NULL OR c.author_user_id <> ?)
+		            AND (? OR c.visibility = 'public'))))`, args...).Scan(&changed); err != nil {
+		return false, fmt.Errorf("sqlite: ticket activity: %w", err)
+	}
+	return changed, nil
 }
 
 // List returns tickets matching q, newest first with a stable id tiebreak
