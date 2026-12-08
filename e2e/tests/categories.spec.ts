@@ -1094,7 +1094,7 @@ test.describe("Categories", () => {
     await expect(feedback).toBeHidden();
   });
 
-  test("a claim step offers Claim ticket in Steps to a desk member, and the same route takes the ticket", async ({
+  test("a claim step offers Claim in Steps to a desk member, and the same route takes the ticket", async ({
     page,
   }) => {
     test.setTimeout(90_000);
@@ -1150,13 +1150,17 @@ test.describe("Categories", () => {
     );
     await expect(currentStep.getByRole("button", { name: "Complete" })).toHaveCount(0);
     await expectStepsHighlighted(page);
-    await expect(page.getByRole("button", { name: "Assign to me" })).toBeVisible();
+    await expect(
+      page
+        .locator("#ticket-detail .detail-actions")
+        .getByRole("button", { name: "Claim", exact: true }),
+    ).toBeVisible();
     await expectStepsCardBeforeActivity(page);
 
     await assertHtmxSwap(
       page,
       async () => {
-        await currentStep.getByRole("button", { name: "Claim ticket" }).click();
+        await currentStep.getByRole("button", { name: "Claim", exact: true }).click();
       },
       {
         endpoint: `/tickets/${ticketId}/workflow/steps/1/complete`,

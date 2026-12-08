@@ -398,12 +398,15 @@
   }
   .title-inline input[type=text]:hover,.title-edit textarea.title-input:hover{background:var(--surface)}
   .title-inline input[type=text]:focus,.title-edit textarea.title-input:focus{outline:none;border-bottom-color:var(--accent);background:var(--surface)}
-  .title-edit{display:flex;align-items:center;gap:8px}
+  .title-edit{display:flex;align-items:flex-start;gap:8px}
   .title-edit .title-input{width:auto;flex:1 1 auto;min-width:0}
   .title-edit textarea.title-input{min-height:0;resize:none;overflow:hidden;line-height:1.3;overflow-wrap:anywhere}
   .title-save{position:absolute;top:-6px;right:0}
   .title-save[hidden]{visibility:hidden}
-  @media (scripting:none){.title-edit .title-save[hidden]{visibility:visible}}
+  .title-pencil{display:grid;place-items:center;flex:none;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
+  .title-pencil:hover{background:var(--hover);color:var(--ink-strong)}
+  .title-pencil:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+  @media (scripting:none){.title-edit .title-save[hidden]{visibility:visible}.title-pencil{display:none}}
   #ticket-detail dialog{width:min(520px,calc(100vw - 32px));border:0;border-radius:12px;padding:28px;background:var(--surface);color:var(--ink);box-shadow:var(--elevation-modal)}
   #ticket-detail dialog::backdrop{background:var(--scrim)}
   #ticket-detail dialog h2{margin:.83em 0;font-size:20px;color:var(--ink)}
@@ -1105,6 +1108,7 @@
     .page-actions,.command-actions{width:100%;flex-wrap:wrap}
     .detail-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
     .detail-actions .btn{width:100%;height:auto;min-height:44px;justify-content:center;text-align:center}
+    .title-pencil{width:44px;height:44px;margin:-7px 0}
     .listbox-popover{right:auto;left:0;width:min(260px,calc(100vw - 60px))}
     .cards > .conversation,.cards > .evidence{grid-column:1;grid-row:auto}
     .timeline-comment .timeline-entry-head{align-items:flex-start}

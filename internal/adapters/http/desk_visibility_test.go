@@ -451,7 +451,7 @@ func TestReassigningToATeammateKeepsTheActorOnTheTicket(t *testing.T) {
 
 // TestCommentOnAnUnclaimedTicketOfTheDesk: a member of the desk a claim waits
 // on comments without claiming (issue #543: it used to answer "ticket not
-// found"), and Claim ticket stays offered. The header offers no state change,
+// found"), and Claim stays offered. The header offers no state change,
 // because only the holder changes a ticket.
 func TestCommentOnAnUnclaimedTicketOfTheDesk(t *testing.T) {
 	d := newDeskHTTP(t)
@@ -469,7 +469,7 @@ func TestCommentOnAnUnclaimedTicketOfTheDesk(t *testing.T) {
 	}
 	page := d.get(t, "teammate", path).Body.String()
 	header := between(t, page, `<div class="command-actions detail-actions">`, `<div class="cards">`)
-	if !strings.Contains(header, "Claim ticket") && !strings.Contains(header, "Assign to me") {
+	if !strings.Contains(header, ">Claim</button>") {
 		t.Error("the claim must stay offered")
 	}
 	if strings.Contains(header, "/transition") || strings.Contains(header, "Reassign to me") {

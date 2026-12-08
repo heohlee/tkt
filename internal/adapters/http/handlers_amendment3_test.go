@@ -43,7 +43,7 @@ func TestAmendment3_PinnedClaimUsesEligibleSidebarControl(t *testing.T) {
 	h.staff(t, desk.ID)
 
 	body := h.get(t, "/tickets/"+strconv.FormatInt(ticket.ID, 10), false).Body.String()
-	for _, want := range []string{"Desk", "Network", "Assignee", "Assign to me", "/workflow/steps/1/complete"} {
+	for _, want := range []string{"Desk", "Network", "Assignee", ">Claim</button>", "/workflow/steps/1/complete"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("eligible claim sidebar missing %q", want)
 		}

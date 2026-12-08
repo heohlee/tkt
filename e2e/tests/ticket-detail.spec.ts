@@ -555,6 +555,20 @@ test.describe("Ticket detail", () => {
       (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
     );
     expect(fits, "the whole title shows inside its field").toBe(true);
+    // The wrapped title keeps its pencil at the top right of the title block.
+    const titleBox = await input.boundingBox();
+    const pencilBox = await page.getByRole("button", { name: "Edit title" }).boundingBox();
+    if (!titleBox || !pencilBox) throw new Error(`no title or pencil box at ${page.url()}`);
+    expect(titleBox.height, "the long title wraps").toBeGreaterThan(40);
+    expect(
+      pencilBox.x - (titleBox.x + titleBox.width),
+      "the pencil follows the title",
+    ).toBeLessThanOrEqual(12);
+    expect(
+      pencilBox.x - (titleBox.x + titleBox.width),
+      "the pencil follows the title",
+    ).toBeGreaterThanOrEqual(0);
+    expect(pencilBox.y, "the pencil sits on the title's first line").toBeLessThan(titleBox.y + 20);
 
     // Issue #544: the first keystroke reveals Save in a place kept for it, so
     // the field keeps its width and nothing below the title moves.
@@ -590,13 +604,16 @@ test.describe("Ticket detail", () => {
     ).toBeGreaterThanOrEqual(metrics.lineHeight * 2.5);
   });
 
-  test("a short title keeps its state pill beside it, and Save takes no room on its row", async ({
+  test("a short title keeps its pencil and state pill beside it, and Save takes no room on its row", async ({
     page,
+    browser,
   }) => {
     // Issue #544: the hidden Save once kept its width inline, leaving a gap of about 60px
     // between a short title and its state pill. Save now sits at the end of the line above
     // the title, so the pill follows the title at every width and the first keystroke
-    // moves neither the title's row, the pill's nor the line under them.
+    // moves neither the title's row, the pill's nor the line under them. The pencil that
+    // says the title is editable sits between them: title, pencil, pill, each 0-12px
+    // after the previous one, and it focuses the field with the caret at the end.
     await page.setViewportSize({ width: 1280, height: 800 });
     await loginAsSeeded(page);
     const title = "Battery swollen " + Date.now().toString(36).slice(-4);
@@ -610,19 +627,45 @@ test.describe("Ticket detail", () => {
       await page.setViewportSize({ width, height: width <= 640 ? 844 : 900 });
       await page.goto(base() + `/tickets/${id}`);
       const field = page.locator("#ticket-title");
+      const pencil = page.getByRole("button", { name: "Edit title", exact: true });
       const pill = page.locator("#ticket-detail .detail-state");
       const save = page.locator("#ticket-detail .title-save");
       await expect(field).toHaveValue(title);
       await expect(save).toBeHidden();
       const fieldBox = await field.boundingBox();
+      const pencilBox = await pencil.boundingBox();
       const pillBox = await pill.boundingBox();
-      if (!fieldBox || !pillBox) throw new Error(`no title or pill box @ ${width}px`);
-      const gap = pillBox.x - (fieldBox.x + fieldBox.width);
-      expect(gap, `the pill follows the title @ ${width}px`).toBeGreaterThanOrEqual(0);
-      expect(gap, `the pill follows the title @ ${width}px`).toBeLessThanOrEqual(12);
-      expect(pillBox.y, `the pill shares the title's row @ ${width}px`).toBeLessThan(
-        fieldBox.y + fieldBox.height,
-      );
+      if (!fieldBox || !pencilBox || !pillBox) {
+        throw new Error(`no title, pencil or pill box @ ${width}px`);
+      }
+      const hit = width <= 640 ? 44 : 24;
+      expect(pencilBox.width, `the pencil's hit area @ ${width}px`).toBeGreaterThanOrEqual(hit);
+      expect(pencilBox.height, `the pencil's hit area @ ${width}px`).toBeGreaterThanOrEqual(hit);
+      for (const [name, gap] of [
+        ["the pencil follows the title", pencilBox.x - (fieldBox.x + fieldBox.width)],
+        ["the pill follows the pencil", pillBox.x - (pencilBox.x + pencilBox.width)],
+      ] as const) {
+        expect(gap, `${name} @ ${width}px`).toBeGreaterThanOrEqual(0);
+        expect(gap, `${name} @ ${width}px`).toBeLessThanOrEqual(12);
+      }
+      for (const [name, box] of [
+        ["pencil", pencilBox],
+        ["pill", pillBox],
+      ] as const) {
+        const middle = box.y + box.height / 2;
+        expect(middle, `the ${name} shares the title's row @ ${width}px`).toBeGreaterThan(
+          fieldBox.y,
+        );
+        expect(middle, `the ${name} shares the title's row @ ${width}px`).toBeLessThan(
+          fieldBox.y + fieldBox.height,
+        );
+      }
+      await pencil.click();
+      await expect(field).toBeFocused();
+      expect(
+        await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]),
+        `the pencil puts the caret at the end @ ${width}px`,
+      ).toEqual([title.length, title.length]);
 
       const meta = await page.locator("#ticket-detail .detail-meta").boundingBox();
       await field.press("End");
@@ -649,6 +692,18 @@ test.describe("Ticket detail", () => {
       await field.press("Escape");
       await expect(save).toBeHidden();
     }
+
+    // Without scripting the pencil would do nothing, so it is not drawn; the
+    // field is still reachable by itself.
+    const noScript = await browser.newContext({
+      javaScriptEnabled: false,
+      storageState: await page.context().storageState(),
+    });
+    const plain = await noScript.newPage();
+    await plain.goto(base() + `/tickets/${id}`);
+    await expect(plain.locator("#ticket-title")).toBeVisible();
+    await expect(plain.locator("#ticket-detail .title-pencil")).toBeHidden();
+    await noScript.close();
   });
 
   test("comment form hidden on closed states; requester-owned close blocked", async ({ page }) => {
@@ -1112,7 +1167,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal", { exact: true });
+    const internal = page.getByLabel("Internal comment", { exact: true });
     await expect(comment).toBeVisible();
     // The form defaults to public and re-renders unchecked; the author opts in.
     await expect(internal).not.toBeChecked();
@@ -1136,7 +1191,7 @@ test.describe("Ticket detail", () => {
     await expect(page.locator("#ticket-detail")).toContainText(/critical/i);
     // #261 preserved the typed text; #308 preserves the selected visibility too.
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal", { exact: true })).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
     // Applying a property is not posting the comment: nothing was stored.
     await expect(page.locator("#timeline")).not.toContainText(draft);
   });
@@ -1386,7 +1441,7 @@ test.describe("Ticket detail", () => {
 
     await expect(pickerButton(page, "assign-user")).toBeVisible();
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal", { exact: true });
+    const internal = page.getByLabel("Internal comment", { exact: true });
     const draft = "internal draft " + Date.now().toString(36);
     await internal.check();
     await comment.fill(draft);
@@ -1409,7 +1464,7 @@ test.describe("Ticket detail", () => {
     // Re-resolve after the swap: the fragment was replaced in place.
     await expect(pickerButton(page, "assign-user")).toContainText(target);
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal", { exact: true })).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
     await expect(page.locator("#timeline")).not.toContainText(draft);
   });
 
@@ -1425,7 +1480,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal", { exact: true });
+    const internal = page.getByLabel("Internal comment", { exact: true });
     const draft = "internal draft " + Date.now().toString(36);
     await internal.check();
     await comment.fill(draft);
@@ -1448,7 +1503,7 @@ test.describe("Ticket detail", () => {
     }
 
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal", { exact: true })).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
   });
 
   test("a public draft stays public after an unrelated apply", async ({ page }) => {
@@ -1463,7 +1518,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal", { exact: true });
+    const internal = page.getByLabel("Internal comment", { exact: true });
     await expect(internal).not.toBeChecked();
     const draft = "public draft " + Date.now().toString(36);
     await comment.fill(draft);
@@ -1483,7 +1538,7 @@ test.describe("Ticket detail", () => {
 
     // The author never changed visibility: the draft stays public.
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
-    await expect(page.getByLabel("Internal", { exact: true })).not.toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).not.toBeChecked();
 
     const submitted = waitForExactPost(page, `/tickets/${id}/comments`);
     await Promise.all([
@@ -1521,7 +1576,7 @@ test.describe("Ticket detail", () => {
     await page.goto(base() + `/tickets/${id}`);
 
     const comment = page.getByLabel(/comment body/i);
-    const internal = page.getByLabel("Internal", { exact: true });
+    const internal = page.getByLabel("Internal comment", { exact: true });
     await expect(internal).toBeVisible();
     const draft = "internal note " + Date.now().toString(36);
     await internal.check();
@@ -1540,7 +1595,7 @@ test.describe("Ticket detail", () => {
         hxTarget: "#ticket-detail",
       },
     );
-    await expect(page.getByLabel("Internal", { exact: true })).toBeChecked();
+    await expect(page.getByLabel("Internal comment", { exact: true })).toBeChecked();
     await expect(page.getByLabel(/comment body/i)).toHaveValue(draft);
 
     const submitted = waitForExactPost(page, `/tickets/${id}/comments`);
@@ -2765,7 +2820,7 @@ test.describe("Ticket detail", () => {
     });
     const detailPath = `/tickets/${id}`;
     await page.goto(base() + detailPath);
-    const internal = page.getByLabel("Internal", { exact: true });
+    const internal = page.getByLabel("Internal comment", { exact: true });
     const submit = page.locator("#ticket-detail .comment-submit");
     await expect(submit).toHaveText("Reply", { useInnerText: true });
     // The button keeps room for its longer label, so switching labels never
@@ -2863,7 +2918,7 @@ test.describe("Ticket detail", () => {
   test("on a phone the tab bar never covers the composer's controls", async ({ page }) => {
     // Issue #544: a control that took focus while sitting under the fixed tab
     // bar stayed there, because it was inside the viewport. The scroll area
-    // now reserves the bar, so focusing Saved replies, Mention, Internal or
+    // now reserves the bar, so focusing Saved replies, Mention, Internal comment or
     // Reply brings it clear of both bars and nothing is drawn over it.
     await loginAsSeeded(page);
     const id = await createTicketViaUi(page, {
@@ -2876,7 +2931,7 @@ test.describe("Ticket detail", () => {
     const controls: [string, ReturnType<Page["locator"]>][] = [
       ["Saved replies", form.locator(".comment-saved-replies-open")],
       ["Mention", form.locator(".comment-mentions-open")],
-      ["Internal", form.locator("#comment-internal")],
+      ["Internal comment", form.locator("#comment-internal")],
       ["Reply", form.locator(".comment-submit")],
     ];
     for (const [label, control] of controls) {
@@ -2968,12 +3023,12 @@ test.describe("Ticket detail", () => {
     };
 
     await expectGrid(
-      ["Start", "Resolve", "Put on hold", "Cancel ticket", "Assign to me", "Follow"],
+      ["Start", "Resolve", "Put on hold", "Cancel ticket", "Claim", "Follow"],
       "new",
     );
     await assertHtmxSwap(
       page,
-      () => actions.getByRole("button", { name: "Assign to me", exact: true }).click(),
+      () => actions.getByRole("button", { name: "Claim", exact: true }).click(),
       {
         endpoint: `/tickets/${id}/assign`,
         method: "POST",
@@ -3295,7 +3350,7 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
     await expect(
       detail.locator(".detail-steps").getByRole("button", { name: "Complete" }),
     ).toHaveCount(0);
-    await expect(detail.getByLabel("Internal", { exact: true })).toBeVisible();
+    await expect(detail.getByLabel("Internal comment", { exact: true })).toBeVisible();
 
     // Follow swaps the detail in place.
     await assertHtmxSwap(page, () => actions.getByRole("button", { name: "Follow" }).click(), {
@@ -3312,7 +3367,7 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
     // An internal note is an ordinary native submission.
     const noteText = `db01 /var is full ${Date.now().toString(36).slice(2, 6)}`;
     await page.locator("#comment-body").fill(noteText);
-    await detail.getByLabel("Internal", { exact: true }).check();
+    await detail.getByLabel("Internal comment", { exact: true }).check();
     const posted = waitForExactPost(page, `/tickets/${id}/comments`);
     await detail.getByRole("button", { name: "Add internal note", exact: true }).click();
     expect((await posted).status()).toBe(303);
@@ -3384,7 +3439,9 @@ test.describe("Ticket detail — desk teammate tier (issue #543)", () => {
     await expect(page.locator("#timeline")).toContainText(question);
     await expect(page.locator("#ticket-detail .error-banner")).toHaveCount(0);
     await expect(
-      page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Assign to me" }),
+      page
+        .locator("#ticket-detail .detail-actions")
+        .getByRole("button", { name: "Claim", exact: true }),
     ).toBeVisible();
     await expect(
       page.locator("#ticket-detail .detail-actions").getByRole("button", { name: "Start" }),

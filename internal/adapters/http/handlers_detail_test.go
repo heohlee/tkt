@@ -724,7 +724,7 @@ func TestTicketComposer(t *testing.T) {
 		`<form class="card comment-form" method="post" action="/tickets/1/comments" enctype="multipart/form-data">`,
 		`<textarea name="body" id="comment-body" hx-preserve="true"`,
 		`<input id="comment-internal" type="checkbox" name="internal" value="1" hx-preserve="true">`,
-		`hx-preserve="true"> Internal</label>`,
+		`hx-preserve="true"> Internal comment</label>`,
 		`<label class="comment-dropzone" id="comment-dropzone" hx-preserve="true" for="comment-attachments">`,
 		`<input type="file" id="comment-attachments" name="attachments" multiple`,
 		`<span class="comment-dropzone-files" data-dropzone-files></span>`,
@@ -1456,33 +1456,68 @@ func TestTicketDetailHeaderTransitionActions(t *testing.T) {
 	})
 }
 
-// TestTicketDetailAssignToMe proves S1's header shortcut posts the EXISTING
+// TestTicketDetailClaimShortcut proves S1's header shortcut posts the EXISTING
 // assign route for the acting user, and only where it can succeed: an open,
 // unassigned ticket. The workflow claim keeps its own route and wins when it
-// applies, so one ticket never shows two "Assign to me" actions.
-func TestTicketDetailAssignToMe(t *testing.T) {
+// applies, so one ticket never shows two claim actions. Issue #544 names it
+// "Claim", the verb of the list row and the Steps panel.
+func TestTicketDetailClaimShortcut(t *testing.T) {
 	h := newHarness(t)
 	tkt := h.seedTicket(t, "Shortcut", nil)
 	self := strconv.FormatInt(h.admin.ID, 10)
-	want := `<form class="detail-action" method="post" action="/tickets/1/assign" hx-post="/tickets/1/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="` + self + `"><button class="btn" type="submit">Assign to me</button></form>`
+	want := `<form class="detail-action" method="post" action="/tickets/1/assign" hx-post="/tickets/1/assign" hx-target="#ticket-detail" hx-swap="outerHTML"><input type="hidden" name="user_id" value="` + self + `"><button class="btn" type="submit">Claim</button></form>`
 	body := h.get(t, "/tickets/1", true).Body.String()
 	if !strings.Contains(body, want) {
-		t.Fatalf("an unassigned open ticket must offer Assign to me for the acting user, want %q, got: %s", want, body)
+		t.Fatalf("an unassigned open ticket must offer Claim for the acting user, want %q, got: %s", want, body)
+	}
+	if strings.Contains(body, "Assign to me") {
+		t.Errorf("the header must not say Assign to me any more, got: %s", body)
 	}
 
 	// Once assigned, the shortcut is gone (the picker is the way to change it).
 	agent := h.createUser(t, "Agent", "agent-shortcut@tkt.test", "s3cret-pass-12")
 	h.assignTicket(t, tkt.ID, agent.ID)
-	if body := h.get(t, "/tickets/1", true).Body.String(); strings.Contains(body, ">Assign to me</button>") {
-		t.Errorf("an assigned ticket must not offer Assign to me, got: %s", body)
+	if body := h.get(t, "/tickets/1", true).Body.String(); strings.Contains(body, ">Claim</button>") {
+		t.Errorf("an assigned ticket must not offer Claim, got: %s", body)
 	}
 
 	// A requester never gets the staff shortcut.
 	requester := seedUserRole(t, h.store, "Rosa", "rosa-shortcut@tkt.test", domain.RoleUser)
 	sess := seedSession(t, h.store, requester.ID)
 	ownTicket := createTicketFor(t, h, requester, "Printer jam")
-	if body := getDetailAs(t, h, ticketPath(ownTicket.ID), sess.ID, true).Body.String(); strings.Contains(body, "Assign to me") {
-		t.Errorf("a requester must not be offered Assign to me, got: %s", body)
+	if body := getDetailAs(t, h, ticketPath(ownTicket.ID), sess.ID, true).Body.String(); strings.Contains(body, ">Claim</button>") {
+		t.Errorf("a requester must not be offered Claim, got: %s", body)
+	}
+}
+
+// TestTicketTitlePencilFollowsTitleEditing proves issue #544's pencil: it sits
+// inside the title form, after the field and before the state pill, for exactly
+// the viewers the title is editable for (the assignee, an administrator, root)
+// and for nobody once the state makes the title read-only. A desk teammate and
+// the requester read a plain heading and get no pencil.
+func TestTicketTitlePencilFollowsTitleEditing(t *testing.T) {
+	d := newDeskHTTP(t)
+	const pencil = `<button class="title-pencil" type="button" data-title-edit aria-label="Edit title">`
+	for _, kind := range []string{"assignee", "admin", "root"} {
+		body := d.get(t, kind, d.path("")).Body.String()
+		form := between(t, body, `<form class="title-inline title-edit"`, `</form>`)
+		if !strings.Contains(form, pencil) || strings.Index(form, `id="ticket-title"`) > strings.Index(form, pencil) {
+			t.Errorf("%s: the title form must carry the pencil after the field, got: %s", kind, form)
+		}
+		if strings.Index(body, pencil) > strings.Index(body, `<span class="detail-state">`) {
+			t.Errorf("%s: the pencil must come before the state pill", kind)
+		}
+	}
+	for _, kind := range []string{"teammate", "requester"} {
+		if body := d.get(t, kind, d.path("")).Body.String(); strings.Contains(body, `class="title-pencil"`) || strings.Contains(body, `id="ticket-title"`) {
+			t.Errorf("%s: a read-only title carries no pencil, got: %s", kind, between(t, body, `<div class="detail-title">`, `<p class="detail-meta">`))
+		}
+	}
+	d.h.seedTransition(t, d.ticket, domain.StateCancelled, "duplicate")
+	for _, kind := range []string{"assignee", "admin", "root"} {
+		if body := d.get(t, kind, d.path("")).Body.String(); strings.Contains(body, `class="title-pencil"`) {
+			t.Errorf("%s: a cancelled ticket's title is read-only and carries no pencil", kind)
+		}
 	}
 }
 

@@ -51,7 +51,7 @@
               {{end}}</select
             >{{end}}
           </div>
-{{end}}{{end}}{{if eq .Kind "claim"}}          <button class="btn primary workflow-pending-complete" type="submit">{{t "tickets.agent.claim_ticket"}}</button>
+{{end}}{{end}}{{if eq .Kind "claim"}}          <button class="btn primary workflow-pending-complete" type="submit">{{t "tickets.agent.claim"}}</button>
 {{else if .Resolves}}          <button class="btn primary workflow-pending-complete" type="submit" data-dialog-open="workflow-resolve-dialog" data-dialog-validate aria-haspopup="dialog" aria-controls="workflow-resolve-dialog">{{t "tickets.pending.complete_resolve"}}</button>
           <dialog id="workflow-resolve-dialog" aria-labelledby="workflow-resolve-dialog-title" aria-describedby="workflow-resolve-dialog-copy"{{if eq $.OpenDialog "resolve"}} open data-open-on-load{{end}}>
             <h2 id="workflow-resolve-dialog-title">{{t "tickets.pending.complete_resolve"}}</h2>
