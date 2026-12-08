@@ -1135,7 +1135,7 @@ func TestTicketDetailPresentationContract(t *testing.T) {
 		`name="to"`,
 		`id="comment-body"`,
 		`name="internal" value="1"`,
-		`hx-preserve="true"> Internal</label>`,
+		`hx-preserve="true"> Internal comment</label>`,
 		`<span class="comment-submit-public">Reply</span><span class="comment-submit-internal">Add internal note</span></button>`,
 		`class="timeline-entry timeline-comment internal"`,
 		`--internal-comment-bg`,

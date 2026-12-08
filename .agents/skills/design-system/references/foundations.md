@@ -73,7 +73,7 @@ as high.
 
 `--internal-comment-bg` is an administrator's instance setting rather than chrome. It
 renders a timeline affordance and must retain the configured distinction, including the existing dark-theme mapping.
-The composer wears the same token while its Internal checkbox is checked, so a note reads as
+The composer wears the same token while its Internal comment checkbox is checked, so a note reads as
 internal before it is posted.
 
 The Activity action cards reuse the same state pairs as their activity colour (red, green,

@@ -2117,7 +2117,7 @@ type detailData struct {
 	// (every golden fixture) renders the absolute instant so fixtures stay
 	// frozen.
 	Now time.Time
-	// CanAssignToMe reports whether the header offers the "Assign to me"
+	// CanAssignToMe reports whether the header offers the "Claim"
 	// shortcut through the ordinary assign route: staff holding CapAssignTicket
 	// on an open, unassigned ticket (S1). The workflow claim keeps its own route
 	// and wins when it applies, so one ticket never shows two shortcuts.
@@ -2717,7 +2717,7 @@ func (h *TicketHandlers) detailDataFor(r *http.Request, id int64) (detailData, i
 	teammate := actor.Role == domain.RoleAgent && view.AssignedUser != nil && !holder
 	if teammate {
 		canAssign = false
-		// A claim the reader can act on already offers "Assign to me" in the header.
+		// A claim the reader can act on already offers "Claim" in the header.
 		if !closed && !claim.CanAct {
 			canReassignToMe = true
 			reassignFrom, reassignTo = newDialogPerson(*view.AssignedUser), newDialogPerson(actor)

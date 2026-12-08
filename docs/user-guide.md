@@ -95,7 +95,7 @@ waits in the claimable list.
 
 - **State** moves through **Start**, **Resolve**, **Cancel ticket**, and **Reopen**, offering
   only the actions legal for that ticket.
-- **Reply** is public: the requester reads it and is notified. Check **Internal** to write an
+- **Reply** is public: the requester reads it and is notified. Check **Internal comment** to write an
   internal note instead: the reply box takes the internal-comment colour and its button reads
   **Add internal note**. An internal note is staff-only and never shown to the requester,
   including its attachments.
@@ -134,7 +134,7 @@ An agent of another desk cannot view the ticket at all. Leaving a desk, or being
 removes that access at once.
 
 On a ticket still waiting for its desk to claim it, any member of the desk can reply before
-claiming it; **Claim ticket** stays available.
+claiming it; **Claim** stays available.
 
 ### Hold, resolve and close
 

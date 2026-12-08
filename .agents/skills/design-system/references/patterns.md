@@ -145,8 +145,13 @@ same composition. Preserve each screen's domain and interaction contract.
   title of blanks is refused at the field as missing. Save takes no room on the title's row:
   it sits at the right end of the back-link line above (`position:absolute` in `.detail-head`,
   `visibility:hidden` until the title changes), so the state pill follows the title at every
-  width and the first keystroke reveals Save without moving anything (issue #544).
-- The composer's Internal checkbox switches the composer's state without script: the card and
+  width and the first keystroke reveals Save without moving anything (issue #544). A pencil
+  `.title-pencil` (`Edit title`, the muted 30px icon button of `.workflow-icon`, 44px at
+  ≤640px with negative block margins so the row keeps its height) follows the field inside the
+  title form, only where the title is editable; it focuses the field with the caret at the end
+  and is not drawn without scripting. Title, pencil and pill read in that order; a wrapped
+  title keeps the pencil at its top right and the pill wraps below.
+- The composer's Internal comment checkbox switches the composer's state without script: the card and
   its field take `--internal-comment-bg` with a `--line-strong` edge, and the submit swaps
   its visible label from Reply to Add internal note (two spans stacked in one grid cell, one
   `visibility:hidden` by the stylesheet reading the checkbox), so the accessible name follows

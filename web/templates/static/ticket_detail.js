@@ -190,6 +190,16 @@
     fitTitle(state.input);
   });
 
+  // The pencil after the title (issue #544) only says the title is editable:
+  // it focuses the field with the caret at the end, ready to type.
+  document.addEventListener("click", (event) => {
+    const pencil = event.target instanceof Element && event.target.closest("[data-title-edit]");
+    const field = pencil && pencil.form && pencil.form.querySelector("#ticket-title");
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  });
+
   document.addEventListener(
     "click",
     (event) => {

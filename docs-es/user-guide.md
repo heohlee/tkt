@@ -97,7 +97,7 @@ espera en la lista de disponibles.
 
 - **Estado** avanza por **Empezar**, **Resolver**, **Cancelar ticket** y **Reabrir**, y ofrece
   solo las acciones válidas para ese ticket.
-- **Responder** es público: el solicitante lo lee y recibe una notificación. Marcá **Interno**
+- **Responder** es público: el solicitante lo lee y recibe una notificación. Marcá **Comentario interno**
   para escribir una nota interna: la caja de respuesta toma el color de los comentarios internos y
   su botón dice **Agregar nota interna**. Una nota interna es solo para el personal y nunca se
   muestra al solicitante, tampoco sus adjuntos.
@@ -135,7 +135,7 @@ Un agente de otra mesa no puede ver el ticket. Salir de una mesa, o ser desactiv
 acceso en el momento.
 
 En un ticket que todavía espera que su mesa lo tome, cualquier miembro de la mesa puede responder
-antes de tomarlo; **Tomar ticket** sigue disponible.
+antes de tomarlo; **Tomar** sigue disponible.
 
 ### Poner en espera, resolver y cerrar
 

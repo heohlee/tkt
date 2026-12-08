@@ -363,7 +363,7 @@ func TestWorkflowStepsClaimTicketForDeskMembersOnly(t *testing.T) {
 	for _, want := range []string{
 		`class="timeline-entry workflow-pending workflow-pending-action"`,
 		`<span class="workflow-checklist-badge">Your desk</span>`,
-		`<button class="btn primary workflow-pending-complete" type="submit">Claim ticket</button>`,
+		`<button class="btn primary workflow-pending-complete" type="submit">Claim</button>`,
 		`action="/tickets/` + id + `/workflow/steps/1/complete"`,
 		`>Network has been asked to take it</span>`,
 	} {
@@ -385,7 +385,7 @@ func TestWorkflowStepsClaimTicketForDeskMembersOnly(t *testing.T) {
 	if !strings.Contains(body, `class="prop-value">Network</span>`) {
 		t.Errorf("the Assignment panel must keep the desk row, got: %.900s", body)
 	}
-	if !strings.Contains(body, ">Assign to me</button>") {
+	if !strings.Contains(body, `<button class="btn" type="submit">Claim</button>`) {
 		t.Errorf("the existing panel claim control must be preserved, got: %.900s", body)
 	}
 
@@ -399,7 +399,7 @@ func TestWorkflowStepsClaimTicketForDeskMembersOnly(t *testing.T) {
 	if !strings.Contains(theirs, "Network has been asked to take it") {
 		t.Errorf("a non-member must read the status line, got: %s", theirs)
 	}
-	for _, absent := range []string{"workflow-pending-action", "Your desk", "Claim ticket", "/workflow/steps/1/complete"} {
+	for _, absent := range []string{"workflow-pending-action", "Your desk", ">Claim</button>", "/workflow/steps/1/complete"} {
 		if strings.Contains(theirs, absent) {
 			t.Errorf("a non-member must not receive %q, got: %s", absent, theirs)
 		}
@@ -415,7 +415,7 @@ func TestWorkflowStepsClaimTicketForDeskMembersOnly(t *testing.T) {
 	}
 	ownID := strconv.FormatInt(own.ID, 10)
 	requesters := stepsRegion(t, h.getAs(t, "/tickets/"+ownID, h.sessionFor(t, req.ID)).Body.String())
-	for _, absent := range []string{"workflow-pending-action", "Your desk", "Claim ticket", "/workflow/steps/1/complete"} {
+	for _, absent := range []string{"workflow-pending-action", "Your desk", ">Claim</button>", "/workflow/steps/1/complete"} {
 		if strings.Contains(requesters, absent) {
 			t.Errorf("the requester must not receive %q, got: %s", absent, requesters)
 		}

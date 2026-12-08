@@ -26,7 +26,7 @@ func TestSpanishTicketVocabularyAndStrategyNames(t *testing.T) {
 		"tickets.list.user_no_match":                "Ningún ticket coincide con tu búsqueda",
 		"workflow.editor.strategy.claim":            "Autoasignación",
 		"workflow.editor.strategy.least_loaded":     "Por menor carga",
-		"tickets.agent.claim_ticket":                "Tomar ticket",
+		"tickets.agent.claim":                       "Tomar",
 		"tickets.agent.claimable":                   "Disponibles para tomar",
 		"settings.sla.title":                        "Acuerdos de nivel de servicio (SLA)",
 	} {
@@ -95,11 +95,12 @@ func TestCategoryKeywordsCopy(t *testing.T) {
 // interno" in Spanish, and no catalogue entry still calls it a note. Issue #544
 // shortened the composer's checkbox to "Internal" and made its submit button
 // read "Add internal note" while it is checked: that button is the one entry
-// the approved design words as a note.
+// the approved design words as a note. The product owner then restored the
+// checkbox's full "Internal comment" label.
 func TestInternalCommentVocabulary(t *testing.T) {
 	for _, want := range []struct{ locale, key, text string }{
-		{English, "tickets.comment.internal", "Internal"},
-		{Spanish, "tickets.comment.internal", "Interno"},
+		{English, "tickets.comment.internal", "Internal comment"},
+		{Spanish, "tickets.comment.internal", "Comentario interno"},
 		{English, "tickets.comment.submit_internal", "Add internal note"},
 		{Spanish, "tickets.comment.submit_internal", "Agregar nota interna"},
 	} {

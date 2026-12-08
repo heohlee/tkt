@@ -78,7 +78,7 @@ test.describe("Settings", () => {
       priority: "high",
     });
     await page.goto(base() + `/tickets/${ticketId}`);
-    await page.getByLabel("Internal", { exact: true }).check();
+    await page.getByLabel("Internal comment", { exact: true }).check();
     await page.getByLabel("Comment body").fill("A staff-only note.");
     await page.getByRole("button", { name: "Add internal note", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/tickets/${ticketId}$`));
