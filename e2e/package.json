@@ -15,8 +15,8 @@
     "format:check": "biome format . ../web/templates/static"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.6",
-    "@playwright/test": "1.65.2",
-    "playwright": "1.65.2"
+    "@biomejs/biome": "2.6.10",
+    "@playwright/test": "1.66.0",
+    "playwright": "1.66.0"
   }
 }
